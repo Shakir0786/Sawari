@@ -1,0 +1,1293 @@
+package Sawari.com.ui.screens
+
+import android.os.Build
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowForward
+import androidx.compose.material.icons.rounded.AccountBalanceWallet
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.Casino
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DirectionsCar
+import androidx.compose.material.icons.rounded.EmojiEvents
+import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material.icons.rounded.NotificationsNone
+import androidx.compose.material.icons.rounded.Radar
+import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import Sawari.com.geo.BijnorGeoFence
+import Sawari.com.model.AdMobInterfaceSettings
+import Sawari.com.model.BANNER_TARGET_CAPTAIN
+import Sawari.com.model.BannerAd
+import Sawari.com.model.DispatchRequest
+import Sawari.com.model.GlobalFreePassCampaign
+import Sawari.com.model.RideStatus
+import Sawari.com.model.SawariCaptain
+import Sawari.com.model.SawariFeatureConfig
+import Sawari.com.model.SawariRide
+import Sawari.com.model.UserNotificationItem
+import Sawari.com.model.filterActiveBannerAdsForScreen
+import Sawari.com.model.formatSignedInr
+import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.components.SawariAdMobBannerCard
+import Sawari.com.ui.components.SawariBannerAdSlot
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.theme.CharcoalSurface
+import Sawari.com.ui.theme.ElevatedCard
+import Sawari.com.ui.theme.GlassBorder
+import Sawari.com.ui.theme.InputBorderColor
+import Sawari.com.ui.theme.ObsidianBg
+import Sawari.com.ui.theme.OnAmberText
+import Sawari.com.ui.theme.SawariAmber
+import Sawari.com.ui.theme.SawariAmberBright
+import Sawari.com.ui.theme.SawariAmberDark
+import Sawari.com.ui.theme.SawariAmberSurface
+import Sawari.com.ui.theme.SawariBlue
+import Sawari.com.ui.theme.SawariBlueSurface
+import Sawari.com.ui.theme.SawariCoral
+import Sawari.com.ui.theme.SawariCoralSurface
+import Sawari.com.ui.theme.SawariEmerald
+import Sawari.com.ui.theme.SawariEmeraldBright
+import Sawari.com.ui.theme.SawariEmeraldSurface
+import Sawari.com.ui.theme.TextPrimary
+import Sawari.com.ui.theme.TextSecondary
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+/**
+ * Captain Home Tab mirroring the User Home layout:
+ * - Active Ride live alert banner (when on a trip)
+ * - Live GPS Location hero card with pulsing indicator, GPS refresh, and 1-tap Search Ride CTA
+ * - Duty Status Toggle + Duty Pass Countdown / Free Campaign / Full-Screen Alert card
+ * - Captain Wallet summary card + Today's performance metrics
+ * - Admin-configured Promotional Banners (`BANNER_TARGET_CAPTAIN`)
+ * - Real-time Active Notifications feed (support replies, challenges, and RTDB notifications)
+ */
+@Composable
+fun CaptainDashboardTabScreen(
+    captain: SawariCaptain,
+    captainRides: List<SawariRide>,
+    activeRide: SawariRide?,
+    nearbyOpenRequestsCount: Int,
+    globalFreePassCampaign: GlobalFreePassCampaign,
+    isCampaignActive: Boolean,
+    isPassPausedByAdmin: Boolean,
+    hasValidPass: Boolean,
+    canGoOnline: Boolean,
+    passRemainingText: String,
+    canUseFullScreenAlerts: Boolean,
+    bannerAds: List<BannerAd>,
+    notifications: List<UserNotificationItem>,
+    unreadSupportCount: Int,
+    unseenChallengesCount: Int,
+    activeChallengesCount: Int,
+    isBusy: Boolean,
+    onRefreshGps: () -> Unit,
+    onRequestToggleDuty: (Boolean) -> Unit,
+    onOpenSearchRide: () -> Unit,
+    onOpenWallet: () -> Unit,
+    onOpenDutyPass: () -> Unit,
+    onOpenChallenges: () -> Unit,
+    onOpenSupport: () -> Unit,
+    onMarkNotificationRead: (String) -> Unit,
+    onDismissNotification: (String) -> Unit,
+    spinAndWinEnabled: Boolean = false,
+    freeSpinsRemaining: Int = 0,
+    onOpenSpinAndWin: () -> Unit = {},
+    adMobSettings: AdMobInterfaceSettings? = null,
+    openDispatchRequests: List<DispatchRequest> = emptyList(),
+    featureConfig: SawariFeatureConfig = SawariFeatureConfig(),
+    captainDailyGoalInr: Long? = null,
+    openScheduledCount: Int = 0,
+    openParcelCount: Int = 0,
+    openRentalCount: Int = 0,
+    onSaveDailyGoal: (Long) -> Unit = {},
+    onOpenServiceOrders: () -> Unit = {},
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val strings = LocalSawariStrings.current
+    val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
+
+    val activeCaptainBanners = remember(bannerAds) {
+        filterActiveBannerAdsForScreen(bannerAds, BANNER_TARGET_CAPTAIN)
+    }
+    val unreadNotifCount = remember(notifications) { notifications.count { !it.isRead } }
+
+    val completedRides = remember(captainRides) {
+        captainRides.filter { it.status == RideStatus.COMPLETED.wireValue }
+    }
+    val totalEarningsInr = remember(completedRides) {
+        completedRides.sumOf { it.effectiveCaptainTotalWithTipInr }
+    }
+
+    val pulseTransition = rememberInfiniteTransition(label = "captain_gps_pulse")
+    val gpsPulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1.0f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "captain_gps_pulse_alpha"
+    )
+
+    val cleanLocationLabel = remember(captain.lat, captain.lng) {
+        BijnorGeoFence.sanitizeLocationLabel(
+            rawLabel = "",
+            lat = captain.lat,
+            lng = captain.lng,
+            isPickup = true
+        )
+    }
+
+    LazyColumn(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .testTag("captain_home_dashboard_list"),
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. Live Active Ride Alert (if Captain currently has a ride in progress)
+        if (activeRide != null) {
+            item(key = "captain_active_ride_banner") {
+                val statusLabel = when (RideStatus.fromRaw(activeRide.status)) {
+                    RideStatus.AWAITING_PAYMENT -> strings.awaitingPaymentTitle
+                    RideStatus.REACHED_DROP -> strings.atDropLocationTitle
+                    RideStatus.ONGOING -> strings.rideOngoingTitle
+                    else -> if (activeRide.arrivedAtPickupAt > 0L) strings.atPickupTitle else strings.headToPickupTitle
+                }
+                Sawari3DGlassCard(
+                    highlighted = true,
+                    accentColor = SawariEmerald,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("captain_home_active_ride_banner")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable(onClick = onOpenSearchRide)
+                            .padding(14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(CircleShape)
+                                    .background(SawariEmeraldSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.DirectionsCar,
+                                    contentDescription = "Active Ride",
+                                    tint = SawariEmerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = statusLabel,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = SawariEmeraldBright,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = "${activeRide.passengerName.ifBlank { "Passenger" }} • Tap to open live trip map",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = SawariEmerald,
+                            modifier = Modifier.padding(start = 8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                contentDescription = "Open Active Ride",
+                                tint = Color.White,
+                                modifier = Modifier
+                                    .padding(8.dp)
+                                    .size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Live GPS Location Hero Card (Mirrors User Home layout)
+        item(key = "captain_live_location_card") {
+            Sawari3DGlassCard(
+                highlighted = true,
+                accentColor = if (captain.onlineActive) SawariEmerald else SawariAmber,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("captain_home_live_location_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .alpha(gpsPulseAlpha)
+                                    .clip(CircleShape)
+                                    .background(if (captain.onlineActive) SawariEmerald else SawariAmber)
+                            )
+                            Text(
+                                text = strings.liveLocationTitle,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (captain.onlineActive) SawariEmeraldBright else SawariAmberDark,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = if (nearbyOpenRequestsCount > 0) SawariAmberSurface else SawariEmeraldSurface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (nearbyOpenRequestsCount > 0) SawariAmber.copy(alpha = 0.55f) else SawariEmerald.copy(alpha = 0.45f)
+                            )
+                        ) {
+                            Text(
+                                text = if (nearbyOpenRequestsCount > 0) {
+                                    "$nearbyOpenRequestsCount Live Requests"
+                                } else if (captain.onlineActive) {
+                                    strings.captainOnDuty
+                                } else {
+                                    strings.captainOffline
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (nearbyOpenRequestsCount > 0) SawariAmberDark else SawariEmeraldBright,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(44.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(if (captain.onlineActive) SawariEmeraldSurface else SawariAmberSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocationOn,
+                                contentDescription = "Captain Live Location",
+                                tint = if (captain.onlineActive) SawariEmerald else SawariAmberDark,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(3.dp)
+                        ) {
+                            Text(
+                                text = cleanLocationLabel,
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.testTag("captain_home_live_location_name")
+                            )
+                            Text(
+                                text = strings.geoFencedBadge,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            Text(
+                                text = String.format(
+                                    Locale.US,
+                                    "GPS: %.5f, %.5f",
+                                    captain.lat,
+                                    captain.lng
+                                ),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariBlue,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier.testTag("captain_home_live_location_coords")
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedButton(
+                            onClick = onRefreshGps,
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.2.dp, SawariBlue.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("captain_home_refresh_gps_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.GpsFixed,
+                                contentDescription = strings.refreshLocationAction,
+                                tint = SawariBlue,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = strings.refreshLocationAction,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SawariBlue,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        Button(
+                            onClick = onOpenSearchRide,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SawariAmber,
+                                contentColor = OnAmberText
+                            ),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("captain_home_search_rides_cta")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Radar,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = strings.navSearchRideTab,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 3. Duty Status Toggle + Duty Pass Status Card
+        item(key = "captain_duty_status_card") {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = CharcoalSurface,
+                border = BorderStroke(
+                    1.25.dp,
+                    if (captain.onlineActive) SawariEmerald.copy(alpha = 0.55f) else GlassBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("captain_home_duty_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = if (captain.onlineActive) {
+                                    "${strings.captainOnDuty} • Seeking Rides"
+                                } else {
+                                    "${strings.captainOffline} • Not Receiving Rides"
+                                },
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (captain.onlineActive) SawariEmeraldBright else TextPrimary,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = if (captain.onlineActive) {
+                                    "You are live on the dispatch radar across Bijnor District."
+                                } else {
+                                    strings.goOnDutyPrompt
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Spacer(Modifier.width(10.dp))
+                        Switch(
+                            checked = captain.onlineActive,
+                            onCheckedChange = onRequestToggleDuty,
+                            enabled = !isBusy,
+                            colors = SwitchDefaults.colors(
+                                checkedThumbColor = Color.White,
+                                checkedTrackColor = SawariEmerald,
+                                uncheckedThumbColor = CharcoalSurface,
+                                uncheckedTrackColor = InputBorderColor
+                            ),
+                            modifier = Modifier.testTag("captain_home_duty_switch")
+                        )
+                    }
+
+                    // Duty Pass Countdown / Paused / Free Pass Banner
+                    Surface(
+                        onClick = { if (isPassPausedByAdmin) onOpenSupport() else onOpenDutyPass() },
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (canGoOnline) SawariEmeraldSurface else SawariCoralSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (canGoOnline) SawariEmerald.copy(alpha = 0.45f) else SawariCoral.copy(alpha = 0.45f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("captain_open_duty_pass_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                modifier = Modifier.weight(1f),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = when {
+                                        isPassPausedByAdmin -> Icons.Rounded.Lock
+                                        isCampaignActive -> Icons.Rounded.Campaign
+                                        else -> Icons.Rounded.Timer
+                                    },
+                                    contentDescription = null,
+                                    tint = if (canGoOnline) SawariEmerald else SawariCoral,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                val queuedCount = captain.queuedDutyPasses.size
+                                val queuedSuffix = if (queuedCount > 0) " • +$queuedCount Standby" else ""
+                                Text(
+                                    text = when {
+                                        isPassPausedByAdmin -> "${strings.dutyPassTitle} PAUSED ($passRemainingText)$queuedSuffix"
+                                        isCampaignActive -> "${globalFreePassCampaign.title}: FREE!"
+                                        hasValidPass -> "${strings.dutyPassTitle}: $passRemainingText$queuedSuffix"
+                                        queuedCount > 0 -> "Activating standby pass ($queuedCount queued)…"
+                                        else -> strings.dutyPassInactiveBanner
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (canGoOnline) SawariEmeraldBright else SawariCoral,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Spacer(Modifier.width(8.dp))
+                            Surface(
+                                shape = CircleShape,
+                                color = if (isPassPausedByAdmin) SawariCoral else SawariAmber
+                            ) {
+                                Text(
+                                    text = when {
+                                        isPassPausedByAdmin -> strings.supportAction
+                                        isCampaignActive -> "FREE"
+                                        hasValidPass -> strings.renewAction
+                                        else -> strings.getPassAction
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isPassPausedByAdmin) Color.White else OnAmberText,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    // Android 14+ Full-Screen Incoming Ride Alert permission banner
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && !canUseFullScreenAlerts) {
+                        Surface(
+                            onClick = {
+                                Sawari.com.notifications.SawariNotificationHelper.openFullScreenIntentSettings(context)
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = SawariAmberSurface,
+                            border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("captain_enable_fullscreen_alerts_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.NotificationsActive,
+                                    contentDescription = strings.fullScreenRideAlerts,
+                                    tint = SawariAmberDark,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = strings.enableFullScreenAlerts,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextPrimary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Text(
+                                    text = strings.enableAction,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SawariBlue,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    if (captain.isEffectivelySuspended) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SawariCoralSurface,
+                            border = BorderStroke(1.dp, SawariCoral),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Rounded.Warning, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = "Account Suspended — Finish your active ride safely. Your Duty Pass is paused.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SawariCoral
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4. Captain Wallet Summary Card (Mirrors User Wallet Quick Row)
+        item(key = "captain_wallet_summary_card") {
+            val isNegative = captain.hasNegativeWalletBalance
+            val walletAccent = if (isNegative) SawariCoral else SawariEmerald
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Surface(
+                    onClick = onOpenWallet,
+                    shape = RoundedCornerShape(16.dp),
+                    color = CharcoalSurface,
+                    border = BorderStroke(1.2.dp, walletAccent.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .weight(1.15f)
+                        .testTag("captain_open_wallet_button")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountBalanceWallet,
+                                contentDescription = strings.captainWallet,
+                                tint = walletAccent,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = strings.captainWallet,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = captain.formattedPromoWalletBalance,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = walletAccent,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = if (isNegative) strings.clearBalanceAction else strings.topUpPayoutAction,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = walletAccent,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = onOpenChallenges,
+                    shape = RoundedCornerShape(16.dp),
+                    color = CharcoalSurface,
+                    border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.5f)),
+                    modifier = Modifier
+                        .weight(0.95f)
+                        .testTag("captain_home_earnings_card")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.EmojiEvents,
+                                contentDescription = "Earnings & Challenges",
+                                tint = SawariAmberDark,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = "Total Earned",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                        Text(
+                            text = "₹$totalEarningsInr",
+                            style = MaterialTheme.typography.titleLarge,
+                            color = SawariAmberDark,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "${completedRides.size} rides • $activeChallengesCount challenges",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // 4a. Extra Earning Orders Banner (Scheduled Rides • Parcel Delivery • Rentals/Outstation)
+        if (featureConfig.scheduledRidesEnabled || featureConfig.parcelDeliveryEnabled || featureConfig.rentalsOutstationEnabled) {
+            item(key = "captain_service_orders_banner") {
+                CaptainServiceOrdersBanner(
+                    openScheduledCount = openScheduledCount,
+                    openParcelCount = openParcelCount,
+                    openRentalCount = openRentalCount,
+                    onOpenServiceOrders = onOpenServiceOrders
+                )
+            }
+        }
+
+        // 4a2. Captain Daily Earnings Goal & Live High-Demand Hotspots Card (Firebase-gated)
+        if (featureConfig.captainDemandAlertsEnabled) {
+            item(key = "captain_demand_and_goal_section") {
+                CaptainDemandAndGoalCard(
+                    captainRides = captainRides,
+                    openDispatchRequests = openDispatchRequests,
+                    featureConfig = featureConfig,
+                    savedDailyGoalInr = captainDailyGoalInr,
+                    onSaveDailyGoal = onSaveDailyGoal
+                )
+            }
+        }
+
+        // 4b. Spin and Win Promotional Banner (STRICTLY hidden when Firebase Captain Spin & Win flag is false)
+        if (spinAndWinEnabled) {
+            item(key = "captain_home_spin_and_win_banner") {
+                Surface(
+                    onClick = onOpenSpinAndWin,
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
+                    border = BorderStroke(1.5.dp, SawariAmber.copy(alpha = 0.85f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("captain_home_spin_and_win_banner")
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(
+                                Brush.horizontalGradient(
+                                    colors = listOf(
+                                        Color(0xFF7C2D12),
+                                        Color(0xFFB45309),
+                                        Color(0xFFD97706)
+                                    )
+                                )
+                            )
+                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(50.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFFFDE047).copy(alpha = 0.22f)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Casino,
+                                    contentDescription = "Captain Spin and Win",
+                                    tint = Color(0xFFFDE047),
+                                    modifier = Modifier.size(28.dp)
+                                )
+                            }
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = Color(0xFFFDE047),
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = "Spin & Win Cash!",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = Color.White,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                                Text(
+                                    text = if (freeSpinsRemaining > 0) {
+                                        "$freeSpinsRemaining Free Spins ready • Win up to ₹20 straight to your Captain Wallet!"
+                                    } else {
+                                        "Spin for ₹2 from Captain Wallet & win up to ₹20 instant cash!"
+                                    },
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = Color(0xFFFEF3C7),
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+
+                            Surface(
+                                shape = CircleShape,
+                                color = Color(0xFFFACC15)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Text(
+                                        text = "SPIN",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = Color(0xFF0F172A),
+                                        fontWeight = FontWeight.Black
+                                    )
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                                        contentDescription = "Open Captain Spin and Win",
+                                        tint = Color(0xFF0F172A),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 4c. Firebase-Gated Captain Home AdMob Banner (STRICTLY hidden & uninitialized when captain banner flag is false)
+        if (adMobSettings?.canShowHomeBanner == true) {
+            item(key = "captain_home_admob_banner") {
+                SawariAdMobBannerCard(
+                    settings = adMobSettings,
+                    testTagPrefix = "captain_home_admob_banner"
+                )
+            }
+        }
+
+        // 5. Admin-Configured Promotional Banners Section
+        item(key = "captain_promo_banners_section") {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Campaign,
+                            contentDescription = null,
+                            tint = SawariAmberDark,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = strings.promoBannersTitle,
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    if (activeCaptainBanners.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = SawariAmberSurface
+                        ) {
+                            Text(
+                                text = "${activeCaptainBanners.size} Live",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariAmberDark,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (activeCaptainBanners.isNotEmpty()) {
+                    SawariBannerAdSlot(
+                        bannerAds = bannerAds,
+                        screenTarget = BANNER_TARGET_CAPTAIN,
+                        bannerHeight = 144.dp,
+                        modifier = Modifier.testTag("captain_home_promo_banners")
+                    )
+                } else {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = CharcoalSurface,
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("captain_home_promo_banners_placeholder")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SawariAmberSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Campaign,
+                                    contentDescription = null,
+                                    tint = SawariAmberDark,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Captain Offers & Announcements",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "Promotional banners and bonus announcements from Sawari Admin appear here automatically.",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 6. Active Notifications Center Header
+        item(key = "captain_notifications_header") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.NotificationsActive,
+                        contentDescription = null,
+                        tint = SawariBlue,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = strings.activeNotificationsTitle,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                val totalBadge = unreadNotifCount + unreadSupportCount + unseenChallengesCount
+                if (totalBadge > 0) {
+                    Surface(
+                        shape = CircleShape,
+                        color = SawariCoral
+                    ) {
+                        Text(
+                            text = "$totalBadge New",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Unseen Challenges Alert
+        if (unseenChallengesCount > 0) {
+            item(key = "captain_unseen_challenges_alert") {
+                Surface(
+                    onClick = onOpenChallenges,
+                    shape = RoundedCornerShape(16.dp),
+                    color = SawariAmberSurface,
+                    border = BorderStroke(1.2.dp, SawariAmberDark.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("captain_home_challenges_alert")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.EmojiEvents,
+                            contentDescription = "New Challenges",
+                            tint = SawariAmberDark,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "$unseenChallengesCount New Captain Challenge${if (unseenChallengesCount > 1) "s" else ""}!",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = SawariAmberDark,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Complete ride targets while On-Duty to win Free Duty Passes.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "View Challenges",
+                            tint = SawariAmberDark,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // Unread Support Replies Alert
+        if (unreadSupportCount > 0) {
+            item(key = "captain_unread_support_alert") {
+                Surface(
+                    onClick = onOpenSupport,
+                    shape = RoundedCornerShape(16.dp),
+                    color = SawariCoralSurface,
+                    border = BorderStroke(1.2.dp, SawariCoral.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("captain_home_support_alert")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.SupportAgent,
+                            contentDescription = "Support Alert",
+                            tint = SawariCoral,
+                            modifier = Modifier.size(24.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "New Support Reply ($unreadSupportCount)",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = SawariCoral,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = "Tap to open Help & Support and view updates on your tickets.",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                        }
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                            contentDescription = "Open Support",
+                            tint = SawariCoral,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        if (notifications.isEmpty() && unreadSupportCount == 0 && unseenChallengesCount == 0) {
+            item(key = "captain_notifications_empty") {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = CharcoalSurface,
+                    border = BorderStroke(1.dp, GlassBorder),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("captain_home_notifications_empty")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.NotificationsNone,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(30.dp)
+                        )
+                        Text(
+                            text = strings.noActiveNotificationsTitle,
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Duty Pass updates, ride cancellation alerts, and wallet credits will appear here live.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+            }
+        } else {
+            items(notifications, key = { it.id }) { notif ->
+                val accent = when {
+                    notif.type.contains("cancel", ignoreCase = true) || notif.type.contains("offduty", ignoreCase = true) -> SawariCoral
+                    notif.type.contains("wallet", ignoreCase = true) || notif.type.contains("pass", ignoreCase = true) -> SawariAmberDark
+                    else -> SawariBlue
+                }
+                val iconBg = when (accent) {
+                    SawariCoral -> SawariCoralSurface
+                    SawariAmberDark -> SawariAmberSurface
+                    else -> SawariBlueSurface
+                }
+
+                Surface(
+                    onClick = {
+                        if (!notif.isRead) onMarkNotificationRead(notif.id)
+                        if (
+                            notif.type.contains("wallet", ignoreCase = true) ||
+                            notif.type.contains("offduty", ignoreCase = true) ||
+                            notif.type.contains("spin", ignoreCase = true)
+                        ) {
+                            onOpenWallet()
+                        }
+                    },
+                    shape = RoundedCornerShape(16.dp),
+                    color = if (notif.isRead) CharcoalSurface else ElevatedCard,
+                    border = BorderStroke(
+                        width = if (notif.isRead) 1.dp else 1.25.dp,
+                        color = if (notif.isRead) GlassBorder else accent.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("captain_notification_item_${notif.id}")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
+                        verticalAlignment = Alignment.Top,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(iconBg),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.NotificationsActive,
+                                contentDescription = null,
+                                tint = accent,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                if (!notif.isRead) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(accent)
+                                    )
+                                }
+                                Text(
+                                    text = notif.title.ifBlank { "Captain Update" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (notif.body.isNotBlank()) {
+                                Text(
+                                    text = notif.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextSecondary
+                                )
+                            }
+                            if (notif.createdAt > 0L) {
+                                Text(
+                                    text = dateFmt.format(Date(notif.createdAt)),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = { onDismissNotification(notif.id) },
+                            modifier = Modifier.testTag("captain_dismiss_notification_${notif.id}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = "Dismiss notification",
+                                tint = TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        item(key = "captain_home_bottom_spacer") {
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}

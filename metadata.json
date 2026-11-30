@@ -1,0 +1,6 @@
+{
+  "name": "Sawari",
+  "description": "Hyperlocal ride-hailing Android app for Bijnor District featuring User booking, Captain KYC & Duty Pass management, and real-time Admin dispatch.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

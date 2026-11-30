@@ -1,0 +1,30 @@
+{
+  "project_info": {
+    "project_number": "979497602486",
+    "firebase_url": "https://sawari-d41ac-default-rtdb.firebaseio.com",
+    "project_id": "sawari-d41ac",
+    "storage_bucket": "sawari-d41ac.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:979497602486:android:b6ba5445c3dab16c9e4517",
+        "android_client_info": {
+          "package_name": "Sawari.com"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDpLJEOmn3aWzusaRVF2OiIldYeXU90dSw"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

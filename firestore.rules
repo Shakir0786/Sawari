@@ -1,0 +1,409 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        ('email_verified' in request.auth.token &&
+         'email' in request.auth.token &&
+         request.auth.token.email_verified == true &&
+         request.auth.token.email == 'shakir759902@gmail.com')
+      );
+    }
+
+    function isValidVehicleType(v) {
+      return v in ['BIKE', 'E_RICKSHAW', 'AUTO', 'MINI_CAB'];
+    }
+
+    function isInsideBijnor(lat, lng) {
+      return (lat is float || lat is int) &&
+             (lng is float || lng is int) &&
+             lat >= 29.02 && lat <= 29.74 &&
+             lng >= 78.00 && lng <= 78.88;
+    }
+
+    function isValidUser(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 15 &&
+             data.totalRides is int && data.totalRides >= 0 &&
+             data.status in ['active', 'blocked'] &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidCaptain(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 15 &&
+             isValidVehicleType(data.vehicleType) &&
+             data.vehicleNumber is string && data.vehicleNumber.size() <= 24 &&
+             data.kycStatus in ['not_submitted', 'pending', 'approved', 'rejected'] &&
+             data.rejectionReason is string && data.rejectionReason.size() <= 300 &&
+             data.status in ['active', 'blocked'] &&
+             data.onlineActive is bool &&
+             (!('dutyPassExpiresAt' in data) || data.dutyPassExpiresAt == null || data.dutyPassExpiresAt is timestamp) &&
+             (data.lat is float || data.lat is int) && data.lat >= -90.0 && data.lat <= 90.0 &&
+             (data.lng is float || data.lng is int) && data.lng >= -180.0 && data.lng <= 180.0 &&
+             data.selfieBase64 is string && data.selfieBase64.size() <= 180000 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidActiveCaptain(data) {
+      return data.captainId is string && data.captainId.size() >= 1 && data.captainId.size() <= 128 &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             isValidVehicleType(data.vehicleType) &&
+             data.vehicleNumber is string && data.vehicleNumber.size() <= 24 &&
+             data.onlineActive is bool &&
+             isInsideBijnor(data.lat, data.lng) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidKycRequest(data) {
+      return data.captainId is string && data.captainId.size() >= 1 && data.captainId.size() <= 128 &&
+             data.userId is string && data.userId == data.captainId &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+             data.phone is string && data.phone.size() >= 10 && data.phone.size() <= 15 &&
+             isValidVehicleType(data.vehicleType) &&
+             data.vehicleNumber is string && data.vehicleNumber.size() >= 1 && data.vehicleNumber.size() <= 24 &&
+             data.aadhaarNumber is string && data.aadhaarNumber.size() >= 12 && data.aadhaarNumber.size() <= 16 &&
+             data.dlNumber is string && data.dlNumber.size() >= 4 && data.dlNumber.size() <= 24 &&
+             data.aadhaarFrontBase64 is string && data.aadhaarFrontBase64.size() >= 1 && data.aadhaarFrontBase64.size() <= 180000 &&
+             data.aadhaarBackBase64 is string && data.aadhaarBackBase64.size() >= 1 && data.aadhaarBackBase64.size() <= 180000 &&
+             data.dlFrontBase64 is string && data.dlFrontBase64.size() >= 1 && data.dlFrontBase64.size() <= 180000 &&
+             data.dlBackBase64 is string && data.dlBackBase64.size() >= 1 && data.dlBackBase64.size() <= 180000 &&
+             data.rcPhotoBase64 is string && data.rcPhotoBase64.size() >= 1 && data.rcPhotoBase64.size() <= 180000 &&
+             data.selfieBase64 is string && data.selfieBase64.size() >= 1 && data.selfieBase64.size() <= 180000 &&
+             data.status in ['pending', 'approved', 'rejected'] &&
+             data.rejectionReason is string && data.rejectionReason.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidDutyPass(data) {
+      return data.captainId is string && data.captainId.size() >= 1 && data.captainId.size() <= 128 &&
+             data.captainName is string && data.captainName.size() >= 1 && data.captainName.size() <= 80 &&
+             data.durationLabel in ['1 Day', '7 Days', '15 Days', '1 Month'] &&
+             data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 31 &&
+             data.activatedAt is timestamp && data.activatedAt <= request.time &&
+             data.expiresAt is timestamp &&
+             data.activatedBy is string && data.activatedBy.size() >= 1 && data.activatedBy.size() <= 128;
+    }
+
+    function isValidRide(data) {
+      return data.passengerUid is string && data.passengerUid.size() >= 1 && data.passengerUid.size() <= 128 &&
+             data.passengerName is string && data.passengerName.size() >= 1 && data.passengerName.size() <= 80 &&
+             data.passengerPhone is string && data.passengerPhone.size() >= 10 && data.passengerPhone.size() <= 15 &&
+             data.captainUid is string && data.captainUid.size() <= 128 &&
+             data.captainName is string && data.captainName.size() <= 80 &&
+             data.captainPhone is string && data.captainPhone.size() <= 15 &&
+             data.captainVehicleNumber is string && data.captainVehicleNumber.size() <= 24 &&
+             data.captainSelfieBase64 is string && data.captainSelfieBase64.size() <= 180000 &&
+             isValidVehicleType(data.vehicleType) &&
+             data.pickupAddress is string && data.pickupAddress.size() >= 1 && data.pickupAddress.size() <= 200 &&
+             isInsideBijnor(data.pickupLat, data.pickupLng) &&
+             data.dropAddress is string && data.dropAddress.size() >= 1 && data.dropAddress.size() <= 200 &&
+             isInsideBijnor(data.dropLat, data.dropLng) &&
+             (data.distanceKm is float || data.distanceKm is int) && data.distanceKm >= 0.0 && data.distanceKm <= 200.0 &&
+             data.etaMinutes is int && data.etaMinutes >= 1 && data.etaMinutes <= 600 &&
+             data.fareInr is int && data.fareInr >= 1 && data.fareInr <= 50000 &&
+             data.rideOtp is string && data.rideOtp.size() == 4 &&
+             data.status in ['searching', 'accepted', 'ongoing', 'completed', 'cancelled'] &&
+             data.paymentMethod in ['', 'CASH', 'UPI_QR'] &&
+             data.rating is int && data.rating >= 0 && data.rating <= 5 &&
+             data.rejectedBy is list && data.rejectedBy.size() <= 50 &&
+             (data.rejectedBy.size() == 0 || data.rejectedBy[0] is string) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAdminLog(data) {
+      return data.adminEmail is string && data.adminEmail.size() >= 1 && data.adminEmail.size() <= 120 &&
+             data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+             data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128 &&
+             data.details is string && data.details.size() <= 300 &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
+    }
+
+    match /admins/{adminId} {
+      allow get: if isSignedIn() && request.auth.uid == adminId;
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() && isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'active' &&
+                       incoming().totalRides == 0 &&
+                       incoming().keys().hasAll(['userId', 'name', 'phone', 'totalRides', 'status', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'phone', 'totalRides', 'status', 'createdAt', 'updatedAt']) &&
+                       isValidUser(incoming());
+
+      allow update: if isSignedIn() && isValidId(userId) && isValidUser(incoming()) && (
+        isAdmin() ||
+        (
+          request.auth.uid == userId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().status == existing().status &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'totalRides', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /captains/{captainId} {
+      allow get: if isSignedIn() && isValidId(captainId) && (request.auth.uid == captainId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() && isValidId(captainId) &&
+                       request.auth.uid == captainId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().kycStatus == 'not_submitted' &&
+                       incoming().rejectionReason == '' &&
+                       incoming().status == 'active' &&
+                       incoming().onlineActive == false &&
+                       incoming().keys().hasAll(['userId', 'name', 'phone', 'vehicleType', 'vehicleNumber', 'kycStatus', 'rejectionReason', 'status', 'onlineActive', 'lat', 'lng', 'selfieBase64', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'name', 'phone', 'vehicleType', 'vehicleNumber', 'kycStatus', 'rejectionReason', 'status', 'onlineActive', 'dutyPassExpiresAt', 'lat', 'lng', 'selfieBase64', 'createdAt', 'updatedAt']) &&
+                       isValidCaptain(incoming());
+
+      allow update: if isSignedIn() && isValidId(captainId) && isValidCaptain(incoming()) && (
+        isAdmin() ||
+        (
+          request.auth.uid == captainId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().status == existing().status &&
+          (
+            (
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'vehicleType', 'vehicleNumber', 'onlineActive', 'lat', 'lng', 'selfieBase64', 'updatedAt'])
+            ) ||
+            (
+              existing().kycStatus in ['not_submitted', 'rejected'] &&
+              incoming().kycStatus == 'pending' &&
+              incoming().rejectionReason == '' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'vehicleType', 'vehicleNumber', 'kycStatus', 'rejectionReason', 'selfieBase64', 'updatedAt'])
+            )
+          )
+        )
+      );
+
+      allow delete: if isAdmin() && isValidId(captainId);
+    }
+
+    match /active_captains/{captainId} {
+      allow get: if isSignedIn() && isValidId(captainId) && (existing().onlineActive == true || request.auth.uid == captainId || isAdmin());
+      allow list: if isSignedIn() && (resource.data.onlineActive == true || resource.data.captainId == request.auth.uid || isAdmin());
+
+      allow create: if isSignedIn() && isValidId(captainId) &&
+                       (request.auth.uid == captainId || isAdmin()) &&
+                       incoming().captainId == captainId &&
+                       incoming().keys().hasAll(['captainId', 'name', 'vehicleType', 'vehicleNumber', 'onlineActive', 'lat', 'lng', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['captainId', 'name', 'vehicleType', 'vehicleNumber', 'onlineActive', 'lat', 'lng', 'updatedAt']) &&
+                       isValidActiveCaptain(incoming());
+
+      allow update: if isSignedIn() && isValidId(captainId) && isValidActiveCaptain(incoming()) && (
+        isAdmin() ||
+        (
+          request.auth.uid == captainId &&
+          incoming().captainId == existing().captainId &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'vehicleType', 'vehicleNumber', 'onlineActive', 'lat', 'lng', 'updatedAt'])
+        )
+      );
+
+      allow delete: if isSignedIn() && isValidId(captainId) && (request.auth.uid == captainId || isAdmin());
+    }
+
+    match /kyc_requests/{captainId} {
+      allow get: if isSignedIn() && isValidId(captainId) && (request.auth.uid == captainId || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isSignedIn() && isValidId(captainId) &&
+                       request.auth.uid == captainId &&
+                       incoming().captainId == captainId &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().status == 'pending' &&
+                       incoming().rejectionReason == '' &&
+                       incoming().keys().hasAll([
+                         'captainId', 'userId', 'name', 'phone', 'vehicleType', 'vehicleNumber',
+                         'aadhaarNumber', 'dlNumber', 'aadhaarFrontBase64', 'aadhaarBackBase64',
+                         'dlFrontBase64', 'dlBackBase64', 'rcPhotoBase64', 'selfieBase64',
+                         'status', 'rejectionReason', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'captainId', 'userId', 'name', 'phone', 'vehicleType', 'vehicleNumber',
+                         'aadhaarNumber', 'dlNumber', 'aadhaarFrontBase64', 'aadhaarBackBase64',
+                         'dlFrontBase64', 'dlBackBase64', 'rcPhotoBase64', 'selfieBase64',
+                         'status', 'rejectionReason', 'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidKycRequest(incoming());
+
+      allow update: if isSignedIn() && isValidId(captainId) && isValidKycRequest(incoming()) && (
+        isAdmin() ||
+        (
+          request.auth.uid == captainId &&
+          existing().status in ['pending', 'rejected'] &&
+          incoming().captainId == existing().captainId &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().status == 'pending' &&
+          incoming().rejectionReason == '' &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'name', 'phone', 'vehicleType', 'vehicleNumber',
+            'aadhaarNumber', 'dlNumber', 'aadhaarFrontBase64', 'aadhaarBackBase64',
+            'dlFrontBase64', 'dlBackBase64', 'rcPhotoBase64', 'selfieBase64',
+            'status', 'rejectionReason', 'updatedAt'
+          ])
+        )
+      );
+
+      allow delete: if isAdmin() && isValidId(captainId);
+    }
+
+    match /duty_passes/{passId} {
+      allow get: if isSignedIn() && isValidId(passId) && (existing().captainId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (resource.data.captainId == request.auth.uid || isAdmin());
+
+      allow create: if isAdmin() && isValidId(passId) &&
+                       incoming().keys().hasAll(['captainId', 'captainName', 'durationLabel', 'durationDays', 'activatedAt', 'expiresAt', 'activatedBy']) &&
+                       incoming().keys().hasOnly(['captainId', 'captainName', 'durationLabel', 'durationDays', 'activatedAt', 'expiresAt', 'activatedBy']) &&
+                       isValidDutyPass(incoming());
+
+      allow update: if isAdmin() && isValidId(passId) && isValidDutyPass(incoming());
+      allow delete: if isAdmin() && isValidId(passId);
+    }
+
+    match /rides/{rideId} {
+      allow get: if isSignedIn() && isValidId(rideId) && (
+        existing().passengerUid == request.auth.uid ||
+        existing().captainUid == request.auth.uid ||
+        existing().status == 'searching' ||
+        isAdmin()
+      );
+      allow list: if isSignedIn() && (
+        resource.data.passengerUid == request.auth.uid ||
+        resource.data.captainUid == request.auth.uid ||
+        resource.data.status == 'searching' ||
+        isAdmin()
+      );
+
+      allow create: if isSignedIn() && isValidId(rideId) &&
+                       incoming().passengerUid == request.auth.uid &&
+                       incoming().captainUid == '' &&
+                       incoming().status == 'searching' &&
+                       incoming().paymentMethod == '' &&
+                       incoming().rating == 0 &&
+                       incoming().rejectedBy.size() == 0 &&
+                       incoming().keys().hasAll([
+                         'passengerUid', 'passengerName', 'passengerPhone',
+                         'captainUid', 'captainName', 'captainPhone', 'captainVehicleNumber', 'captainSelfieBase64',
+                         'vehicleType', 'pickupAddress', 'pickupLat', 'pickupLng',
+                         'dropAddress', 'dropLat', 'dropLng', 'distanceKm', 'etaMinutes',
+                         'fareInr', 'rideOtp', 'status', 'paymentMethod', 'rating', 'rejectedBy',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'passengerUid', 'passengerName', 'passengerPhone',
+                         'captainUid', 'captainName', 'captainPhone', 'captainVehicleNumber', 'captainSelfieBase64',
+                         'vehicleType', 'pickupAddress', 'pickupLat', 'pickupLng',
+                         'dropAddress', 'dropLat', 'dropLng', 'distanceKm', 'etaMinutes',
+                         'fareInr', 'rideOtp', 'status', 'paymentMethod', 'rating', 'rejectedBy',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       isValidRide(incoming());
+
+      allow update: if isSignedIn() && isValidId(rideId) && isValidRide(incoming()) && (
+        isAdmin() ||
+        (
+          existing().passengerUid == request.auth.uid &&
+          incoming().passengerUid == existing().passengerUid &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            (
+              existing().status in ['searching', 'accepted'] &&
+              incoming().status == 'cancelled' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            (
+              existing().status == 'completed' &&
+              (existing().paymentMethod == '' || existing().rating == 0) &&
+              incoming().status == 'completed' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['paymentMethod', 'rating', 'updatedAt'])
+            )
+          )
+        ) ||
+        (
+          incoming().passengerUid == existing().passengerUid &&
+          incoming().createdAt == existing().createdAt &&
+          (
+            (
+              existing().status == 'searching' &&
+              incoming().status == 'accepted' &&
+              incoming().captainUid == request.auth.uid &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'captainUid', 'captainName', 'captainPhone', 'captainVehicleNumber', 'captainSelfieBase64',
+                'status', 'updatedAt'
+              ])
+            ) ||
+            (
+              existing().status == 'searching' &&
+              incoming().status == 'searching' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['rejectedBy', 'updatedAt'])
+            ) ||
+            (
+              existing().captainUid == request.auth.uid &&
+              existing().status == 'accepted' &&
+              incoming().status == 'ongoing' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            ) ||
+            (
+              existing().captainUid == request.auth.uid &&
+              existing().status == 'ongoing' &&
+              incoming().status == 'completed' &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+            )
+          )
+        )
+      );
+
+      allow delete: if isAdmin() && isValidId(rideId);
+    }
+
+    match /admin_logs/{logId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin() && isValidId(logId) &&
+                       incoming().keys().hasAll(['adminEmail', 'action', 'targetId', 'details', 'createdAt']) &&
+                       incoming().keys().hasOnly(['adminEmail', 'action', 'targetId', 'details', 'createdAt']) &&
+                       isValidAdminLog(incoming());
+      allow update, delete: if isAdmin() && isValidId(logId);
+    }
+  }
+}

@@ -1,0 +1,187 @@
+{
+  "entities": {
+    "SawariUser": {
+      "title": "SawariUser",
+      "description": "Registered passenger profile with ride count and account status.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the user." },
+        "name": { "type": "string", "description": "Full name of the passenger." },
+        "phone": { "type": "string", "description": "10-digit mobile number." },
+        "totalRides": { "type": "integer", "description": "Total completed rides count." },
+        "status": { "type": "string", "enum": ["active", "blocked"], "description": "Account status controlled by Admin." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "name", "phone", "totalRides", "status", "createdAt", "updatedAt"]
+    },
+    "SawariCaptain": {
+      "title": "SawariCaptain",
+      "description": "Registered captain profile with vehicle, KYC status, Duty Pass expiry, and compressed Base64 selfie.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID of the captain." },
+        "name": { "type": "string", "description": "Captain full name." },
+        "phone": { "type": "string", "description": "10-digit mobile number." },
+        "vehicleType": { "type": "string", "enum": ["BIKE", "E_RICKSHAW", "AUTO", "MINI_CAB"], "description": "Vehicle category." },
+        "vehicleNumber": { "type": "string", "description": "Vehicle registration plate number." },
+        "kycStatus": { "type": "string", "enum": ["not_submitted", "pending", "approved", "rejected"], "description": "KYC verification status." },
+        "rejectionReason": { "type": "string", "description": "Admin rejection reason if KYC was rejected." },
+        "status": { "type": "string", "enum": ["active", "blocked"], "description": "Account status." },
+        "onlineActive": { "type": "boolean", "description": "Whether captain is currently online." },
+        "dutyPassExpiresAt": { "type": "string", "format": "date-time", "description": "Timestamp when active Duty Pass expires." },
+        "lat": { "type": "number", "description": "Latest captain latitude inside Bijnor district." },
+        "lng": { "type": "number", "description": "Latest captain longitude inside Bijnor district." },
+        "selfieBase64": { "type": "string", "description": "Compressed Base64 selfie (max-width 600px, quality 0.5)." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "name", "phone", "vehicleType", "vehicleNumber", "kycStatus", "rejectionReason", "status", "onlineActive", "lat", "lng", "selfieBase64", "createdAt", "updatedAt"]
+    },
+    "ActiveCaptain": {
+      "title": "ActiveCaptain",
+      "description": "PII-free public online captain location marker on Bijnor District map.",
+      "type": "object",
+      "properties": {
+        "captainId": { "type": "string", "description": "Captain UID." },
+        "name": { "type": "string", "description": "Captain display name." },
+        "vehicleType": { "type": "string", "enum": ["BIKE", "E_RICKSHAW", "AUTO", "MINI_CAB"], "description": "Vehicle category." },
+        "vehicleNumber": { "type": "string", "description": "Plate number." },
+        "onlineActive": { "type": "boolean", "description": "True while online." },
+        "lat": { "type": "number", "description": "Latitude in Bijnor district." },
+        "lng": { "type": "number", "description": "Longitude in Bijnor district." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["captainId", "name", "vehicleType", "vehicleNumber", "onlineActive", "lat", "lng", "updatedAt"]
+    },
+    "KycRequest": {
+      "title": "KycRequest",
+      "description": "Captain KYC submission containing compressed Base64 images (max 600px, quality 0.5) without Firebase Storage.",
+      "type": "object",
+      "properties": {
+        "captainId": { "type": "string", "description": "Captain UID." },
+        "userId": { "type": "string", "description": "Auth UID." },
+        "name": { "type": "string", "description": "Captain name." },
+        "phone": { "type": "string", "description": "Captain phone." },
+        "vehicleType": { "type": "string", "enum": ["BIKE", "E_RICKSHAW", "AUTO", "MINI_CAB"], "description": "Vehicle category." },
+        "vehicleNumber": { "type": "string", "description": "RC plate number." },
+        "aadhaarNumber": { "type": "string", "description": "12-digit Aadhaar number." },
+        "dlNumber": { "type": "string", "description": "Driving license number." },
+        "aadhaarFrontBase64": { "type": "string", "description": "Base64 JPEG (max 600px, q=0.5)." },
+        "aadhaarBackBase64": { "type": "string", "description": "Base64 JPEG (max 600px, q=0.5)." },
+        "dlFrontBase64": { "type": "string", "description": "Base64 JPEG (max 600px, q=0.5)." },
+        "dlBackBase64": { "type": "string", "description": "Base64 JPEG (max 600px, q=0.5)." },
+        "rcPhotoBase64": { "type": "string", "description": "Base64 JPEG (max 600px, q=0.5)." },
+        "selfieBase64": { "type": "string", "description": "Base64 JPEG (max 600px, q=0.5)." },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Review status." },
+        "rejectionReason": { "type": "string", "description": "Admin rejection reason." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "captainId", "userId", "name", "phone", "vehicleType", "vehicleNumber",
+        "aadhaarNumber", "dlNumber", "aadhaarFrontBase64", "aadhaarBackBase64",
+        "dlFrontBase64", "dlBackBase64", "rcPhotoBase64", "selfieBase64",
+        "status", "rejectionReason", "createdAt", "updatedAt"
+      ]
+    },
+    "DutyPass": {
+      "title": "DutyPass",
+      "description": "Flat Duty Pass activated by Admin for verified captains.",
+      "type": "object",
+      "properties": {
+        "captainId": { "type": "string", "description": "Captain UID." },
+        "captainName": { "type": "string", "description": "Captain name." },
+        "durationLabel": { "type": "string", "enum": ["1 Day", "7 Days", "15 Days", "1 Month"], "description": "Selected pass duration." },
+        "durationDays": { "type": "integer", "description": "Duration in days." },
+        "activatedAt": { "type": "string", "format": "date-time", "description": "Server activation timestamp." },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Expiration timestamp." },
+        "activatedBy": { "type": "string", "description": "Admin identifier." }
+      },
+      "required": ["captainId", "captainName", "durationLabel", "durationDays", "activatedAt", "expiresAt", "activatedBy"]
+    },
+    "SawariRide": {
+      "title": "SawariRide",
+      "description": "End-to-end ride booking restricted within Bijnor District boundary.",
+      "type": "object",
+      "properties": {
+        "passengerUid": { "type": "string", "description": "Passenger Auth UID." },
+        "passengerName": { "type": "string", "description": "Passenger name." },
+        "passengerPhone": { "type": "string", "description": "Passenger phone." },
+        "captainUid": { "type": "string", "description": "Assigned Captain UID or empty." },
+        "captainName": { "type": "string", "description": "Captain name." },
+        "captainPhone": { "type": "string", "description": "Captain phone." },
+        "captainVehicleNumber": { "type": "string", "description": "Captain plate number." },
+        "captainSelfieBase64": { "type": "string", "description": "Captain compressed Base64 selfie." },
+        "vehicleType": { "type": "string", "enum": ["BIKE", "E_RICKSHAW", "AUTO", "MINI_CAB"], "description": "Requested vehicle type." },
+        "pickupAddress": { "type": "string", "description": "Pickup location inside Bijnor district." },
+        "pickupLat": { "type": "number", "description": "Pickup latitude (29.02..29.74)." },
+        "pickupLng": { "type": "number", "description": "Pickup longitude (78.00..78.88)." },
+        "dropAddress": { "type": "string", "description": "Drop location inside Bijnor district." },
+        "dropLat": { "type": "number", "description": "Drop latitude (29.02..29.74)." },
+        "dropLng": { "type": "number", "description": "Drop longitude (78.00..78.88)." },
+        "distanceKm": { "type": "number", "description": "Calculated route distance in km." },
+        "etaMinutes": { "type": "integer", "description": "Estimated travel time in minutes." },
+        "fareInr": { "type": "integer", "description": "Total fare in INR." },
+        "rideOtp": { "type": "string", "description": "4-digit Ride Start OTP." },
+        "status": { "type": "string", "enum": ["searching", "accepted", "ongoing", "completed", "cancelled"], "description": "Ride lifecycle status." },
+        "paymentMethod": { "type": "string", "enum": ["", "CASH", "UPI_QR"], "description": "Selected payment method." },
+        "rating": { "type": "integer", "description": "Passenger star rating 0..5." },
+        "rejectedBy": { "type": "string", "description": "List of captain UIDs who passed on the request." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": [
+        "passengerUid", "passengerName", "passengerPhone",
+        "captainUid", "captainName", "captainPhone", "captainVehicleNumber", "captainSelfieBase64",
+        "vehicleType", "pickupAddress", "pickupLat", "pickupLng",
+        "dropAddress", "dropLat", "dropLng", "distanceKm", "etaMinutes",
+        "fareInr", "rideOtp", "status", "paymentMethod", "rating", "rejectedBy",
+        "createdAt", "updatedAt"
+      ]
+    },
+    "AdminLog": {
+      "title": "AdminLog",
+      "description": "Audit log entry for Admin portal actions.",
+      "type": "object",
+      "properties": {
+        "adminEmail": { "type": "string", "description": "Admin identifier." },
+        "action": { "type": "string", "description": "Action type." },
+        "targetId": { "type": "string", "description": "Target user/captain/ride ID." },
+        "details": { "type": "string", "description": "Action summary." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["adminEmail", "action", "targetId", "details", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/SawariUser" },
+      "description": "Passenger user accounts."
+    },
+    "/captains/{captainId}": {
+      "schema": { "$ref": "#/entities/SawariCaptain" },
+      "description": "Captain accounts, KYC status, Duty Pass expiry, and Base64 avatar."
+    },
+    "/active_captains/{captainId}": {
+      "schema": { "$ref": "#/entities/ActiveCaptain" },
+      "description": "PII-free online captain coordinates for map display."
+    },
+    "/kyc_requests/{captainId}": {
+      "schema": { "$ref": "#/entities/KycRequest" },
+      "description": "Captain KYC documents encoded as compressed Base64 strings."
+    },
+    "/duty_passes/{passId}": {
+      "schema": { "$ref": "#/entities/DutyPass" },
+      "description": "Activated Duty Passes issued by Admin."
+    },
+    "/rides/{rideId}": {
+      "schema": { "$ref": "#/entities/SawariRide" },
+      "description": "Live ride requests and history strictly within Bijnor district."
+    },
+    "/admin_logs/{logId}": {
+      "schema": { "$ref": "#/entities/AdminLog" },
+      "description": "Admin audit trail."
+    }
+  }
+}

@@ -1,0 +1,1777 @@
+package Sawari.com.ui.screens
+
+import android.Manifest
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.ElectricRickshaw
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.Inventory2
+import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Route
+import androidx.compose.material.icons.rounded.Straighten
+import androidx.compose.material.icons.rounded.TwoWheeler
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import Sawari.com.geo.BijnorGeoFence
+import Sawari.com.geo.BijnorGeocodingService
+import Sawari.com.geo.BijnorRoutingService
+import Sawari.com.geo.GeoPoint
+import Sawari.com.geo.fetchFreshBijnorLocation
+import Sawari.com.geo.hasLocationPermission
+import Sawari.com.model.BijnorLocation
+import Sawari.com.model.ParcelDeliveryOrder
+import Sawari.com.model.ParcelDimensionUnit
+import Sawari.com.model.ParcelVehicleType
+import Sawari.com.model.ParcelWeightUnit
+import Sawari.com.model.SawariFeatureConfig
+import Sawari.com.model.ServiceBookingStatus
+import Sawari.com.model.calculateParcelDeliveryFareInr
+import Sawari.com.model.formatParcelWeightLabel
+import Sawari.com.model.parseParcelDimensions
+import Sawari.com.model.parseParcelWeightToGrams
+import Sawari.com.model.resolveParcelVehicleTier
+import Sawari.com.ui.components.BijnorDistrictMapView
+import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.theme.CharcoalSurface
+import Sawari.com.ui.theme.ElevatedCard
+import Sawari.com.ui.theme.GlassBorder
+import Sawari.com.ui.theme.ObsidianBg
+import Sawari.com.ui.theme.OnAmberText
+import Sawari.com.ui.theme.SawariAmber
+import Sawari.com.ui.theme.SawariAmberBright
+import Sawari.com.ui.theme.SawariAmberDark
+import Sawari.com.ui.theme.SawariAmberSurface
+import Sawari.com.ui.theme.SawariBlue
+import Sawari.com.ui.theme.SawariBlueSurface
+import Sawari.com.ui.theme.SawariCoral
+import Sawari.com.ui.theme.SawariEmerald
+import Sawari.com.ui.theme.SawariEmeraldBright
+import Sawari.com.ui.theme.SawariEmeraldSurface
+import Sawari.com.ui.theme.SubtleDivider
+import Sawari.com.ui.theme.TextPrimary
+import Sawari.com.ui.theme.TextSecondary
+import Sawari.com.ui.theme.sawariTextFieldColors
+import Sawari.com.viewmodel.PinSelectionMode
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import java.util.Locale
+
+private val parcelCategories = listOf(
+    "Documents",
+    "Medicine",
+    "Food / Tiffin",
+    "Shop Parcel",
+    "Small Box"
+)
+
+private fun sanitizeDecimalInput(raw: String, maxChars: Int = 8): String {
+    var seenDot = false
+    return buildString {
+        raw.forEach { ch ->
+            when {
+                ch.isDigit() -> append(ch)
+                ch == '.' && !seenDot -> {
+                    seenDot = true
+                    append(ch)
+                }
+            }
+        }
+    }.take(maxChars)
+}
+
+@Composable
+fun UserParcelDeliveryScreen(
+    currentPickup: BijnorLocation,
+    featureConfig: SawariFeatureConfig,
+    myParcels: List<ParcelDeliveryOrder>,
+    isBusy: Boolean,
+    isSatellite: Boolean = false,
+    onToggleSatellite: () -> Unit = {},
+    onSetGpsLocation: (Double, Double) -> Unit = { _, _ -> },
+    onShowMessage: (String) -> Unit = {},
+    onCreateParcelOrder: (
+        pickupAddress: String,
+        pickupLat: Double,
+        pickupLng: Double,
+        dropAddress: String,
+        dropLat: Double,
+        dropLng: Double,
+        receiverName: String,
+        receiverPhone: String,
+        distanceKm: Double,
+        itemCategory: String,
+        vehicleType: ParcelVehicleType,
+        weightGrams: Long,
+        dimensionsLabel: String,
+        instructions: String,
+        fareInr: Long,
+        onDone: () -> Unit
+    ) -> Unit,
+    onCancelParcelOrder: (String) -> Unit,
+    onBack: () -> Unit
+) {
+    BackHandler { onBack() }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val geocodingService = remember(context) { BijnorGeocodingService(context) }
+    val routingService = remember { BijnorRoutingService() }
+
+    val initialHasGps = currentPickup.lat != 0.0 && currentPickup.lng != 0.0 &&
+        (currentPickup.lat != BijnorGeoFence.DISTRICT_CENTER.latitude ||
+            currentPickup.lng != BijnorGeoFence.DISTRICT_CENTER.longitude)
+
+    var parcelPinMode by remember { mutableStateOf(PinSelectionMode.PICKUP) }
+    var isFullMapMode by remember { mutableStateOf(false) }
+
+    var pickupPoint by remember {
+        mutableStateOf<GeoPoint?>(
+            if (currentPickup.lat != 0.0 && currentPickup.lng != 0.0) {
+                GeoPoint(currentPickup.lat, currentPickup.lng)
+            } else {
+                GeoPoint(BijnorGeoFence.DISTRICT_CENTER.latitude, BijnorGeoFence.DISTRICT_CENTER.longitude)
+            }
+        )
+    }
+    var dropPoint by remember { mutableStateOf<GeoPoint?>(null) }
+    var parcelRoutePoints by remember { mutableStateOf<List<GeoPoint>>(emptyList()) }
+
+    var focusTarget by remember { mutableStateOf<GeoPoint?>(pickupPoint) }
+    var focusZoom by remember { mutableDoubleStateOf(if (initialHasGps) 16.0 else 12.6) }
+    var focusSeq by remember { mutableIntStateOf(if (initialHasGps) 1 else 0) }
+
+    var suppressPickupSearchText by remember { mutableStateOf<String?>(null) }
+    var suppressDropSearchText by remember { mutableStateOf<String?>(null) }
+
+    var pickupAddress by remember {
+        mutableStateOf(
+            if (initialHasGps && currentPickup.displayName.isNotBlank()) {
+                val clean = BijnorGeoFence.sanitizeLocationLabel(
+                    currentPickup.displayName,
+                    currentPickup.lat,
+                    currentPickup.lng,
+                    isPickup = true
+                )
+                suppressPickupSearchText = clean
+                clean
+            } else {
+                ""
+            }
+        )
+    }
+    var dropAddress by remember { mutableStateOf("") }
+
+    var pickupSuggestions by remember { mutableStateOf<List<BijnorLocation>>(emptyList()) }
+    var dropSuggestions by remember { mutableStateOf<List<BijnorLocation>>(emptyList()) }
+    var isSearchingPickup by remember { mutableStateOf(false) }
+    var isSearchingDrop by remember { mutableStateOf(false) }
+
+    var receiverName by remember { mutableStateOf("") }
+    var receiverPhone by remember { mutableStateOf("") }
+    var selectedCategory by remember { mutableStateOf(parcelCategories.first()) }
+
+    var calculatedDistanceKm by remember { mutableStateOf<Double?>(null) }
+    var isCalculatingDistance by remember { mutableStateOf(false) }
+    var distanceSourceLabel by remember { mutableStateOf("") }
+
+    var weightUnit by remember { mutableStateOf(ParcelWeightUnit.GRAMS) }
+    var weightInput by remember { mutableStateOf("") }
+
+    var dimensionUnit by remember { mutableStateOf(ParcelDimensionUnit.CM) }
+    var lengthInput by remember { mutableStateOf("") }
+    var widthInput by remember { mutableStateOf("") }
+    var heightInput by remember { mutableStateOf("") }
+
+    var instructions by remember { mutableStateOf("") }
+    var hasAutoRequestedLocation by rememberSaveable { mutableStateOf(false) }
+
+    fun focusParcelMap(point: GeoPoint, zoom: Double = 15.6) {
+        if (!BijnorGeoFence.isInsideBijnorBounds(point.latitude, point.longitude)) return
+        focusTarget = point
+        focusZoom = zoom
+        focusSeq += 1
+    }
+
+    fun applyPickupGps(lat: Double, lng: Double) {
+        if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) {
+            onShowMessage("Your GPS is outside Bijnor District. Select pickup on Bijnor map.")
+            return
+        }
+        val gp = GeoPoint(lat, lng)
+        pickupPoint = gp
+        pickupSuggestions = emptyList()
+        onSetGpsLocation(lat, lng)
+        focusParcelMap(gp, zoom = 16.0)
+
+        val provisional = BijnorGeoFence.resolveNearestAreaName(lat, lng, isPickup = true)
+        suppressPickupSearchText = provisional
+        pickupAddress = provisional
+
+        scope.launch {
+            val resolvedRaw = geocodingService.reverseGeocodeInsideBijnor(lat, lng)
+            val clean = BijnorGeoFence.sanitizeLocationLabel(
+                rawLabel = resolvedRaw,
+                lat = lat,
+                lng = lng,
+                isPickup = true
+            )
+            if (pickupPoint?.latitude == lat && pickupPoint?.longitude == lng) {
+                suppressPickupSearchText = clean
+                pickupAddress = clean
+            }
+        }
+    }
+
+    val locationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { perms ->
+        val granted = perms[Manifest.permission.ACCESS_FINE_LOCATION] == true ||
+            perms[Manifest.permission.ACCESS_COARSE_LOCATION] == true
+        if (granted) {
+            fetchFreshBijnorLocation(
+                context = context,
+                onResult = { lat, lng -> applyPickupGps(lat, lng) }
+            )
+        }
+    }
+
+    fun requestGpsPickup() {
+        parcelPinMode = PinSelectionMode.PICKUP
+        if (hasLocationPermission(context)) {
+            fetchFreshBijnorLocation(
+                context = context,
+                onResult = { lat, lng -> applyPickupGps(lat, lng) },
+                onUnavailable = {
+                    onShowMessage("Turn on device GPS to auto-pin your current location.")
+                }
+            )
+        } else {
+            locationPermissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+        }
+    }
+
+    // Auto-pin current location immediately when Parcel Booking opens
+    LaunchedEffect(Unit) {
+        if (hasLocationPermission(context)) {
+            fetchFreshBijnorLocation(
+                context = context,
+                onResult = { lat, lng -> applyPickupGps(lat, lng) }
+            )
+        } else if (!hasAutoRequestedLocation) {
+            hasAutoRequestedLocation = true
+            locationPermissionLauncher.launch(
+                arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION)
+            )
+        }
+    }
+
+    fun handleMapPinMoved(tapped: GeoPoint, targetMode: PinSelectionMode) {
+        if (!BijnorGeoFence.isInsideBijnorBounds(tapped.latitude, tapped.longitude)) {
+            onShowMessage("Outside Bijnor District! Pin locations inside Bijnor boundary.")
+            return
+        }
+        val mode = if (targetMode == PinSelectionMode.NONE) parcelPinMode else targetMode
+        val isPickup = mode == PinSelectionMode.PICKUP
+        val tempLabel = BijnorGeoFence.resolveNearestAreaName(tapped.latitude, tapped.longitude, isPickup)
+        if (isPickup) {
+            pickupPoint = tapped
+            pickupSuggestions = emptyList()
+            suppressPickupSearchText = tempLabel
+            pickupAddress = tempLabel
+        } else {
+            dropPoint = tapped
+            dropSuggestions = emptyList()
+            suppressDropSearchText = tempLabel
+            dropAddress = tempLabel
+        }
+        scope.launch {
+            val resolvedRaw = geocodingService.reverseGeocodeInsideBijnor(tapped.latitude, tapped.longitude)
+            val resolved = BijnorGeoFence.sanitizeLocationLabel(
+                rawLabel = resolvedRaw,
+                lat = tapped.latitude,
+                lng = tapped.longitude,
+                isPickup = isPickup
+            )
+            if (isPickup && pickupPoint?.latitude == tapped.latitude && pickupPoint?.longitude == tapped.longitude) {
+                suppressPickupSearchText = resolved
+                pickupAddress = resolved
+            } else if (!isPickup && dropPoint?.latitude == tapped.latitude && dropPoint?.longitude == tapped.longitude) {
+                suppressDropSearchText = resolved
+                dropAddress = resolved
+            }
+        }
+    }
+
+    // Live Pickup text typing -> immediately jump map to area + show suggestions so user can zoom & pin exact spot
+    LaunchedEffect(pickupAddress) {
+        val clean = pickupAddress.trim()
+        if (suppressPickupSearchText != null && clean == suppressPickupSearchText?.trim()) {
+            suppressPickupSearchText = null
+            return@LaunchedEffect
+        }
+        if (clean.length < 3) {
+            pickupSuggestions = emptyList()
+            isSearchingPickup = false
+            return@LaunchedEffect
+        }
+        BijnorGeoFence.resolveKnownLocationPoint(clean)?.let { known ->
+            pickupPoint = known
+            focusParcelMap(known, zoom = 14.8)
+        }
+        delay(320L)
+        isSearchingPickup = true
+        val results = geocodingService.searchInsideBijnor(clean).getOrDefault(emptyList())
+        isSearchingPickup = false
+        pickupSuggestions = results.take(4)
+        results.firstOrNull()?.let { top ->
+            val gp = GeoPoint(top.lat, top.lng)
+            pickupPoint = gp
+            focusParcelMap(gp, zoom = 15.2)
+        }
+    }
+
+    // Live Drop text typing -> immediately jump map to area + show suggestions so user can zoom & pin exact spot
+    LaunchedEffect(dropAddress) {
+        val clean = dropAddress.trim()
+        if (suppressDropSearchText != null && clean == suppressDropSearchText?.trim()) {
+            suppressDropSearchText = null
+            return@LaunchedEffect
+        }
+        if (clean.length < 3) {
+            dropSuggestions = emptyList()
+            isSearchingDrop = false
+            return@LaunchedEffect
+        }
+        BijnorGeoFence.resolveKnownLocationPoint(clean)?.let { known ->
+            dropPoint = known
+            focusParcelMap(known, zoom = 14.8)
+        }
+        delay(320L)
+        isSearchingDrop = true
+        val results = geocodingService.searchInsideBijnor(clean).getOrDefault(emptyList())
+        isSearchingDrop = false
+        dropSuggestions = results.take(4)
+        results.firstOrNull()?.let { top ->
+            val gp = GeoPoint(top.lat, top.lng)
+            dropPoint = gp
+            focusParcelMap(gp, zoom = 15.2)
+        }
+    }
+
+    // Auto-calculate exact road route & distance whenever Pickup & Drop pins update
+    LaunchedEffect(pickupPoint, dropPoint, pickupAddress, dropAddress) {
+        val cleanPickup = pickupAddress.trim()
+        val cleanDrop = dropAddress.trim()
+        val pPt = pickupPoint
+        val dPt = dropPoint
+        if (pPt != null && dPt != null && (cleanPickup.isNotBlank() || cleanDrop.isNotBlank())) {
+            isCalculatingDistance = true
+            delay(250L)
+            val route = routingService.fetchRoute(
+                pickupLat = pPt.latitude,
+                pickupLng = pPt.longitude,
+                dropLat = dPt.latitude,
+                dropLng = dPt.longitude
+            )
+            parcelRoutePoints = route.points
+            calculatedDistanceKm = maxOf(1.0, route.distanceKm)
+            distanceSourceLabel = if (route.isOsrmRoute) {
+                "Pinned OSRM road route"
+            } else {
+                "Pinned Bijnor route"
+            }
+            isCalculatingDistance = false
+        } else {
+            parcelRoutePoints = emptyList()
+            calculatedDistanceKm = null
+            isCalculatingDistance = false
+            distanceSourceLabel = ""
+        }
+    }
+
+    val parsedWeightGrams = remember(weightInput, weightUnit) {
+        parseParcelWeightToGrams(weightInput, weightUnit)
+    }
+    val isWeightInvalid = weightInput.isNotBlank() && parsedWeightGrams == null
+    val isWeightValid = parsedWeightGrams != null && parsedWeightGrams >= 1L
+
+    val parsedDimensions = remember(lengthInput, widthInput, heightInput, dimensionUnit) {
+        parseParcelDimensions(lengthInput, widthInput, heightInput, dimensionUnit)
+    }
+    val hasAnyDimensionInput = lengthInput.isNotBlank() || widthInput.isNotBlank() || heightInput.isNotBlank()
+    val hasAllDimensionInputs = lengthInput.isNotBlank() && widthInput.isNotBlank() && heightInput.isNotBlank()
+    val isDimensionInvalid = (hasAllDimensionInputs && parsedDimensions == null) ||
+        listOf(lengthInput, widthInput, heightInput).any { raw ->
+            raw.isNotBlank() && (raw.toDoubleOrNull()?.let { it <= 0.0 || !it.isFinite() } ?: true)
+        }
+
+    val parcelSettings = featureConfig.parcelSettings
+
+    val tierResult = remember(parsedWeightGrams, parsedDimensions, parcelSettings) {
+        if (parsedWeightGrams != null && parsedDimensions != null) {
+            resolveParcelVehicleTier(
+                weightGrams = parsedWeightGrams,
+                dimensions = parsedDimensions,
+                parcelSettings = parcelSettings
+            )
+        } else {
+            null
+        }
+    }
+
+    val eligibleVehicle = tierResult?.eligibleVehicle
+
+    val fareInr = remember(calculatedDistanceKm, parsedWeightGrams, eligibleVehicle, parcelSettings) {
+        val dist = calculatedDistanceKm
+        val weight = parsedWeightGrams
+        val vehicle = eligibleVehicle
+        if (dist != null && weight != null && vehicle != null) {
+            calculateParcelDeliveryFareInr(
+                distanceKm = dist,
+                weightGrams = weight,
+                vehicleType = vehicle,
+                parcelSettings = parcelSettings
+            )
+        } else {
+            null
+        }
+    }
+
+    val cleanPhoneDigits = receiverPhone.filter { it.isDigit() }
+    val canSubmit = !isBusy &&
+        pickupAddress.isNotBlank() &&
+        dropAddress.isNotBlank() &&
+        pickupPoint != null &&
+        dropPoint != null &&
+        receiverName.isNotBlank() &&
+        cleanPhoneDigits.length >= 10 &&
+        isWeightValid &&
+        parsedDimensions != null &&
+        eligibleVehicle != null &&
+        calculatedDistanceKm != null &&
+        !isCalculatingDistance &&
+        fareInr != null
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        Surface(color = CharcoalSurface, shadowElevation = 2.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("parcel_back_button")
+                ) {
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Send Parcel / Cargo",
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = "Pin exact Pickup & Drop on map • Captain navigates via map",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+            }
+        }
+
+        // Interactive Map Container (always independent of LazyColumn scroll so pinch/pan/tap work smoothly)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(if (isFullMapMode) 1f else 0.36f)
+                .clipToBounds()
+                .testTag("parcel_interactive_map_container")
+        ) {
+            BijnorDistrictMapView(
+                pickupLatLng = pickupPoint,
+                dropLatLng = dropPoint,
+                routePoints = parcelRoutePoints,
+                onlineCaptains = emptyList(),
+                isSatellite = isSatellite,
+                pinMode = parcelPinMode,
+                interactivePins = true,
+                onToggleSatellite = onToggleSatellite,
+                onPinMoved = ::handleMapPinMoved,
+                onRequestGpsCenter = ::requestGpsPickup,
+                controlsTopPadding = 4.dp,
+                cameraFocusTarget = focusTarget,
+                cameraFocusZoom = focusZoom,
+                cameraFocusSeq = focusSeq,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            Surface(
+                onClick = { isFullMapMode = !isFullMapMode },
+                shape = CircleShape,
+                color = CharcoalSurface.copy(alpha = 0.96f),
+                border = BorderStroke(1.2.dp, SawariAmber),
+                shadowElevation = 6.dp,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 10.dp, bottom = 10.dp)
+                    .testTag("parcel_toggle_full_map_button")
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isFullMapMode) Icons.Rounded.ExpandLess else Icons.Rounded.Fullscreen,
+                        contentDescription = if (isFullMapMode) "Show Form" else "Full Map",
+                        tint = SawariAmberBright,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Text(
+                        text = if (isFullMapMode) "Show Form" else "Full Map",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+
+        if (!isFullMapMode) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(0.64f),
+                color = ObsidianBg
+            ) {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("parcel_delivery_list"),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                ) {
+                    item(key = "parcel_booking_form") {
+                        Sawari3DGlassCard(highlighted = true, accentColor = SawariEmerald) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(12.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(Icons.Rounded.LocalShipping, contentDescription = null, tint = SawariEmerald)
+                                    Text(
+                                        text = "Parcel Pickup & Drop Pins",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+
+                                // Pin Mode Switcher (Pickup P vs Drop D)
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Surface(
+                                        onClick = {
+                                            parcelPinMode = PinSelectionMode.PICKUP
+                                            pickupPoint?.let { focusParcelMap(it, 15.8) }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (parcelPinMode == PinSelectionMode.PICKUP) SawariEmeraldSurface else ElevatedCard,
+                                        border = BorderStroke(
+                                            1.2.dp,
+                                            if (parcelPinMode == PinSelectionMode.PICKUP) SawariEmerald else GlassBorder
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("parcel_pin_mode_pickup")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(16.dp))
+                                            Column {
+                                                Text("Pickup Pin (P)", style = MaterialTheme.typography.labelSmall, color = SawariEmeraldBright, fontWeight = FontWeight.ExtraBold)
+                                                Text(
+                                                    text = if (pickupPoint != null) "Pinned on map" else "Tap map",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Surface(
+                                        onClick = {
+                                            parcelPinMode = PinSelectionMode.DROP
+                                            dropPoint?.let { focusParcelMap(it, 15.8) }
+                                        },
+                                        shape = RoundedCornerShape(12.dp),
+                                        color = if (parcelPinMode == PinSelectionMode.DROP) SawariAmberSurface else ElevatedCard,
+                                        border = BorderStroke(
+                                            1.2.dp,
+                                            if (parcelPinMode == PinSelectionMode.DROP) SawariAmber else GlassBorder
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("parcel_pin_mode_drop")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = SawariAmberDark, modifier = Modifier.size(16.dp))
+                                            Column {
+                                                Text("Drop Pin (D)", style = MaterialTheme.typography.labelSmall, color = SawariAmberDark, fontWeight = FontWeight.ExtraBold)
+                                                Text(
+                                                    text = if (dropPoint != null) "Pinned on map" else "Tap map or type",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    parcelCategories.forEach { cat ->
+                                        FilterChip(
+                                            selected = selectedCategory == cat,
+                                            onClick = { selectedCategory = cat },
+                                            label = { Text(cat, fontWeight = FontWeight.Bold) },
+                                            colors = FilterChipDefaults.filterChipColors(
+                                                selectedContainerColor = SawariEmeraldSurface,
+                                                selectedLabelColor = SawariEmeraldBright
+                                            ),
+                                            modifier = Modifier.testTag("parcel_cat_$cat")
+                                        )
+                                    }
+                                }
+
+                                // Pickup Address with auto-GPS + live area search + map zoom-pin
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Pickup Address *",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (pickupPoint != null) {
+                                            Text(
+                                                text = "✓ Map Pin Set",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SawariEmeraldBright,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = pickupAddress,
+                                        onValueChange = {
+                                            parcelPinMode = PinSelectionMode.PICKUP
+                                            pickupAddress = it
+                                        },
+                                        placeholder = {
+                                            Text(
+                                                text = "Type pickup area or tap GPS / map pin",
+                                                color = TextSecondary.copy(alpha = 0.72f)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                    if (pickupAddress.isNotEmpty()) {
+                                                        IconButton(
+                                                            onClick = {
+                                                                pickupAddress = ""
+                                                                pickupSuggestions = emptyList()
+                                                            },
+                                                            modifier = Modifier.size(48.dp)
+                                                        ) {
+                                                            Icon(Icons.Rounded.Close, contentDescription = "Clear Pickup", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                                        }
+                                                    }
+                                                    IconButton(
+                                                        onClick = ::requestGpsPickup,
+                                                        modifier = Modifier
+                                                            .size(48.dp)
+                                                            .testTag("parcel_use_gps_pickup_button")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Rounded.MyLocation,
+                                                            contentDescription = "Use current GPS pickup address",
+                                                            tint = SawariEmerald
+                                                        )
+                                                    }
+                                                }
+                                            },
+                                            singleLine = true,
+                                            colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .onFocusChanged { state ->
+                                                    if (state.isFocused) {
+                                                        parcelPinMode = PinSelectionMode.PICKUP
+                                                        pickupPoint?.let { focusParcelMap(it, 15.8) }
+                                                    }
+                                                }
+                                                .testTag("parcel_pickup_input")
+                                        )
+                                    if (isSearchingPickup) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = SawariEmerald)
+                                    }
+                                    if (pickupSuggestions.isNotEmpty()) {
+                                        ParcelPlaceSuggestionList(
+                                            suggestions = pickupSuggestions,
+                                            accentColor = SawariEmerald,
+                                            onSelect = { place ->
+                                                val gp = GeoPoint(place.lat, place.lng)
+                                                pickupPoint = gp
+                                                suppressPickupSearchText = place.displayName
+                                                pickupAddress = place.displayName
+                                                pickupSuggestions = emptyList()
+                                                parcelPinMode = PinSelectionMode.PICKUP
+                                                focusParcelMap(gp, zoom = 16.2)
+                                            }
+                                        )
+                                    }
+                                }
+
+                                // Delivery Drop Address with live area search + map zoom-pin
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "Delivery Drop Address *",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        if (dropPoint != null) {
+                                            Text(
+                                                text = "✓ Map Pin Set",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SawariAmberBright,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = dropAddress,
+                                        onValueChange = {
+                                            parcelPinMode = PinSelectionMode.DROP
+                                            dropAddress = it
+                                        },
+                                        placeholder = {
+                                            Text(
+                                                text = "Type drop area to view on map, then zoom & pin",
+                                                color = TextSecondary.copy(alpha = 0.72f)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            if (dropAddress.isNotEmpty()) {
+                                                IconButton(
+                                                    onClick = {
+                                                        dropAddress = ""
+                                                        dropPoint = null
+                                                        dropSuggestions = emptyList()
+                                                    },
+                                                    modifier = Modifier.size(48.dp)
+                                                ) {
+                                                    Icon(Icons.Rounded.Close, contentDescription = "Clear Drop", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                                }
+                                            }
+                                        },
+                                        singleLine = true,
+                                        colors = sawariTextFieldColors(focusedBorderColor = SawariAmberDark),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .onFocusChanged { state ->
+                                                if (state.isFocused) {
+                                                    parcelPinMode = PinSelectionMode.DROP
+                                                    dropPoint?.let { focusParcelMap(it, 15.8) }
+                                                }
+                                            }
+                                            .testTag("parcel_drop_input")
+                                    )
+                                    if (isSearchingDrop) {
+                                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = SawariAmber)
+                                    }
+                                    if (dropSuggestions.isNotEmpty()) {
+                                        ParcelPlaceSuggestionList(
+                                            suggestions = dropSuggestions,
+                                            accentColor = SawariAmber,
+                                            onSelect = { place ->
+                                                val gp = GeoPoint(place.lat, place.lng)
+                                                dropPoint = gp
+                                                suppressDropSearchText = place.displayName
+                                                dropAddress = place.displayName
+                                                dropSuggestions = emptyList()
+                                                parcelPinMode = PinSelectionMode.DROP
+                                                focusParcelMap(gp, zoom = 16.2)
+                                            }
+                                        )
+                                    }
+                                    Text(
+                                        text = "Tip: Type area above -> map jumps there -> zoom in & tap map (or 'Pin Here') to mark exact location.",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Receiver Name *",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        OutlinedTextField(
+                                            value = receiverName,
+                                            onValueChange = { receiverName = it },
+                                            placeholder = {
+                                                Text(
+                                                    text = "e.g. Rahul Sharma",
+                                                    color = TextSecondary.copy(alpha = 0.72f)
+                                                )
+                                            },
+                                            singleLine = true,
+                                            colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("parcel_receiver_name_input")
+                                        )
+                                    }
+                                    Column(
+                                        modifier = Modifier.weight(1f),
+                                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "Receiver Phone *",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        OutlinedTextField(
+                                            value = receiverPhone,
+                                            onValueChange = { receiverPhone = it.filter { ch -> ch.isDigit() }.take(10) },
+                                            placeholder = {
+                                                Text(
+                                                    text = "10-digit mobile",
+                                                    color = TextSecondary.copy(alpha = 0.72f)
+                                                )
+                                            },
+                                            singleLine = true,
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                                            colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("parcel_receiver_phone_input")
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (calculatedDistanceKm != null) SawariBlueSurface else ElevatedCard,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (calculatedDistanceKm != null) SawariBlue.copy(alpha = 0.55f) else GlassBorder
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("parcel_auto_distance_card")
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Route,
+                                            contentDescription = "Auto-calculated distance",
+                                            tint = if (calculatedDistanceKm != null) SawariBlue else TextSecondary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = "Distance (Auto-Calculated)",
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = when {
+                                                    isCalculatingDistance -> "Calculating road distance between pinned spots..."
+                                                    calculatedDistanceKm != null -> distanceSourceLabel
+                                                    else -> "Pin Pickup & Drop on map to calculate distance automatically"
+                                                },
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        if (isCalculatingDistance) {
+                                            CircularProgressIndicator(
+                                                modifier = Modifier.size(20.dp),
+                                                strokeWidth = 2.dp,
+                                                color = SawariBlue
+                                            )
+                                        } else if (calculatedDistanceKm != null) {
+                                            Text(
+                                                text = "${String.format(Locale.US, "%.1f", calculatedDistanceKm)} km",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = SawariBlue,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Text(
+                                        text = "Parcel Weight * (Grams or Kg — No Upper Limit)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ParcelWeightUnit.entries.forEach { unit ->
+                                            FilterChip(
+                                                selected = weightUnit == unit,
+                                                onClick = { weightUnit = unit },
+                                                label = { Text(unit.displayLabel, fontWeight = FontWeight.Bold) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = SawariAmberSurface,
+                                                    selectedLabelColor = SawariAmberDark
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("parcel_weight_unit_${unit.shortLabel}")
+                                            )
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = weightInput,
+                                        onValueChange = { raw -> weightInput = sanitizeDecimalInput(raw, maxChars = 10) },
+                                        placeholder = {
+                                            Text(
+                                                text = if (weightUnit == ParcelWeightUnit.GRAMS) {
+                                                    "Enter weight in grams (e.g. 250, 500, 1500)"
+                                                } else {
+                                                    "Enter weight in kg (e.g. 0.5, 15, 85)"
+                                                },
+                                                color = TextSecondary.copy(alpha = 0.72f)
+                                            )
+                                        },
+                                        suffix = {
+                                            Text(
+                                                text = weightUnit.shortLabel,
+                                                color = TextSecondary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        },
+                                        isError = isWeightInvalid,
+                                        supportingText = {
+                                            val weightGuide = remember(parcelSettings) {
+                                                buildList {
+                                                    add("Starts from 1 g")
+                                                    if (parcelSettings.bike.enabled) {
+                                                        add("Bike ${parcelSettings.bike.formatMaxWeightLabel()}")
+                                                    }
+                                                    if (parcelSettings.eRickshaw.enabled) {
+                                                        add("E-Ricksha ${parcelSettings.eRickshaw.formatMaxWeightLabel()}")
+                                                    }
+                                                    if (parcelSettings.miniTruck.enabled) {
+                                                        add("Mini-Truck ${parcelSettings.miniTruck.formatMaxWeightLabel()}")
+                                                    }
+                                                }.joinToString(" • ")
+                                            }
+                                            Text(
+                                                text = when {
+                                                    isWeightInvalid -> "Please enter a valid positive weight starting from 1 gram."
+                                                    parsedWeightGrams != null -> "Weight: ${formatParcelWeightLabel(parsedWeightGrams)}"
+                                                    else -> weightGuide
+                                                },
+                                                color = if (isWeightInvalid) SawariCoral else TextSecondary
+                                            )
+                                        },
+                                        singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                        colors = sawariTextFieldColors(focusedBorderColor = SawariAmberDark),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("parcel_custom_weight_input")
+                                    )
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Straighten,
+                                            contentDescription = null,
+                                            tint = SawariEmerald,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Parcel Dimensions * (Length × Width × Height)",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        ParcelDimensionUnit.entries.forEach { unit ->
+                                            FilterChip(
+                                                selected = dimensionUnit == unit,
+                                                onClick = { dimensionUnit = unit },
+                                                label = { Text(unit.displayLabel, fontWeight = FontWeight.Bold) },
+                                                colors = FilterChipDefaults.filterChipColors(
+                                                    selectedContainerColor = SawariEmeraldSurface,
+                                                    selectedLabelColor = SawariEmeraldBright
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("parcel_dim_unit_${unit.shortLabel}")
+                                            )
+                                        }
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        OutlinedTextField(
+                                            value = lengthInput,
+                                            onValueChange = { lengthInput = sanitizeDecimalInput(it) },
+                                            placeholder = {
+                                                Text(
+                                                    text = "L (${dimensionUnit.shortLabel})",
+                                                    color = TextSecondary.copy(alpha = 0.72f)
+                                                )
+                                            },
+                                            singleLine = true,
+                                            isError = isDimensionInvalid && lengthInput.isNotBlank(),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("parcel_dim_length_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = widthInput,
+                                            onValueChange = { widthInput = sanitizeDecimalInput(it) },
+                                            placeholder = {
+                                                Text(
+                                                    text = "W (${dimensionUnit.shortLabel})",
+                                                    color = TextSecondary.copy(alpha = 0.72f)
+                                                )
+                                            },
+                                            singleLine = true,
+                                            isError = isDimensionInvalid && widthInput.isNotBlank(),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("parcel_dim_width_input")
+                                        )
+                                        OutlinedTextField(
+                                            value = heightInput,
+                                            onValueChange = { heightInput = sanitizeDecimalInput(it) },
+                                            placeholder = {
+                                                Text(
+                                                    text = "H (${dimensionUnit.shortLabel})",
+                                                    color = TextSecondary.copy(alpha = 0.72f)
+                                                )
+                                            },
+                                            singleLine = true,
+                                            isError = isDimensionInvalid && heightInput.isNotBlank(),
+                                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                                            colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .testTag("parcel_dim_height_input")
+                                        )
+                                    }
+                                    val dimensionGuide = remember(parcelSettings, dimensionUnit) {
+                                        buildList {
+                                            if (parcelSettings.bike.enabled) {
+                                                add("Bike max: ${parcelSettings.bike.formatMaxDimensionsLabel(dimensionUnit)}")
+                                            }
+                                            if (parcelSettings.eRickshaw.enabled) {
+                                                add("E-Ricksha max: ${parcelSettings.eRickshaw.formatMaxDimensionsLabel(dimensionUnit)}")
+                                            }
+                                            if (parcelSettings.miniTruck.enabled) {
+                                                val truckDims = parcelSettings.miniTruck.formatMaxDimensionsLabel(dimensionUnit)
+                                                add(if (truckDims == "No size cap") "Larger: Mini-Truck" else "Mini-Truck max: $truckDims")
+                                            }
+                                        }.joinToString(" • ").ifBlank { "Vehicle capacity limits synced from Admin" }
+                                    }
+                                    Text(
+                                        text = when {
+                                            isDimensionInvalid -> "Please enter positive numbers for Length, Width, and Height."
+                                            parsedDimensions != null -> "Size: ${parsedDimensions.formatLabel()}"
+                                            hasAnyDimensionInput -> "Enter all three dimensions (Length, Width, Height) to match vehicle capacity."
+                                            else -> dimensionGuide
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isDimensionInvalid) SawariCoral else TextSecondary
+                                    )
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text(
+                                        text = "Eligible Delivery Vehicle *",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    if (tierResult == null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = ElevatedCard,
+                                            border = BorderStroke(1.dp, GlassBorder),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("parcel_vehicle_pending_card")
+                                        ) {
+                                            Text(
+                                                text = "Enter parcel weight and dimensions (L × W × H) to display your eligible vehicle based on live Admin capacity rules.",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextSecondary,
+                                                modifier = Modifier.padding(14.dp)
+                                            )
+                                        }
+                                    } else if (eligibleVehicle == null) {
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = SawariCoral.copy(alpha = 0.14f),
+                                            border = BorderStroke(1.2.dp, SawariCoral.copy(alpha = 0.7f)),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("parcel_vehicle_unavailable_card")
+                                        ) {
+                                            Text(
+                                                text = tierResult.tierReason,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = SawariCoral,
+                                                fontWeight = FontWeight.SemiBold,
+                                                modifier = Modifier.padding(14.dp)
+                                            )
+                                        }
+                                    } else {
+                                        val vehicle = eligibleVehicle
+                                        val tierConfig = parcelSettings.configFor(vehicle)
+                                        val vehicleIcon = when (vehicle) {
+                                            ParcelVehicleType.BIKE -> Icons.Rounded.TwoWheeler
+                                            ParcelVehicleType.E_RICKSHAW -> Icons.Rounded.ElectricRickshaw
+                                            ParcelVehicleType.MINI_TRUCK -> Icons.Rounded.LocalShipping
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = SawariEmeraldSurface,
+                                            border = BorderStroke(1.5.dp, SawariEmerald),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("parcel_vehicle_${vehicle.wireValue.lowercase()}")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Icon(
+                                                    imageVector = vehicleIcon,
+                                                    contentDescription = vehicle.displayName,
+                                                    tint = SawariEmeraldBright,
+                                                    modifier = Modifier.size(26.dp)
+                                                )
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                                    ) {
+                                                        Text(
+                                                            text = vehicle.displayName,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            color = SawariEmeraldBright,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        )
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = SawariEmerald.copy(alpha = 0.22f)
+                                                        ) {
+                                                            Text(
+                                                                text = "MATCHED TIER",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = SawariEmeraldBright,
+                                                                fontWeight = FontWeight.Bold,
+                                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = "Base ₹${tierConfig.baseFareInr} • ₹${tierConfig.perKmInr}/km • ${tierResult.tierReason}",
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = TextSecondary
+                                                    )
+                                                }
+                                                Text(
+                                                    text = fareInr?.let { "₹$it" } ?: "--",
+                                                    style = MaterialTheme.typography.titleMedium,
+                                                    color = SawariEmeraldBright,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    Text(
+                                        text = "Delivery Instructions (Optional)",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    OutlinedTextField(
+                                        value = instructions,
+                                        onValueChange = { instructions = it },
+                                        placeholder = {
+                                            Text(
+                                                text = "e.g. Call at gate, handle fragile items carefully",
+                                                color = TextSecondary.copy(alpha = 0.72f)
+                                            )
+                                        },
+                                        singleLine = true,
+                                        colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("parcel_instructions_input")
+                                    )
+                                }
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = SawariAmberSurface,
+                                    border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.55f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            val summaryParts = buildList {
+                                                add(eligibleVehicle?.displayName ?: "Select size & weight")
+                                                calculatedDistanceKm?.let {
+                                                    add("${String.format(Locale.US, "%.1f", it)} km")
+                                                } ?: add("Auto distance")
+                                                parsedWeightGrams?.let { add(formatParcelWeightLabel(it)) }
+                                                parsedDimensions?.let { add(it.formatLabel()) }
+                                            }
+                                            Text(
+                                                text = summaryParts.joinToString(" • "),
+                                                style = MaterialTheme.typography.labelMedium,
+                                                color = SawariAmberDark,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            val formulaSubtitle = if (eligibleVehicle != null && calculatedDistanceKm != null) {
+                                                val cfg = parcelSettings.configFor(eligibleVehicle)
+                                                "Base ₹${cfg.baseFareInr} + ${String.format(Locale.US, "%.1f", calculatedDistanceKm)} km × ₹${cfg.perKmInr}/km • OTP delivery"
+                                            } else {
+                                                "Live Admin rates (Base + Per-km) • OTP verified delivery"
+                                            }
+                                            Text(
+                                                text = formulaSubtitle,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                        Text(
+                                            text = fareInr?.let { "₹$it" } ?: "₹--",
+                                            style = MaterialTheme.typography.titleLarge,
+                                            color = SawariAmberDark,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
+                                }
+
+                                Button(
+                                    onClick = {
+                                        val finalPickupPt = pickupPoint ?: return@Button
+                                        val finalDropPt = dropPoint ?: return@Button
+                                        val finalGrams = parsedWeightGrams ?: return@Button
+                                        val finalDims = parsedDimensions ?: return@Button
+                                        val finalVehicle = eligibleVehicle ?: return@Button
+                                        val finalDistance = calculatedDistanceKm ?: return@Button
+                                        val finalFare = fareInr ?: return@Button
+                                        onCreateParcelOrder(
+                                            pickupAddress,
+                                            finalPickupPt.latitude,
+                                            finalPickupPt.longitude,
+                                            dropAddress,
+                                            finalDropPt.latitude,
+                                            finalDropPt.longitude,
+                                            receiverName,
+                                            cleanPhoneDigits,
+                                            finalDistance,
+                                            selectedCategory,
+                                            finalVehicle,
+                                            finalGrams,
+                                            finalDims.formatLabel(),
+                                            instructions,
+                                            finalFare
+                                        ) {
+                                            dropAddress = ""
+                                            dropPoint = null
+                                            dropSuggestions = emptyList()
+                                            receiverName = ""
+                                            receiverPhone = ""
+                                            weightInput = ""
+                                            lengthInput = ""
+                                            widthInput = ""
+                                            heightInput = ""
+                                            instructions = ""
+                                        }
+                                    },
+                                    enabled = canSubmit,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = SawariAmber,
+                                        contentColor = OnAmberText
+                                    ),
+                                    shape = RoundedCornerShape(14.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(50.dp)
+                                        .testTag("parcel_submit_button")
+                                ) {
+                                    Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = if (eligibleVehicle != null && fareInr != null) {
+                                            "Book ${eligibleVehicle.displayName} Parcel • ₹$fareInr"
+                                        } else {
+                                            "Enter Details to Book Parcel"
+                                        },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    item(key = "my_parcels_header") {
+                        Text(
+                            text = "My Parcel Deliveries (${myParcels.size})",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+
+                    if (myParcels.isEmpty()) {
+                        item(key = "my_parcels_empty") {
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = CharcoalSurface,
+                                border = BorderStroke(1.dp, GlassBorder),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(20.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(28.dp))
+                                    Text("No parcel orders yet", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                    Text("Send medicines, tiffin, documents or shop packages safely across Bijnor.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                }
+                            }
+                        }
+                    } else {
+                        items(myParcels, key = { it.id }) { parcel ->
+                            val accent = when (parcel.status) {
+                                ServiceBookingStatus.DELIVERED.wireValue -> SawariEmerald
+                                ServiceBookingStatus.PICKED_UP.wireValue -> SawariBlue
+                                ServiceBookingStatus.ACCEPTED.wireValue -> SawariEmeraldBright
+                                ServiceBookingStatus.CANCELLED.wireValue -> SawariCoral
+                                else -> SawariAmberDark
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = CharcoalSurface,
+                                border = BorderStroke(1.dp, accent.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("parcel_item_${parcel.id}")
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = "${parcel.itemCategory} • ${parcel.effectiveVehicleDisplayName} • ${parcel.effectiveWeightLabel} • ₹${parcel.fareInr}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(shape = CircleShape, color = accent.copy(alpha = 0.16f)) {
+                                            Text(
+                                                text = parcel.status.replace('_', ' ').uppercase(Locale.getDefault()),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = accent,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                            )
+                                        }
+                                    }
+                                    Text("Pickup: ${parcel.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("Drop: ${parcel.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    if (parcel.hasExactPickupPin() && parcel.hasExactDropPin()) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SawariEmeraldBright, modifier = Modifier.size(14.dp))
+                                            Text(
+                                                text = "Exact Pickup & Drop Map Pins Saved",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SawariEmeraldBright,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = buildString {
+                                            append("Distance: ${String.format(Locale.US, "%.1f", parcel.distanceKm)} km")
+                                            if (parcel.dimensionsLabel.isNotBlank()) {
+                                                append(" • Size: ${parcel.dimensionsLabel}")
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = SawariBlue,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text("Receiver: ${parcel.receiverName} (${parcel.receiverPhone})", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+
+                                    when (parcel.status) {
+                                        ServiceBookingStatus.ACCEPTED.wireValue -> {
+                                            if (parcel.deliveryOtp.length == 4) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(14.dp),
+                                                    color = SawariAmber.copy(alpha = 0.16f),
+                                                    border = BorderStroke(1.2.dp, SawariAmber),
+                                                    modifier = Modifier.fillMaxWidth()
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(horizontal = 14.dp, vertical = 10.dp),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Column(modifier = Modifier.weight(1f)) {
+                                                            Text(
+                                                                text = "PARCEL PICKUP OTP",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = SawariAmberBright,
+                                                                fontWeight = FontWeight.ExtraBold
+                                                            )
+                                                            Text(
+                                                                text = "Pickup par Captain ko ye OTP batayein",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = TextSecondary
+                                                            )
+                                                        }
+                                                        Text(
+                                                            text = parcel.deliveryOtp,
+                                                            style = MaterialTheme.typography.headlineMedium,
+                                                            color = SawariAmber,
+                                                            fontWeight = FontWeight.ExtraBold,
+                                                            modifier = Modifier.testTag("user_parcel_otp_${parcel.id}")
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        ServiceBookingStatus.OPEN.wireValue -> {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = ElevatedCard,
+                                                border = BorderStroke(1.dp, GlassBorder),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "Captain accept karne par 4-digit Pickup OTP notification & screen par dikhega.",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                                )
+                                            }
+                                        }
+                                        ServiceBookingStatus.PICKED_UP.wireValue -> {
+                                            Surface(
+                                                shape = RoundedCornerShape(10.dp),
+                                                color = SawariEmeraldSurface,
+                                                border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.55f)),
+                                                modifier = Modifier.fillMaxWidth()
+                                            ) {
+                                                Text(
+                                                    text = "OTP Verified • Parcel In Progress (On the way to Drop)",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = SawariEmeraldBright,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (parcel.captainName.isNotBlank()) {
+                                        HorizontalDivider(color = GlassBorder)
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = "Delivery Captain: ${parcel.captainName}",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = SawariEmeraldBright,
+                                                    fontWeight = FontWeight.Bold
+                                                )
+                                                if (parcel.captainVehicle.isNotBlank()) {
+                                                    Text(parcel.captainVehicle, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                                }
+                                            }
+                                            if (parcel.captainPhone.isNotBlank()) {
+                                                IconButton(
+                                                    onClick = {
+                                                        val dialNum = Sawari.com.model.formatIndianDialNumber(parcel.captainPhone)
+                                                        if (dialNum.isNotBlank()) {
+                                                            context.startActivity(
+                                                                Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNum"))
+                                                            )
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .clip(CircleShape)
+                                                        .background(SawariEmeraldSurface)
+                                                ) {
+                                                    Icon(Icons.Rounded.Call, contentDescription = "Call Delivery Captain", tint = SawariEmerald)
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    if (parcel.status == ServiceBookingStatus.OPEN.wireValue ||
+                                        parcel.status == ServiceBookingStatus.ACCEPTED.wireValue
+                                    ) {
+                                        OutlinedButton(
+                                            onClick = { onCancelParcelOrder(parcel.id) },
+                                            enabled = !isBusy,
+                                            border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.6f)),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("cancel_parcel_${parcel.id}")
+                                        ) {
+                                            Icon(Icons.Rounded.Close, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(16.dp))
+                                            Spacer(Modifier.width(6.dp))
+                                            Text("Cancel Parcel", color = SawariCoral, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParcelPlaceSuggestionList(
+    suggestions: List<BijnorLocation>,
+    accentColor: androidx.compose.ui.graphics.Color,
+    onSelect: (BijnorLocation) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = ElevatedCard,
+        border = BorderStroke(1.dp, GlassBorder),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column {
+            suggestions.forEachIndexed { idx, place ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onSelect(place) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.LocationOn,
+                        contentDescription = null,
+                        tint = accentColor,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = place.displayName,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = TextPrimary,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (idx < suggestions.lastIndex) {
+                    HorizontalDivider(color = SubtleDivider)
+                }
+            }
+        }
+    }
+}

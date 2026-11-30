@@ -1,0 +1,4138 @@
+package Sawari.com.viewmodel
+
+import android.app.Activity
+import android.app.Application
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.SharedPreferences
+import android.graphics.Bitmap
+import android.net.Uri
+import android.os.BatteryManager
+import android.util.Log
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.viewModelScope
+import androidx.lifecycle.viewmodel.CreationExtras
+import Sawari.com.data.SafetyRadarRepository
+import Sawari.com.data.SawariExtensionRepository
+import Sawari.com.data.SawariGrowthRepository
+import Sawari.com.data.SawariRepository
+import Sawari.com.data.SupportComplaintRepository
+import Sawari.com.geo.BijnorGeoFence
+import Sawari.com.geo.BijnorGeocodingService
+import Sawari.com.geo.BijnorRoutingService
+import Sawari.com.geo.GeoPoint
+import Sawari.com.geo.MapFocusEvent
+import Sawari.com.geo.OsrmRouteResult
+import Sawari.com.safety.SAFETY_STATUS_ACTIVE
+import Sawari.com.safety.SafetyAlert
+import Sawari.com.model.ActiveCaptain
+import Sawari.com.model.AdMobConfig
+import Sawari.com.model.AdMobSettings
+import Sawari.com.model.AppSettings
+import Sawari.com.model.BannerAd
+import Sawari.com.model.BijnorLocation
+import Sawari.com.model.BookingCategory
+import Sawari.com.model.CaptainActiveOrderKind
+import Sawari.com.model.CaptainActiveOrderLock
+import Sawari.com.model.CaptainBatteryState
+import Sawari.com.model.CaptainChallengeProgress
+import Sawari.com.model.CaptainDutyPassEntry
+import Sawari.com.model.CaptainLookupResult
+import Sawari.com.model.CaptainMainTab
+import Sawari.com.model.CreateComplaintResult
+import Sawari.com.model.DirectLoginLookupResult
+import Sawari.com.model.DispatchRequest
+import Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS
+import Sawari.com.model.resolveCaptainActiveOrderLock
+import Sawari.com.model.DutyPassPlan
+import Sawari.com.model.DutyPassRequest
+import Sawari.com.model.FAV_TAG_OTHER
+import Sawari.com.model.FareSettings
+import Sawari.com.model.FavoriteLocation
+import Sawari.com.model.GlobalFreePassCampaign
+import Sawari.com.model.KycRequest
+import Sawari.com.model.KycStatus
+import Sawari.com.model.OperationsSettings
+import Sawari.com.model.ParcelDeliveryCompletionResult
+import Sawari.com.model.ParcelDeliveryOrder
+import Sawari.com.model.ParcelVehicleType
+import Sawari.com.model.PromoTransaction
+import Sawari.com.model.ReferralRecord
+import Sawari.com.model.ReferralSettings
+import Sawari.com.model.RentalOutstationBooking
+import Sawari.com.model.RideChallenge
+import Sawari.com.model.RideChatMessage
+import Sawari.com.model.RideCompletionOutcome
+import Sawari.com.model.RideStatus
+import Sawari.com.model.SawariAppTheme
+import Sawari.com.model.SawariCaptain
+import Sawari.com.model.SawariFeatureConfig
+import Sawari.com.model.SawariRide
+import Sawari.com.model.SawariUser
+import Sawari.com.model.ScheduledRideBooking
+import Sawari.com.model.ServiceBookingStatus
+import Sawari.com.model.SpinDeductionOutcome
+import Sawari.com.model.SpinWheelSegment
+import Sawari.com.model.SupportChatMessage
+import Sawari.com.model.SupportComplaint
+import Sawari.com.model.UiState
+import Sawari.com.model.UserMainTab
+import Sawari.com.model.UserNotificationItem
+import Sawari.com.model.UserPromo
+import Sawari.com.model.UserSpinState
+import Sawari.com.model.UserWalletTransaction
+import Sawari.com.model.VEHICLE_SUBTYPE_LOW_SPEED_EV
+import Sawari.com.model.VEHICLE_SUBTYPE_STANDARD
+import Sawari.com.model.VehicleType
+import Sawari.com.model.WalletTopUpRequest
+import Sawari.com.model.PARCEL_OTP_NOTIFICATION_TITLE
+import Sawari.com.model.RIDE_OTP_NOTIFICATION_TITLE
+import Sawari.com.model.calculateWalletPaymentSplit
+import Sawari.com.model.canCaptainAcceptChallenge
+import Sawari.com.model.clampPassengerTipInr
+import Sawari.com.model.countUnseenActiveChallenges
+import Sawari.com.model.formatParcelOtpNotificationBody
+import Sawari.com.model.formatRideOtpNotificationBody
+import Sawari.com.model.formatSignedInr
+import Sawari.com.notifications.RideAlertSoundController
+import Sawari.com.notifications.SawariFirebaseMessagingService
+import Sawari.com.notifications.SawariNotificationHelper
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.util.ImageCompressor
+import Sawari.com.verification.CaptainFaceVerifier
+import Sawari.com.verification.FaceVerificationResult
+import com.google.firebase.FirebaseException
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.PhoneAuthCredential
+import com.google.firebase.auth.PhoneAuthOptions
+import com.google.firebase.auth.PhoneAuthProvider
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.mapNotNull
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
+import java.util.concurrent.TimeUnit
+
+enum class AuthMode {
+    SIGNUP,
+    LOGIN
+}
+
+enum class AppRole {
+    LANDING,
+    USER_AUTH,
+    USER_HOME,
+    USER_WALLET,
+    USER_REFERRAL,
+    USER_SPIN_AND_WIN,
+    USER_SUPPORT,
+    USER_SCHEDULED_RIDES,
+    USER_PARCEL_DELIVERY,
+    USER_RENTAL_OUTSTATION,
+    CAPTAIN_AUTH,
+    CAPTAIN_KYC,
+    CAPTAIN_STATUS,
+    CAPTAIN_DASHBOARD,
+    CAPTAIN_ANALYTICS,
+    CAPTAIN_CHALLENGES,
+    CAPTAIN_DUTY_PASS,
+    CAPTAIN_PROMO_WALLET,
+    CAPTAIN_REFERRAL,
+    CAPTAIN_SPIN_AND_WIN,
+    CAPTAIN_SUPPORT,
+    CAPTAIN_SERVICE_ORDERS
+}
+
+enum class CaptainChallengesTab {
+    ALL,
+    MY
+}
+
+sealed interface PersistentSessionTarget {
+    data class User(val uid: String) : PersistentSessionTarget
+    data class Captain(val uid: String) : PersistentSessionTarget
+    data object None : PersistentSessionTarget
+}
+
+/**
+ * Pure session-restoration resolver used by [FirebaseAuth.AuthStateListener] on app launch
+ * so logged-in Users and Captains stay signed in across app restarts.
+ */
+fun resolvePersistentSessionTarget(
+    firebaseUserPhone: String?,
+    lastActiveRole: String?,
+    savedUserUid: String?,
+    savedCaptainUid: String?,
+    isDirectLoginSession: Boolean
+): PersistentSessionTarget {
+    val cleanFbPhone = firebaseUserPhone?.filter { it.isDigit() }?.takeLast(10)?.takeIf { it.length == 10 }
+    val cleanUserUid = savedUserUid?.filter { it.isDigit() }?.takeLast(10)?.takeIf { it.length == 10 }
+    val cleanCapUid = savedCaptainUid?.filter { it.isDigit() }?.takeLast(10)?.takeIf { it.length == 10 }
+
+    val hasValidAuth = cleanFbPhone != null || isDirectLoginSession
+    if (!hasValidAuth) return PersistentSessionTarget.None
+
+    return when (lastActiveRole?.uppercase()) {
+        "CAPTAIN" -> {
+            val uid = cleanCapUid ?: cleanFbPhone
+            if (uid != null) PersistentSessionTarget.Captain(uid) else PersistentSessionTarget.None
+        }
+        "USER" -> {
+            val uid = cleanUserUid ?: cleanFbPhone
+            if (uid != null) PersistentSessionTarget.User(uid) else PersistentSessionTarget.None
+        }
+        else -> when {
+            cleanCapUid != null && cleanUserUid == null -> PersistentSessionTarget.Captain(cleanCapUid)
+            cleanUserUid != null -> PersistentSessionTarget.User(cleanUserUid)
+            cleanFbPhone != null -> PersistentSessionTarget.User(cleanFbPhone)
+            else -> PersistentSessionTarget.None
+        }
+    }
+}
+
+enum class PinSelectionMode {
+    NONE,
+    PICKUP,
+    DROP
+}
+
+enum class DirectLoginPortalPrompt {
+    NONE,
+    SIGN_UP,
+    GO_TO_USER_LOGIN,
+    GO_TO_CAPTAIN_LOGIN
+}
+
+data class PhoneAuthUiState(
+    val otpSent: Boolean = false,
+    val verificationId: String? = null,
+    val phoneNumber: String = "",
+    val autoFilledCode: String? = null,
+    val loginErrorMessage: String? = null,
+    val loginPrompt: DirectLoginPortalPrompt = DirectLoginPortalPrompt.NONE
+) {
+    val showSignUpPrompt: Boolean get() = loginPrompt == DirectLoginPortalPrompt.SIGN_UP
+}
+
+/**
+ * Tracks whether a live Firebase profile snapshot has been observed for the current session UID.
+ * Prevents false "account removed by Admin" logouts on initial login/signup before the profile loads.
+ */
+class AccountDeletionGuard {
+    var watchedUid: String = ""
+        private set
+    var wasLoaded: Boolean = false
+        private set
+
+    fun reset(newUid: String) {
+        watchedUid = newUid
+        wasLoaded = false
+    }
+
+    /**
+     * Processes a live snapshot for [uid]. Returns true ONLY when the profile previously existed
+     * (wasLoaded == true) for the same [uid] and has now been deleted (exists == false).
+     */
+    fun onSnapshot(uid: String, exists: Boolean): Boolean {
+        if (uid.isBlank()) return false
+        if (uid != watchedUid) {
+            reset(uid)
+        }
+        if (exists) {
+            wasLoaded = true
+            return false
+        }
+        return wasLoaded
+    }
+}
+
+class SawariViewModel(
+    private val repository: SawariRepository,
+    private val growthRepository: SawariGrowthRepository,
+    private val supportRepository: SupportComplaintRepository,
+    private val geocodingService: BijnorGeocodingService,
+    private val routingService: BijnorRoutingService,
+    private val sessionPrefs: SharedPreferences? = null,
+    private val firebaseAuth: FirebaseAuth = FirebaseAuth.getInstance(),
+    private val appContext: Context? = null,
+    private val safetyRadarRepository: SafetyRadarRepository = SafetyRadarRepository(),
+    private val extensionRepository: SawariExtensionRepository = SawariExtensionRepository()
+) : ViewModel() {
+
+    private val _activeUserPhone = MutableStateFlow<String?>(null)
+    val activeUserPhone: StateFlow<String?> = _activeUserPhone.asStateFlow()
+
+    private val _activeCaptainPhone = MutableStateFlow<String?>(null)
+    val activeCaptainPhone: StateFlow<String?> = _activeCaptainPhone.asStateFlow()
+
+    private val _verifiedUser = MutableStateFlow<SawariUser?>(null)
+    private val _verifiedCaptain = MutableStateFlow<SawariCaptain?>(null)
+    private val _captainApplicantDraft = MutableStateFlow<SawariCaptain?>(null)
+    private val _sessionRetryTick = MutableStateFlow(0)
+
+    private val _userAuthMode = MutableStateFlow(AuthMode.SIGNUP)
+    val userAuthMode: StateFlow<AuthMode> = _userAuthMode.asStateFlow()
+
+    private val _captainAuthMode = MutableStateFlow(AuthMode.SIGNUP)
+    val captainAuthMode: StateFlow<AuthMode> = _captainAuthMode.asStateFlow()
+
+    private val _currentRole = MutableStateFlow(AppRole.LANDING)
+    val currentRole: StateFlow<AppRole> = _currentRole.asStateFlow()
+
+    private val _appLanguage = MutableStateFlow(
+        SawariLanguage.fromCode(sessionPrefs?.getString("sawari_app_language", SawariLanguage.ENGLISH.code))
+    )
+    val appLanguage: StateFlow<SawariLanguage> = _appLanguage.asStateFlow()
+
+    fun toggleAppLanguage() {
+        val next = _appLanguage.value.toggled()
+        setAppLanguage(next)
+    }
+
+    fun setAppLanguage(language: SawariLanguage) {
+        _appLanguage.value = language
+        sessionPrefs?.edit()?.putString("sawari_app_language", language.code)?.apply()
+        showMessage(
+            if (language == SawariLanguage.HINDI) "भाषा हिन्दी में बदल दी गई है" else "Language switched to English"
+        )
+    }
+
+    private val _snackbarMessage = MutableStateFlow<String?>(null)
+    val snackbarMessage: StateFlow<String?> = _snackbarMessage.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _isRestoringSession = MutableStateFlow(true)
+    val isRestoringSession: StateFlow<Boolean> = _isRestoringSession.asStateFlow()
+
+    private val _captainChallengesInitialTab = MutableStateFlow(CaptainChallengesTab.ALL)
+    val captainChallengesInitialTab: StateFlow<CaptainChallengesTab> = _captainChallengesInitialTab.asStateFlow()
+
+    private val _lastSeenChallengeTimestamp = MutableStateFlow(0L)
+    private var initialSessionRestoreStarted = false
+    private var authStateListener: FirebaseAuth.AuthStateListener? = null
+    private var notifiedChallengeIds = mutableSetOf<String>()
+    private var challengeBaselineSeeded = false
+
+    // Real Firebase Phone Auth state
+    private val _phoneAuthState = MutableStateFlow(PhoneAuthUiState())
+    val phoneAuthState: StateFlow<PhoneAuthUiState> = _phoneAuthState.asStateFlow()
+
+    private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
+    private var pendingPhone = ""
+    private var pendingName = ""
+    private var pendingVehicleType = VehicleType.BIKE
+    private var pendingVehicleSubType = VEHICLE_SUBTYPE_STANDARD
+    private var pendingReferralCode = ""
+
+    // Map & Ride booking state inside Bijnor District
+    private val _isSatelliteMap = MutableStateFlow(false)
+    val isSatelliteMap: StateFlow<Boolean> = _isSatelliteMap.asStateFlow()
+
+    private val _pinMode = MutableStateFlow(PinSelectionMode.PICKUP)
+    val pinMode: StateFlow<PinSelectionMode> = _pinMode.asStateFlow()
+
+    private val _pickupLocation = MutableStateFlow(
+        BijnorLocation(
+            displayName = "Current Pickup Location, Bijnor",
+            lat = BijnorGeoFence.DISTRICT_CENTER.latitude,
+            lng = BijnorGeoFence.DISTRICT_CENTER.longitude
+        )
+    )
+    val pickupLocation: StateFlow<BijnorLocation> = _pickupLocation.asStateFlow()
+
+    private val _dropLocation = MutableStateFlow<BijnorLocation?>(null)
+    val dropLocation: StateFlow<BijnorLocation?> = _dropLocation.asStateFlow()
+
+    private val _selectedVehicle = MutableStateFlow(VehicleType.BIKE)
+    val selectedVehicle: StateFlow<VehicleType> = _selectedVehicle.asStateFlow()
+
+    private val _selectedBookingCategory = MutableStateFlow(BookingCategory.BIKE_TAXI)
+    val selectedBookingCategory: StateFlow<BookingCategory> = _selectedBookingCategory.asStateFlow()
+
+    private val _selectedSeatsCount = MutableStateFlow(1)
+    val selectedSeatsCount: StateFlow<Int> = _selectedSeatsCount.asStateFlow()
+
+    private val _searchResults = MutableStateFlow<List<BijnorLocation>>(emptyList())
+    val searchResults: StateFlow<List<BijnorLocation>> = _searchResults.asStateFlow()
+
+    private val _isSearchingPlaces = MutableStateFlow(false)
+    val isSearchingPlaces: StateFlow<Boolean> = _isSearchingPlaces.asStateFlow()
+
+    private val _mapFocusEvent = MutableStateFlow<MapFocusEvent?>(null)
+    val mapFocusEvent: StateFlow<MapFocusEvent?> = _mapFocusEvent.asStateFlow()
+    private var mapFocusSeq = 0
+    private var placeSearchJob: Job? = null
+
+    fun focusMapOn(lat: Double, lng: Double, zoom: Double = 15.6) {
+        if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) return
+        mapFocusSeq += 1
+        _mapFocusEvent.value = MapFocusEvent(
+            target = GeoPoint(lat, lng),
+            zoom = zoom,
+            seq = mapFocusSeq
+        )
+    }
+
+    // Observed Firebase Realtime Database streams (ignore transient pre-load nulls until live snapshot loads)
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val currentUserState: StateFlow<UiState<SawariUser?>> = combine(
+        _activeUserPhone,
+        _sessionRetryTick
+    ) { phone, _ -> phone }.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) {
+            flowOf<UiState<SawariUser?>>(UiState.Loading)
+        } else {
+            val cached = _verifiedUser.value?.takeIf { it.userId == phone }
+            val loadGuard = AccountDeletionGuard().apply { reset(phone) }
+            repository.observeUser(phone)
+                .mapNotNull<SawariUser?, UiState<SawariUser?>> { remote ->
+                    val deletedAfterLoad = loadGuard.onSnapshot(phone, remote != null)
+                    when {
+                        remote != null -> {
+                            _verifiedUser.value = remote
+                            UiState.Success(remote)
+                        }
+                        deletedAfterLoad -> {
+                            _verifiedUser.value = null
+                            UiState.Success(null)
+                        }
+                        else -> null // Wait for first live profile snapshot instead of flashing null
+                    }
+                }
+                .onStart {
+                    emit(if (cached != null) UiState.Success(cached) else UiState.Loading)
+                }
+                .catch { err ->
+                    if (cached != null) emit(UiState.Success(cached))
+                    else emit(handleStreamError(err, "Failed to load user profile"))
+                }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, UiState.Loading)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val currentCaptainState: StateFlow<UiState<SawariCaptain?>> = combine(
+        _activeCaptainPhone,
+        _sessionRetryTick
+    ) { phone, _ -> phone }.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) {
+            flowOf<UiState<SawariCaptain?>>(UiState.Loading)
+        } else {
+            val cached = _verifiedCaptain.value?.takeIf { it.userId == phone }
+            val loadGuard = AccountDeletionGuard().apply { reset(phone) }
+            repository.observeCaptain(phone)
+                .mapNotNull<SawariCaptain?, UiState<SawariCaptain?>> { remote ->
+                    val deletedAfterLoad = loadGuard.onSnapshot(phone, remote != null)
+                    when {
+                        remote != null -> {
+                            _verifiedCaptain.value = remote
+                            UiState.Success(remote)
+                        }
+                        deletedAfterLoad -> {
+                            _verifiedCaptain.value = null
+                            UiState.Success(null)
+                        }
+                        else -> null
+                    }
+                }
+                .onStart {
+                    emit(if (cached != null) UiState.Success(cached) else UiState.Loading)
+                }
+                .catch { err ->
+                    if (cached != null) emit(UiState.Success(cached))
+                    else emit(handleStreamError(err, "Failed to load captain profile"))
+                }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, UiState.Loading)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val currentKycState: StateFlow<UiState<KycRequest?>> = combine(
+        _activeCaptainPhone,
+        _sessionRetryTick
+    ) { phone, _ -> phone }.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) {
+            flowOf<UiState<KycRequest?>>(UiState.Success(null))
+        } else {
+            repository.observeKycRequest(phone)
+                .map<KycRequest?, UiState<KycRequest?>> { UiState.Success(it) }
+                .onStart { emit(UiState.Loading) }
+                .catch { err -> emit(handleStreamError(err, "Failed to load KYC status")) }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, UiState.Loading)
+
+    /**
+     * Resolves the Captain profile for KYC and Status screens even before Admin approves
+     * and creates the /captains/{id} node in Realtime Database.
+     */
+    val captainProfileOrApplicant: StateFlow<SawariCaptain?> = combine(
+        currentCaptainState,
+        currentKycState,
+        _captainApplicantDraft
+    ) { capState, kycState, draft ->
+        val approvedCap = (capState as? UiState.Success)?.data
+        if (approvedCap != null) {
+            approvedCap
+        } else {
+            val kyc = (kycState as? UiState.Success)?.data
+            if (kyc != null) {
+                SawariCaptain(
+                    id = kyc.captainId,
+                    userId = kyc.captainId,
+                    name = kyc.name,
+                    phone = kyc.phone,
+                    vehicleType = kyc.vehicleType,
+                    vehicleSubType = kyc.vehicleSubType,
+                    vehicleNumber = kyc.vehicleNumber,
+                    panNumber = kyc.panNumber,
+                    chassisNumber = kyc.chassisNumber,
+                    kycStatus = kyc.status,
+                    rejectionReason = kyc.rejectionReason,
+                    status = "active",
+                    selfieBase64 = kyc.selfieBase64
+                )
+            } else {
+                draft
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val onlineCaptains: StateFlow<List<ActiveCaptain>> = repository.observeOnlineCaptains()
+        .catch { err ->
+            handleStreamError<List<ActiveCaptain>>(err, "Failed to observe online captains")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userRides: StateFlow<List<SawariRide>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else repository.observeUserRides(phone).catch { err ->
+            handleStreamError<List<SawariRide>>(err, "Failed to observe rides")
+            emit(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userActiveDispatch: StateFlow<DispatchRequest?> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(null)
+        else repository.observeUserDispatchRequests(phone)
+            .map { it.firstOrNull() }
+            .catch { err ->
+                handleStreamError<DispatchRequest?>(err, "Failed to observe dispatch status")
+                emit(null)
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val openDispatchRequests: StateFlow<List<DispatchRequest>> = repository.observeOpenDispatchRequests()
+        .catch { err ->
+            handleStreamError<List<DispatchRequest>>(err, "Failed to observe dispatch requests")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val captainRidesStream = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(true to emptyList<SawariRide>())
+        else repository.observeCaptainRides(phone)
+            .map { true to it }
+            .catch { err ->
+                handleStreamError<List<SawariRide>>(err, "Failed to observe captain rides")
+                emit(true to emptyList())
+            }
+            .onStart { emit(false to emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false to emptyList())
+
+    val captainRides: StateFlow<List<SawariRide>> = captainRidesStream
+        .map { it.second }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    // OSRM route state for booking pickup -> drop
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val bookingRoute: StateFlow<OsrmRouteResult?> = combine(_pickupLocation, _dropLocation) { p, d ->
+        p to d
+    }.flatMapLatest { (pickup, drop) ->
+        if (drop == null) {
+            flowOf<OsrmRouteResult?>(null)
+        } else {
+            flow<OsrmRouteResult?> {
+                emit(routingService.fetchRoute(pickup.lat, pickup.lng, drop.lat, drop.lng))
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    // OSRM route points for active user ride OR searching dispatch
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeUserRideRoutePoints: StateFlow<List<GeoPoint>> = combine(userRides, userActiveDispatch) { rides, dispatch ->
+        val activeRide = rides.firstOrNull { ride -> ride.isRideInProgress() }
+        when {
+            activeRide != null -> listOf(activeRide.pickupLat, activeRide.pickupLng, activeRide.dropLat, activeRide.dropLng)
+            dispatch != null -> listOf(dispatch.pickupLat, dispatch.pickupLng, dispatch.dropLat, dispatch.dropLng)
+            else -> null
+        }
+    }.flatMapLatest { coords ->
+        if (coords == null) {
+            flowOf<List<GeoPoint>>(emptyList())
+        } else {
+            flow<List<GeoPoint>> {
+                emit(routingService.fetchRoute(coords[0], coords[1], coords[2], coords[3]).points)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // OSRM route points for active captain ride
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeCaptainRideRoutePoints: StateFlow<List<GeoPoint>> = captainRides.flatMapLatest { rides ->
+        val active = rides.firstOrNull { ride -> ride.isRideInProgress() }
+        if (active == null) {
+            flowOf<List<GeoPoint>>(emptyList())
+        } else {
+            flow<List<GeoPoint>> {
+                emit(routingService.fetchRoute(active.pickupLat, active.pickupLng, active.dropLat, active.dropLng).points)
+            }
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // Dynamic Duty Pass Plans (appConfig/dutyPassPlans)
+    val dutyPassPlans: StateFlow<List<DutyPassPlan>> = repository.observeDutyPassPlans()
+        .catch { err ->
+            handleStreamError<List<DutyPassPlan>>(err, "Failed to load Duty Pass plans")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainDutyPassRequests: StateFlow<List<DutyPassRequest>> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else repository.observeCaptainDutyPassRequests(phone).catch { err ->
+            handleStreamError<List<DutyPassRequest>>(err, "Failed to load your Duty Pass requests")
+            emit(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // ---- USER PROMOS, CAPTAIN PROMO WALLET, CAMPAIGN, CHALLENGES & APP SETTINGS ----
+
+    val userPromos: StateFlow<List<UserPromo>> = growthRepository.observeUserPromos()
+        .catch { err ->
+            handleStreamError<List<UserPromo>>(err, "Failed to load promo offers")
+            emit(emptyList())
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _selectedUserPromo = MutableStateFlow<UserPromo?>(null)
+    val selectedUserPromo: StateFlow<UserPromo?> = _selectedUserPromo.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainPromoTransactions: StateFlow<List<PromoTransaction>> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else growthRepository.observeCaptainPromoTransactions(phone).catch { err ->
+            handleStreamError<List<PromoTransaction>>(err, "Failed to load wallet ledger")
+            emit(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainWalletTopUpRequests: StateFlow<List<WalletTopUpRequest>> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else growthRepository.observeCaptainWalletTopUpRequests(phone).catch { err ->
+            handleStreamError<List<WalletTopUpRequest>>(err, "Failed to load wallet top-up requests")
+            emit(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _lastCompletedRideBill = MutableStateFlow<RideCompletionOutcome?>(null)
+    val lastCompletedRideBill: StateFlow<RideCompletionOutcome?> = _lastCompletedRideBill.asStateFlow()
+
+    val globalFreePassCampaign: StateFlow<GlobalFreePassCampaign> = growthRepository.observeGlobalFreePassCampaign()
+        .catch { emit(GlobalFreePassCampaign()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, GlobalFreePassCampaign())
+
+    val rideChallenge: StateFlow<RideChallenge> = growthRepository.observeRideChallenge()
+        .catch { emit(RideChallenge()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, RideChallenge())
+
+    val allRideChallenges: StateFlow<List<RideChallenge>> = growthRepository.observeAllRideChallenges()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainJoinedChallenges: StateFlow<List<CaptainChallengeProgress>> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else growthRepository.observeCaptainJoinedChallenges(phone)
+            .catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val unseenChallengesCount: StateFlow<Int> = combine(
+        allRideChallenges,
+        captainJoinedChallenges,
+        _lastSeenChallengeTimestamp
+    ) { all, joined, lastSeen ->
+        countUnseenActiveChallenges(
+            allChallenges = all,
+            joinedChallengeIds = joined.map { it.challengeId }.toSet(),
+            lastSeenTimestamp = lastSeen
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
+
+    private val _cachedAppTheme = MutableStateFlow(
+        SawariAppTheme.fromWireValue(sessionPrefs?.getString(PREF_APP_THEME, null))
+    )
+    val activeAppTheme: StateFlow<SawariAppTheme> = _cachedAppTheme.asStateFlow()
+
+    val appSettings: StateFlow<AppSettings> = growthRepository.observeAppSettings()
+        .onEach { settings ->
+            val resolved = settings.resolvedAppTheme
+            _cachedAppTheme.value = resolved
+            sessionPrefs?.edit()?.putString(PREF_APP_THEME, resolved.wireValue)?.apply()
+        }
+        .catch { emit(AppSettings(appTheme = _cachedAppTheme.value.wireValue)) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings(appTheme = _cachedAppTheme.value.wireValue))
+
+    val fareSettings: StateFlow<FareSettings> = growthRepository.observeFareSettings()
+        .catch { emit(FareSettings()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, FareSettings())
+
+    val referralSettings: StateFlow<ReferralSettings> = growthRepository.observeReferralSettings()
+        .catch { emit(ReferralSettings()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, ReferralSettings())
+
+    val operationsSettings: StateFlow<OperationsSettings> = growthRepository.observeOperationsSettings()
+        .catch { emit(OperationsSettings()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, OperationsSettings())
+
+    val bannerAds: StateFlow<List<BannerAd>> = growthRepository.observeBannerAds()
+        .catch { emit(emptyList()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val spinAndWinEnabled: StateFlow<Boolean> = growthRepository.observeSpinAndWinEnabled()
+        .catch { emit(false) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val captainSpinAndWinEnabled: StateFlow<Boolean> = growthRepository.observeCaptainSpinAndWinEnabled()
+        .catch { emit(false) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    val adMobConfig: StateFlow<AdMobConfig?> = growthRepository.observeAdMobConfig()
+        .catch { emit(AdMobConfig()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val adMobSettings: StateFlow<AdMobSettings?> = growthRepository.observeAdMobSettings()
+        .catch { emit(AdMobSettings()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    val featureConfig: StateFlow<SawariFeatureConfig> = extensionRepository.observeFeatureConfig()
+        .catch { emit(SawariFeatureConfig()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, SawariFeatureConfig())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userScheduledRides: StateFlow<List<ScheduledRideBooking>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else extensionRepository.observeUserScheduledRides(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userParcels: StateFlow<List<ParcelDeliveryOrder>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else extensionRepository.observeUserParcels(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userRentalOutstation: StateFlow<List<RentalOutstationBooking>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else extensionRepository.observeUserRentalOutstation(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val captainScheduledStream = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(true to emptyList<ScheduledRideBooking>())
+        else extensionRepository.observeCaptainScheduledRides(phone)
+            .map { true to it }
+            .catch { emit(true to emptyList()) }
+            .onStart { emit(false to emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false to emptyList())
+
+    val captainScheduledRides: StateFlow<List<ScheduledRideBooking>> = combine(
+        captainScheduledStream,
+        currentCaptainState
+    ) { (_, rides), capState ->
+        val cap = (capState as? UiState.Success)?.data ?: return@combine emptyList()
+        Sawari.com.model.filterVisibleScheduledRidesForCaptain(rides, cap)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val captainParcelsStream = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(true to emptyList<ParcelDeliveryOrder>())
+        else extensionRepository.observeCaptainParcels(phone)
+            .map { true to it }
+            .catch { emit(true to emptyList()) }
+            .onStart { emit(false to emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false to emptyList())
+
+    val captainParcels: StateFlow<List<ParcelDeliveryOrder>> = combine(
+        captainParcelsStream,
+        currentCaptainState
+    ) { (_, parcels), capState ->
+        val cap = (capState as? UiState.Success)?.data ?: return@combine emptyList()
+        Sawari.com.model.filterVisibleParcelsForCaptain(parcels, cap)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainParcelHistory: StateFlow<List<ParcelDeliveryOrder>> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else extensionRepository.observeCaptainParcelHistory(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _completedParcelSettlement = MutableStateFlow<ParcelDeliveryCompletionResult?>(null)
+    val completedParcelSettlement: StateFlow<ParcelDeliveryCompletionResult?> = _completedParcelSettlement.asStateFlow()
+
+    fun dismissCompletedParcelSettlement() {
+        _completedParcelSettlement.value = null
+    }
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    private val captainRentalsStream = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(true to emptyList<RentalOutstationBooking>())
+        else extensionRepository.observeCaptainRentalOutstation(phone)
+            .map { true to it }
+            .catch { emit(true to emptyList()) }
+            .onStart { emit(false to emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false to emptyList())
+
+    val captainRentalOutstation: StateFlow<List<RentalOutstationBooking>> = combine(
+        captainRentalsStream,
+        currentCaptainState
+    ) { (_, bookings), capState ->
+        val cap = (capState as? UiState.Success)?.data ?: return@combine emptyList()
+        Sawari.com.model.filterVisibleRentalsForCaptain(bookings, cap)
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+
+    val captainOrdersHydrated: StateFlow<Boolean> = combine(
+        captainRidesStream,
+        captainParcelsStream,
+        captainScheduledStream,
+        captainRentalsStream
+    ) { rides, parcels, scheduled, rentals ->
+        rides.first && parcels.first && scheduled.first && rentals.first
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    private val _captainBatteryState = MutableStateFlow(CaptainBatteryState())
+    val captainBatteryState: StateFlow<CaptainBatteryState> = _captainBatteryState.asStateFlow()
+
+    val captainActiveOrderLock: StateFlow<CaptainActiveOrderLock?> = combine(
+        currentCaptainState,
+        captainRides,
+        captainParcels,
+        captainScheduledRides,
+        captainRentalOutstation
+    ) { capState, rides, parcels, scheduled, rentals ->
+        val capUid = (capState as? UiState.Success)?.data?.userId.orEmpty()
+        resolveCaptainActiveOrderLock(
+            captainUid = capUid,
+            rides = rides,
+            parcels = parcels,
+            scheduledRides = scheduled,
+            rentals = rentals
+        )
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainDailyGoalInr: StateFlow<Long?> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(null)
+        else extensionRepository.observeCaptainDailyGoalInr(phone).catch { emit(null) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    private val _activeUserTab = MutableStateFlow(UserMainTab.HOME)
+    val activeUserTab: StateFlow<UserMainTab> = _activeUserTab.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userWalletTransactions: StateFlow<List<UserWalletTransaction>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else repository.observeUserWalletTransactions(phone).catch { err ->
+            handleStreamError<List<UserWalletTransaction>>(err, "Failed to load wallet history")
+            emit(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userSpinState: StateFlow<UserSpinState> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(UserSpinState())
+        else repository.observeUserSpinState(phone).catch {
+            emit(UserSpinState())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UserSpinState())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainSpinState: StateFlow<UserSpinState> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(UserSpinState())
+        else repository.observeCaptainSpinState(phone).catch {
+            emit(UserSpinState())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), UserSpinState())
+
+    private val _activeCaptainTab = MutableStateFlow(CaptainMainTab.HOME)
+    val activeCaptainTab: StateFlow<CaptainMainTab> = _activeCaptainTab.asStateFlow()
+
+    private val _captainServiceOrdersInitialTab = MutableStateFlow(0)
+    val captainServiceOrdersInitialTab: StateFlow<Int> = _captainServiceOrdersInitialTab.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userNotifications: StateFlow<List<UserNotificationItem>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else repository.observeUserNotifications(phone).catch {
+            emit(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainNotifications: StateFlow<List<UserNotificationItem>> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else repository.observeCaptainNotifications(phone).catch {
+            emit(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userFavorites: StateFlow<List<FavoriteLocation>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else growthRepository.observeUserFavorites(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userReferrals: StateFlow<List<ReferralRecord>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else repository.observeUserReferrals(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainReferrals: StateFlow<List<ReferralRecord>> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else repository.observeCaptainReferrals(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    fun applyUserReferralCode(rawCode: String, onSuccess: () -> Unit = {}) {
+        val uid = _activeUserPhone.value ?: _verifiedUser.value?.userId
+        if (uid.isNullOrBlank()) {
+            showMessage("Please log in to apply a referral code.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.applyUserReferralCode(uid, rawCode)
+            _isBusy.value = false
+            res.onSuccess { referrerPhone ->
+                showMessage("Referral code $referrerPhone linked! Complete your 1st ride to unlock your friend's reward.")
+                onSuccess()
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to apply referral code")
+            }
+        }
+    }
+
+    fun saveUserFavoriteLocation(
+        label: String,
+        address: String,
+        lat: Double,
+        lng: Double,
+        tag: String = FAV_TAG_OTHER
+    ) {
+        val uid = _activeUserPhone.value ?: _verifiedUser.value?.userId
+        if (uid.isNullOrBlank()) {
+            showMessage("Please log in to save favorite places.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = growthRepository.saveUserFavoriteLocation(uid, label, address, lat, lng, tag)
+            _isBusy.value = false
+            res.onSuccess { saved ->
+                showMessage("Saved '${saved.label}' to Favorites!")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to save favorite place")
+            }
+        }
+    }
+
+    fun deleteUserFavoriteLocation(favoriteId: String) {
+        val uid = _activeUserPhone.value ?: _verifiedUser.value?.userId
+        if (uid.isNullOrBlank() || favoriteId.isBlank()) return
+        viewModelScope.launch {
+            val res = growthRepository.deleteUserFavoriteLocation(uid, favoriteId)
+            res.onSuccess {
+                showMessage("Removed from Favorites.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not remove favorite")
+            }
+        }
+    }
+
+    fun selectFavoriteLocation(favorite: FavoriteLocation) {
+        selectSearchLocation(
+            BijnorLocation(
+                displayName = "${favorite.label} • ${favorite.address}",
+                lat = favorite.lat,
+                lng = favorite.lng
+            )
+        )
+    }
+
+    private val _useWalletForBooking = MutableStateFlow(false)
+    val useWalletForBooking: StateFlow<Boolean> = _useWalletForBooking.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeUserRideMessages: StateFlow<List<RideChatMessage>> = userRides
+        .map { rides ->
+            rides.firstOrNull { it.isRideInProgress() }?.id.orEmpty()
+        }
+        .flatMapLatest { rideId ->
+            if (rideId.isBlank()) flowOf(emptyList())
+            else growthRepository.observeRideMessages(rideId).catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeCaptainRideMessages: StateFlow<List<RideChatMessage>> = captainRides
+        .map { rides ->
+            rides.firstOrNull { it.isRideInProgress() }?.id.orEmpty()
+        }
+        .flatMapLatest { rideId ->
+            if (rideId.isBlank()) flowOf(emptyList())
+            else growthRepository.observeRideMessages(rideId).catch { emit(emptyList()) }
+        }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    // ---- HELP & SUPPORT COMPLAINTS & DUAL CHAT ----
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userComplaints: StateFlow<List<SupportComplaint>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else supportRepository.observeUserComplaints(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainComplaints: StateFlow<List<SupportComplaint>> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else supportRepository.observeCaptainComplaints(phone).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private val _activeSupportTicketId = MutableStateFlow<String?>(null)
+    val activeSupportTicketId: StateFlow<String?> = _activeSupportTicketId.asStateFlow()
+
+    private val _activeSupportChannel = MutableStateFlow("userChat")
+    val activeSupportChannel: StateFlow<String> = _activeSupportChannel.asStateFlow()
+
+    private val _preselectedComplaintRide = MutableStateFlow<SawariRide?>(null)
+    val preselectedComplaintRide: StateFlow<SawariRide?> = _preselectedComplaintRide.asStateFlow()
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val activeSupportChatMessages: StateFlow<List<SupportChatMessage>> = combine(
+        _activeSupportTicketId,
+        _activeSupportChannel
+    ) { id, ch -> id to ch }.flatMapLatest { (ticketId, channel) ->
+        if (ticketId.isNullOrBlank()) flowOf(emptyList())
+        else supportRepository.observeTicketChat(ticketId, channel).catch { emit(emptyList()) }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    private var trackedUserActiveRideId: String? = null
+    private var trackedCaptainActiveRideId: String? = null
+    private val notifiedCancelledRideIds = mutableSetOf<String>()
+    private var enforcedInitialOfflineCaptainUid: String? = null
+    private var lastAlertedDispatchId: String? = null
+    private var userRidesBaselineSeededForUid: String? = null
+    private val lastNotifiedUserRideStage = mutableMapOf<String, String>()
+    private var userParcelsBaselineSeededForUid: String? = null
+    private val lastNotifiedUserParcelStage = mutableMapOf<String, String>()
+    private var lastObservedKycKey: String? = null
+    private var lastObservedKycStatus: String? = null
+    private var batteryReceiver: BroadcastReceiver? = null
+
+    init {
+        registerCaptainBatteryMonitor()
+
+        // Seed default central Firebase remote config at appConfig/featureSettings if not present yet
+        viewModelScope.launch {
+            extensionRepository.ensureDefaultFeatureConfigInFirebase()
+        }
+
+        // Auto-Logout Listener #1: Directly watches users/{uid} for the active session.
+        // ONLY triggers forced logout if the profile previously existed (wasLoaded == true)
+        // and was subsequently deleted by Admin — NEVER immediately on initial login/signup.
+        viewModelScope.launch {
+            @OptIn(ExperimentalCoroutinesApi::class)
+            _activeUserPhone.flatMapLatest { uid ->
+                if (uid.isNullOrBlank()) {
+                    flowOf<Pair<String, Boolean>>("" to false)
+                } else {
+                    val deletionGuard = AccountDeletionGuard().apply { reset(uid) }
+                    repository.observeUser(uid)
+                        .map { remote ->
+                            val deletedAfterLoad = deletionGuard.onSnapshot(uid, remote != null)
+                            uid to deletedAfterLoad
+                        }
+                        .catch { err ->
+                            Log.w("SawariVM", "User deletion observer error for $uid", err)
+                        }
+                }
+            }.collect { (watchedUid, deletedAfterLoad) ->
+                val role = _currentRole.value
+                val isUserScreen = role == AppRole.USER_HOME ||
+                    role == AppRole.USER_WALLET ||
+                    role == AppRole.USER_SUPPORT ||
+                    role == AppRole.USER_SCHEDULED_RIDES ||
+                    role == AppRole.USER_PARCEL_DELIVERY ||
+                    role == AppRole.USER_RENTAL_OUTSTATION
+                if (watchedUid.isNotBlank() &&
+                    _activeUserPhone.value == watchedUid &&
+                    isUserScreen &&
+                    deletedAfterLoad
+                ) {
+                    forceLogoutDeletedUser()
+                }
+            }
+        }
+
+        // Auto-Expiry Watcher: immediately expire Locked Welcome Bonus in Firebase once deadline passes
+        viewModelScope.launch {
+            currentUserState.collect { state ->
+                val user = (state as? UiState.Success)?.data ?: return@collect
+                if (user.isLockedBonusExpired()) {
+                    repository.expireUserWelcomeBonusIfNeeded(user.userId)
+                }
+            }
+        }
+
+        // Auto-Logout Listener #2: Directly watches captains/{uid} for the active Captain session.
+        // ONLY triggers forced logout if the approved Captain profile previously existed (wasLoaded == true)
+        // and was subsequently deleted by Admin — NEVER on initial login/signup or pending KYC.
+        viewModelScope.launch {
+            @OptIn(ExperimentalCoroutinesApi::class)
+            _activeCaptainPhone.flatMapLatest { captainUid ->
+                if (captainUid.isNullOrBlank()) {
+                    flowOf<Pair<String, Boolean>>("" to false)
+                } else {
+                    val deletionGuard = AccountDeletionGuard().apply { reset(captainUid) }
+                    repository.observeCaptain(captainUid)
+                        .map { remote ->
+                            val deletedAfterLoad = deletionGuard.onSnapshot(captainUid, remote != null)
+                            captainUid to deletedAfterLoad
+                        }
+                        .catch { err ->
+                            Log.w("SawariVM", "Captain deletion observer error for $captainUid", err)
+                        }
+                }
+            }.collect { (watchedUid, deletedAfterLoad) ->
+                val role = _currentRole.value
+                val isApprovedCaptainScreen = role == AppRole.CAPTAIN_DASHBOARD ||
+                    role == AppRole.CAPTAIN_DUTY_PASS ||
+                    role == AppRole.CAPTAIN_PROMO_WALLET ||
+                    role == AppRole.CAPTAIN_SUPPORT ||
+                    role == AppRole.CAPTAIN_SERVICE_ORDERS
+                if (watchedUid.isNotBlank() &&
+                    _activeCaptainPhone.value == watchedUid &&
+                    isApprovedCaptainScreen &&
+                    deletedAfterLoad
+                ) {
+                    forceLogoutDeletedCaptain()
+                }
+            }
+        }
+
+        // Immediately notify User when Captain cancels an accepted ride (and auto-reassigns)
+        viewModelScope.launch {
+            userRides.collect { rides ->
+                val currentActive = rides.firstOrNull { it.isRideInProgress() }
+                val prevId = trackedUserActiveRideId
+                if (prevId != null && currentActive?.id != prevId) {
+                    val cancelled = rides.firstOrNull {
+                        it.id == prevId &&
+                            it.status == RideStatus.CANCELLED.wireValue &&
+                            it.cancelledBy.equals("CAPTAIN", ignoreCase = true)
+                    }
+                    if (cancelled != null && notifiedCancelledRideIds.add("user_${cancelled.id}")) {
+                        val reason = cancelled.cancellationReason.ifBlank { "Captain unavailable" }
+                        showMessage("Captain cancelled ($reason). Auto-searching for another nearby Captain...")
+                    }
+                }
+                trackedUserActiveRideId = currentActive?.id
+            }
+        }
+
+        // Immediately notify Captain when Passenger cancels an accepted ride
+        viewModelScope.launch {
+            captainRides.collect { rides ->
+                val currentActive = rides.firstOrNull { it.isRideInProgress() }
+                val prevId = trackedCaptainActiveRideId
+                if (prevId != null && currentActive?.id != prevId) {
+                    val cancelled = rides.firstOrNull {
+                        it.id == prevId &&
+                            it.status == RideStatus.CANCELLED.wireValue &&
+                            it.cancelledBy.equals("USER", ignoreCase = true)
+                    }
+                    if (cancelled != null && notifiedCancelledRideIds.add("captain_${cancelled.id}")) {
+                        stopIncomingRideAlert()
+                        val reason = cancelled.cancellationReason.ifBlank { "Plan changed" }
+                        showMessage("Ride cancelled by Passenger: $reason")
+                        appContext?.let { ctx ->
+                            SawariNotificationHelper.showGeneralNotification(
+                                context = ctx,
+                                title = "Ride Cancelled by Passenger",
+                                body = "${cancelled.passengerName.ifBlank { "Passenger" }} cancelled the ride: $reason",
+                                notificationKey = "cap_cancel_${cancelled.id}"
+                            )
+                        }
+                    }
+                }
+                trackedCaptainActiveRideId = currentActive?.id
+            }
+        }
+
+        // FCM Token Sync #1: Persist token on app launch for any previously saved session
+        syncFcmTokenOnLaunch()
+
+        // FCM Token Sync #2: Persist token whenever a Passenger signs in
+        viewModelScope.launch {
+            _activeUserPhone.collect { uid ->
+                if (!uid.isNullOrBlank()) {
+                    syncFcmTokenForUser(uid)
+                }
+            }
+        }
+
+        // FCM Token Sync #3: Persist token whenever a Captain signs in & load seen-challenge marker
+        viewModelScope.launch {
+            _activeCaptainPhone.collect { uid ->
+                if (!uid.isNullOrBlank()) {
+                    syncFcmTokenForCaptain(uid)
+                    _lastSeenChallengeTimestamp.value =
+                        sessionPrefs?.getLong("${PREF_SEEN_CHALLENGE_TS_PREFIX}$uid", 0L) ?: 0L
+                } else {
+                    _lastSeenChallengeTimestamp.value = 0L
+                }
+            }
+        }
+
+        // Real-Time Captain Challenge Alert (fires notification & bell badge when Admin publishes new challenge)
+        viewModelScope.launch {
+            allRideChallenges.collect { challenges ->
+                val activeList = challenges.filter { it.isActive }
+                if (!challengeBaselineSeeded) {
+                    challengeBaselineSeeded = true
+                    notifiedChallengeIds.addAll(activeList.map { it.id })
+                    return@collect
+                }
+                val capUid = _activeCaptainPhone.value
+                if (capUid.isNullOrBlank()) return@collect
+                val ctx = appContext ?: return@collect
+                activeList.forEach { chal ->
+                    if (notifiedChallengeIds.add(chal.id)) {
+                        SawariNotificationHelper.showGeneralNotification(
+                            context = ctx,
+                            title = "New Challenge: ${chal.title}",
+                            body = "Complete ${chal.targetRides} rides in ${chal.durationHours}h to win a ${chal.rewardHours}h Free Duty Pass! Tap All Challenges to join.",
+                            notificationKey = "challenge_${chal.id}"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Persistent Login Session via FirebaseAuth.AuthStateListener
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            if (!initialSessionRestoreStarted) {
+                initialSessionRestoreStarted = true
+                restorePersistentLoginSession(auth)
+            }
+        }
+        authStateListener = listener
+        runCatching { firebaseAuth.addAuthStateListener(listener) }
+            .onFailure {
+                _isRestoringSession.value = false
+            }
+
+        // Real-Time Passenger Push Notifications (Accepted, Captain Arrived, Started, Completed, Cancelled)
+        viewModelScope.launch {
+            userRides.collect { rides ->
+                val activeUid = _activeUserPhone.value.orEmpty()
+                if (activeUid.isBlank()) {
+                    userRidesBaselineSeededForUid = null
+                    lastNotifiedUserRideStage.clear()
+                    return@collect
+                }
+                if (userRidesBaselineSeededForUid != activeUid) {
+                    userRidesBaselineSeededForUid = activeUid
+                    lastNotifiedUserRideStage.clear()
+                    rides.forEach { ride ->
+                        lastNotifiedUserRideStage[ride.id] = computeRideNotificationStage(ride)
+                    }
+                    return@collect
+                }
+
+                val ctx = appContext ?: return@collect
+                rides.forEach { ride ->
+                    val newStage = computeRideNotificationStage(ride)
+                    val prevStage = lastNotifiedUserRideStage[ride.id]
+                    if (prevStage != newStage) {
+                        lastNotifiedUserRideStage[ride.id] = newStage
+                        when (newStage) {
+                            "ACCEPTED" -> {
+                                val otpMsg = if (ride.rideOtp.length == 4) {
+                                    formatRideOtpNotificationBody(ride.rideOtp)
+                                } else {
+                                    "${VehicleType.fromRaw(ride.vehicleType).displayName} is heading to your pickup."
+                                }
+                                SawariNotificationHelper.showHighPriorityOtpNotification(
+                                    context = ctx,
+                                    title = RIDE_OTP_NOTIFICATION_TITLE,
+                                    body = otpMsg,
+                                    notificationKey = "user_otp_${ride.id}_ACCEPTED"
+                                )
+                            }
+                            "ARRIVED" -> {
+                                val arrivedOtpMsg = if (ride.rideOtp.length == 4) {
+                                    "${ride.captainName.ifBlank { "Captain" }} pickup par pahunch gaye hain. ${formatRideOtpNotificationBody(ride.rideOtp)}"
+                                } else {
+                                    "${ride.captainName.ifBlank { "Your Captain" }} has arrived at your pickup point."
+                                }
+                                SawariNotificationHelper.showHighPriorityOtpNotification(
+                                    context = ctx,
+                                    title = RIDE_OTP_NOTIFICATION_TITLE,
+                                    body = arrivedOtpMsg,
+                                    notificationKey = "user_otp_${ride.id}_ARRIVED"
+                                )
+                            }
+                            "ONGOING" -> SawariNotificationHelper.showGeneralNotification(
+                                context = ctx,
+                                title = "Your Sawari Ride Has Started",
+                                body = "Heading toward ${ride.dropAddress}. Total fare: ₹${ride.fareInr}.",
+                                notificationKey = "user_${ride.id}_ONGOING"
+                            )
+                            "COMPLETED" -> SawariNotificationHelper.showGeneralNotification(
+                                context = ctx,
+                                title = "Ride Completed",
+                                body = "You arrived at ${ride.dropAddress}. Final fare: ₹${ride.fareInr}. Thank you for riding with Sawari!",
+                                notificationKey = "user_${ride.id}_COMPLETED"
+                            )
+                            "CANCELLED" -> {
+                                val cancelBody = if (ride.cancelledBy.equals("CAPTAIN", ignoreCase = true)) {
+                                    "Captain cancelled (${ride.cancellationReason.ifBlank { "Unavailable" }}). Searching for another nearby Captain."
+                                } else {
+                                    "Your ride was cancelled (${ride.cancellationReason.ifBlank { "Cancelled" }})."
+                                }
+                                SawariNotificationHelper.showGeneralNotification(
+                                    context = ctx,
+                                    title = "Ride Cancelled",
+                                    body = cancelBody,
+                                    notificationKey = "user_${ride.id}_CANCELLED"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Real-Time Passenger Parcel OTP Push Notifications (Accepted, Picked Up, Delivered, Cancelled)
+        viewModelScope.launch {
+            userParcels.collect { parcels ->
+                val activeUid = _activeUserPhone.value.orEmpty()
+                if (activeUid.isBlank()) {
+                    userParcelsBaselineSeededForUid = null
+                    lastNotifiedUserParcelStage.clear()
+                    return@collect
+                }
+                if (userParcelsBaselineSeededForUid != activeUid) {
+                    userParcelsBaselineSeededForUid = activeUid
+                    lastNotifiedUserParcelStage.clear()
+                    parcels.forEach { parcel ->
+                        lastNotifiedUserParcelStage[parcel.id] = computeParcelNotificationStage(parcel)
+                    }
+                    return@collect
+                }
+
+                val ctx = appContext ?: return@collect
+                parcels.forEach { parcel ->
+                    val newStage = computeParcelNotificationStage(parcel)
+                    val prevStage = lastNotifiedUserParcelStage[parcel.id]
+                    if (prevStage != newStage) {
+                        lastNotifiedUserParcelStage[parcel.id] = newStage
+                        when (parcel.status) {
+                            ServiceBookingStatus.ACCEPTED.wireValue -> {
+                                if (parcel.deliveryOtp.length == 4) {
+                                    SawariNotificationHelper.showHighPriorityOtpNotification(
+                                        context = ctx,
+                                        title = PARCEL_OTP_NOTIFICATION_TITLE,
+                                        body = formatParcelOtpNotificationBody(parcel.deliveryOtp),
+                                        notificationKey = "user_parcel_otp_${parcel.id}_ACCEPTED"
+                                    )
+                                }
+                            }
+                            ServiceBookingStatus.PICKED_UP.wireValue -> {
+                                SawariNotificationHelper.showGeneralNotification(
+                                    context = ctx,
+                                    title = "Parcel Picked Up • In Progress",
+                                    body = "${parcel.captainName.ifBlank { "Captain" }} ne OTP verify karke aapka parcel pickup kar liya hai.",
+                                    notificationKey = "user_parcel_${parcel.id}_PICKED_UP"
+                                )
+                            }
+                            ServiceBookingStatus.DELIVERED.wireValue,
+                            ServiceBookingStatus.COMPLETED.wireValue -> {
+                                SawariNotificationHelper.showGeneralNotification(
+                                    context = ctx,
+                                    title = "Parcel Delivered!",
+                                    body = "Aapka parcel ${parcel.dropAddress} par safely deliver ho gaya hai.",
+                                    notificationKey = "user_parcel_${parcel.id}_DELIVERED"
+                                )
+                            }
+                            ServiceBookingStatus.CANCELLED.wireValue -> {
+                                SawariNotificationHelper.showGeneralNotification(
+                                    context = ctx,
+                                    title = "Parcel Cancelled",
+                                    body = "Aapki parcel booking cancel kar di gayi hai.",
+                                    notificationKey = "user_parcel_${parcel.id}_CANCELLED"
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Real-Time Captain KYC Status Notifications (Approved / Rejected)
+        viewModelScope.launch {
+            currentKycState.collect { state ->
+                val kyc = (state as? UiState.Success)?.data ?: return@collect
+                val key = kyc.captainId.ifBlank { kyc.userId }
+                if (key.isBlank()) return@collect
+                if (lastObservedKycKey != key) {
+                    lastObservedKycKey = key
+                    lastObservedKycStatus = kyc.status
+                    return@collect
+                }
+                if (lastObservedKycStatus != kyc.status) {
+                    lastObservedKycStatus = kyc.status
+                    val ctx = appContext ?: return@collect
+                    when (kyc.status) {
+                        KycStatus.APPROVED.wireValue -> SawariNotificationHelper.showGeneralNotification(
+                            context = ctx,
+                            title = "Captain KYC Approved!",
+                            body = "Welcome ${kyc.name}! Your KYC is verified. Activate a Duty Pass and go ON DUTY to receive ride requests.",
+                            notificationKey = "kyc_approved_$key"
+                        )
+                        KycStatus.REJECTED.wireValue -> SawariNotificationHelper.showGeneralNotification(
+                            context = ctx,
+                            title = "Captain KYC Rejected",
+                            body = "Reason: ${kyc.rejectionReason.ifBlank { "Please review and re-upload clear documents." }}",
+                            notificationKey = "kyc_rejected_$key"
+                        )
+                    }
+                }
+            }
+        }
+
+        // Real-Time Captain Loud Incoming Ride & Parcel Alert + Full-Screen Pop-up Orchestrator
+        viewModelScope.launch {
+            combine(
+                currentCaptainState,
+                openDispatchRequests,
+                captainActiveOrderLock,
+                captainParcels,
+                captainBatteryState
+            ) { captainState, requests, activeLock, parcels, batteryState ->
+                val captain = (captainState as? UiState.Success)?.data
+                IncomingAlertMonitorState(captain, requests, activeLock, parcels, batteryState)
+            }.collect { (captain, requests, activeLock, parcels, batteryState) ->
+                val isCaptainAvailable = captain != null &&
+                    captain.onlineActive &&
+                    !captain.isEffectivelySuspended &&
+                    activeLock == null &&
+                    batteryState.canReceiveNewOrders
+
+                val eligibleDispatch = if (isCaptainAvailable && captain != null) {
+                    requests.firstOrNull { req ->
+                        req.vehicleType == captain.vehicleType &&
+                            !req.rejectedBy.contains(captain.userId) &&
+                            req.claimedBy.isBlank()
+                    }
+                } else {
+                    null
+                }
+
+                val eligibleParcel = if (isCaptainAvailable && captain != null && eligibleDispatch == null) {
+                    Sawari.com.model.filterIncomingParcelsForCaptain(parcels, captain).firstOrNull()
+                } else {
+                    null
+                }
+
+                if (eligibleDispatch != null) {
+                    if (lastAlertedDispatchId != eligibleDispatch.id) {
+                        lastAlertedDispatchId = eligibleDispatch.id
+                        appContext?.let { ctx ->
+                            val cleanPickup = BijnorGeoFence.sanitizeLocationLabel(
+                                rawLabel = eligibleDispatch.pickupAddress,
+                                lat = eligibleDispatch.pickupLat,
+                                lng = eligibleDispatch.pickupLng,
+                                isPickup = true
+                            )
+                            val cleanDrop = BijnorGeoFence.sanitizeLocationLabel(
+                                rawLabel = eligibleDispatch.dropAddress,
+                                lat = eligibleDispatch.dropLat,
+                                lng = eligibleDispatch.dropLng,
+                                isPickup = false
+                            )
+                            RideAlertSoundController.startAlert(ctx, eligibleDispatch.id)
+                            SawariNotificationHelper.showIncomingRideFullScreenNotification(
+                                context = ctx,
+                                request = eligibleDispatch,
+                                cleanPickup = cleanPickup,
+                                cleanDrop = cleanDrop
+                            )
+                        }
+                    }
+                } else if (eligibleParcel != null) {
+                    val parcelAlertKey = "parcel_${eligibleParcel.id}"
+                    if (lastAlertedDispatchId != parcelAlertKey) {
+                        lastAlertedDispatchId = parcelAlertKey
+                        appContext?.let { ctx ->
+                            RideAlertSoundController.startAlert(ctx, parcelAlertKey)
+                            SawariNotificationHelper.showGeneralNotification(
+                                context = ctx,
+                                title = "New Parcel Request • ₹${eligibleParcel.fareInr}",
+                                body = "${eligibleParcel.effectiveVehicleDisplayName} • ${eligibleParcel.effectiveWeightLabel} • ${eligibleParcel.pickupAddress} → ${eligibleParcel.dropAddress}",
+                                notificationKey = parcelAlertKey
+                            )
+                        }
+                    }
+                } else if (lastAlertedDispatchId != null || RideAlertSoundController.currentDispatchId() != null) {
+                    lastAlertedDispatchId = null
+                    stopIncomingRideAlert()
+                }
+            }
+        }
+    }
+
+    private data class IncomingAlertMonitorState(
+        val captain: SawariCaptain?,
+        val requests: List<DispatchRequest>,
+        val activeLock: CaptainActiveOrderLock?,
+        val parcels: List<ParcelDeliveryOrder>,
+        val batteryState: CaptainBatteryState
+    )
+
+    private fun registerCaptainBatteryMonitor() {
+        val ctx = appContext ?: return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context?, intent: Intent?) {
+                updateBatteryStateFromIntent(intent)
+            }
+        }
+        batteryReceiver = receiver
+        val initialSticky = runCatching {
+            ctx.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        }.getOrNull()
+        updateBatteryStateFromIntent(initialSticky)
+    }
+
+    private fun updateBatteryStateFromIntent(intent: Intent?) {
+        if (intent == null) return
+        val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+        val pct = if (level >= 0 && scale > 0) ((level * 100) / scale).coerceIn(0, 100) else 100
+        val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+            status == BatteryManager.BATTERY_STATUS_FULL
+        _captainBatteryState.value = CaptainBatteryState(levelPercent = pct, isCharging = charging)
+    }
+
+    /**
+     * Returns an error message if the Captain is blocked from accepting a NEW order
+     * (either already has an uncompleted active order, or battery is below 15% and unplugged).
+     */
+    private fun checkCaptainCanAcceptNewOrder(): String? {
+        val activeLock = captainActiveOrderLock.value
+        if (activeLock != null) {
+            return "Complete your active ${activeLock.kind.label} first before accepting another order."
+        }
+        val battery = _captainBatteryState.value
+        if (!battery.canReceiveNewOrders) {
+            return "Low battery (${battery.levelPercent}%). Please charge to $MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%+ or plug in a charger to accept new orders."
+        }
+        return null
+    }
+
+    private fun computeRideNotificationStage(ride: SawariRide): String {
+        return when (ride.status) {
+            RideStatus.ACCEPTED.wireValue -> if (ride.arrivedAtPickupAt > 0L) "ARRIVED" else "ACCEPTED"
+            RideStatus.ONGOING.wireValue -> "ONGOING"
+            RideStatus.COMPLETED.wireValue -> "COMPLETED"
+            RideStatus.CANCELLED.wireValue -> "CANCELLED"
+            else -> ride.status.uppercase()
+        }
+    }
+
+    private fun computeParcelNotificationStage(parcel: ParcelDeliveryOrder): String {
+        return "${parcel.status.uppercase()}:${parcel.deliveryOtp.trim()}"
+    }
+
+    fun stopIncomingRideAlert() {
+        lastAlertedDispatchId = null
+        RideAlertSoundController.stopAlert(appContext)
+        appContext?.let { SawariNotificationHelper.cancelIncomingRideNotification(it) }
+    }
+
+    private fun syncFcmTokenOnLaunch() {
+        val ctx = appContext ?: return
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                if (!token.isNullOrBlank()) {
+                    SawariFirebaseMessagingService.persistTokenToActiveSessions(ctx, token)
+                }
+            }
+        }
+    }
+
+    private fun syncFcmTokenForUser(uid: String) {
+        if (uid.isBlank() || appContext == null) return
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                if (!token.isNullOrBlank()) {
+                    viewModelScope.launch {
+                        repository.saveUserFcmToken(uid, token)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun syncFcmTokenForCaptain(uid: String) {
+        if (uid.isBlank() || appContext == null) return
+        runCatching {
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token ->
+                if (!token.isNullOrBlank()) {
+                    viewModelScope.launch {
+                        repository.saveCaptainFcmToken(uid, token)
+                    }
+                }
+            }
+        }
+    }
+
+    /**
+     * Handles Accept/Reject intents forwarded from [IncomingRideAlertActivity] or the high-priority
+     * incoming ride notification actions. Always stops alert sound & vibration immediately.
+     */
+    fun handleIncomingRideAlertAction(action: String, dispatchId: String) {
+        stopIncomingRideAlert()
+        if (dispatchId.isBlank()) return
+
+        val captain = (currentCaptainState.value as? UiState.Success)?.data
+            ?: _verifiedCaptain.value
+            ?: return
+
+        when (action) {
+            SawariNotificationHelper.ACTION_ACCEPT_RIDE -> {
+                _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+                val matchingReq = openDispatchRequests.value.firstOrNull { it.id == dispatchId }
+                if (matchingReq != null) {
+                    acceptIncomingDispatch(matchingReq, captain)
+                } else {
+                    showMessage("Ride request expired or was already accepted.")
+                }
+            }
+            SawariNotificationHelper.ACTION_REJECT_RIDE -> {
+                rejectIncomingDispatch(dispatchId, captain.userId)
+            }
+        }
+    }
+
+    private fun restorePersistentLoginSession(auth: FirebaseAuth) {
+        val prefs = sessionPrefs
+        val target = resolvePersistentSessionTarget(
+            firebaseUserPhone = auth.currentUser?.phoneNumber,
+            lastActiveRole = prefs?.getString(PREF_LAST_ACTIVE_ROLE, null),
+            savedUserUid = prefs?.getString(PREF_ACTIVE_USER_UID, null),
+            savedCaptainUid = prefs?.getString(PREF_ACTIVE_CAPTAIN_UID, null),
+            isDirectLoginSession = prefs?.getBoolean(PREF_IS_DIRECT_LOGIN_SESSION, false) ?: false
+        )
+        if (target is PersistentSessionTarget.None) {
+            _isRestoringSession.value = false
+            return
+        }
+        viewModelScope.launch {
+            try {
+                when (target) {
+                    is PersistentSessionTarget.User -> {
+                        val res = repository.loginUserByPhone(target.uid)
+                        res.onSuccess { user ->
+                            val resolvedUid = user.userId.ifBlank { target.uid }
+                            _verifiedUser.value = user.copy(id = resolvedUid, userId = resolvedUid)
+                            _activeUserPhone.value = resolvedUid
+                            if (_currentRole.value == AppRole.LANDING) {
+                                _currentRole.value = AppRole.USER_HOME
+                            }
+                        }.onFailure {
+                            clearUserSessionUid()
+                        }
+                    }
+                    is PersistentSessionTarget.Captain -> {
+                        val lookupRes = repository.lookupCaptainByPhone(target.uid)
+                        lookupRes.onSuccess { lookup ->
+                            when (lookup) {
+                                is CaptainLookupResult.Approved -> {
+                                    val resolvedUid = lookup.captain.userId.ifBlank { target.uid }
+                                    enforcedInitialOfflineCaptainUid = resolvedUid
+                                    val cap = lookup.captain.copy(id = resolvedUid, userId = resolvedUid)
+                                    val initialCap = if (cap.onlineActive && !repository.hasCaptainActiveRideOnce(resolvedUid)) {
+                                        repository.setCaptainOnlineState(
+                                            captain = cap,
+                                            goOnline = false,
+                                            lat = cap.lat,
+                                            lng = cap.lng,
+                                            globalFreePassActive = false
+                                        )
+                                        cap.copy(onlineActive = false)
+                                    } else {
+                                        cap
+                                    }
+                                    _verifiedCaptain.value = initialCap
+                                    _captainApplicantDraft.value = null
+                                    _activeCaptainPhone.value = resolvedUid
+                                    if (_currentRole.value == AppRole.LANDING) {
+                                        _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+                                    }
+                                }
+                                is CaptainLookupResult.KycApplication -> {
+                                    val resolvedUid = lookup.kyc.captainId.ifBlank { target.uid }
+                                    _verifiedCaptain.value = null
+                                    _captainApplicantDraft.value = SawariCaptain(
+                                        id = resolvedUid,
+                                        userId = resolvedUid,
+                                        name = lookup.kyc.name,
+                                        phone = lookup.kyc.phone,
+                                        vehicleType = lookup.kyc.vehicleType,
+                                        vehicleSubType = lookup.kyc.vehicleSubType,
+                                        vehicleNumber = lookup.kyc.vehicleNumber,
+                                        panNumber = lookup.kyc.panNumber,
+                                        chassisNumber = lookup.kyc.chassisNumber,
+                                        kycStatus = lookup.kyc.status,
+                                        rejectionReason = lookup.kyc.rejectionReason,
+                                        selfieBase64 = lookup.kyc.selfieBase64
+                                    )
+                                    _activeCaptainPhone.value = resolvedUid
+                                    if (_currentRole.value == AppRole.LANDING) {
+                                        _currentRole.value = AppRole.CAPTAIN_STATUS
+                                    }
+                                }
+                                CaptainLookupResult.NotFound -> {
+                                    clearCaptainSessionUid()
+                                }
+                            }
+                        }
+                    }
+                    PersistentSessionTarget.None -> Unit
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("SawariSession", "Failed to restore persistent session", e)
+            } finally {
+                _isRestoringSession.value = false
+            }
+        }
+    }
+
+    private fun saveUserSessionUid(uid: String, isDirectLoginSession: Boolean) {
+        sessionPrefs?.edit()
+            ?.putString(PREF_ACTIVE_USER_UID, uid)
+            ?.putString(PREF_LAST_ACTIVE_ROLE, "USER")
+            ?.putBoolean(PREF_IS_DIRECT_LOGIN_SESSION, isDirectLoginSession)
+            ?.apply()
+    }
+
+    private fun clearUserSessionUid() {
+        sessionPrefs?.edit()
+            ?.remove(PREF_ACTIVE_USER_UID)
+            ?.remove(PREF_LAST_ACTIVE_ROLE)
+            ?.putBoolean(PREF_IS_DIRECT_LOGIN_SESSION, false)
+            ?.apply()
+    }
+
+    private fun saveCaptainSessionUid(uid: String, isDirectLoginSession: Boolean) {
+        sessionPrefs?.edit()
+            ?.putString(PREF_ACTIVE_CAPTAIN_UID, uid)
+            ?.putString(PREF_LAST_ACTIVE_ROLE, "CAPTAIN")
+            ?.putBoolean(PREF_IS_DIRECT_LOGIN_SESSION, isDirectLoginSession)
+            ?.apply()
+    }
+
+    private fun clearCaptainSessionUid() {
+        sessionPrefs?.edit()
+            ?.remove(PREF_ACTIVE_CAPTAIN_UID)
+            ?.remove(PREF_LAST_ACTIVE_ROLE)
+            ?.putBoolean(PREF_IS_DIRECT_LOGIN_SESSION, false)
+            ?.apply()
+    }
+
+    private fun forceLogoutDeletedUser() {
+        runCatching { firebaseAuth.signOut() }
+        clearUserSessionUid()
+        _verifiedUser.value = null
+        _activeUserPhone.value = null
+        _activeSupportTicketId.value = null
+        _preselectedComplaintRide.value = null
+        clearPhoneAuthState()
+        _userAuthMode.value = AuthMode.LOGIN
+        _currentRole.value = AppRole.USER_AUTH
+        showMessage("Your account was removed by Admin. You have been logged out.")
+    }
+
+    private fun forceLogoutDeletedCaptain() {
+        stopIncomingRideAlert()
+        enforcedInitialOfflineCaptainUid = null
+        runCatching { firebaseAuth.signOut() }
+        clearCaptainSessionUid()
+        _verifiedCaptain.value = null
+        _captainApplicantDraft.value = null
+        _activeCaptainPhone.value = null
+        _activeSupportTicketId.value = null
+        _preselectedComplaintRide.value = null
+        clearPhoneAuthState()
+        _captainAuthMode.value = AuthMode.LOGIN
+        _currentRole.value = AppRole.CAPTAIN_AUTH
+        showMessage("Your Captain account was removed by Admin. You have been logged out.")
+    }
+
+    private fun <T> handleStreamError(error: Throwable, fallback: String): UiState<T> {
+        if (error is CancellationException) throw error
+        Log.w("SawariVM", fallback, error)
+        return UiState.Error(error.message ?: fallback)
+    }
+
+    fun clearSnackbar() {
+        _snackbarMessage.value = null
+    }
+
+    fun showMessage(msg: String) {
+        _snackbarMessage.value = msg
+    }
+
+    private fun activeOrderNavigationBlockMessage(targetRole: AppRole): String? {
+        val lock = captainActiveOrderLock.value ?: return null
+        val allowedRole = if (lock.kind == CaptainActiveOrderKind.REGULAR_RIDE) {
+            AppRole.CAPTAIN_DASHBOARD
+        } else {
+            AppRole.CAPTAIN_SERVICE_ORDERS
+        }
+        return if (targetRole == allowedRole) null
+        else "Complete your active ${lock.kind.label} first — other screens & ride search are locked."
+    }
+
+    fun navigateTo(role: AppRole) {
+        activeOrderNavigationBlockMessage(role)?.let { msg ->
+            showMessage(msg)
+            return
+        }
+        _currentRole.value = role
+    }
+
+    fun setUserAuthMode(mode: AuthMode) {
+        _userAuthMode.value = mode
+        clearPhoneAuthState()
+    }
+
+    fun setCaptainAuthMode(mode: AuthMode) {
+        _captainAuthMode.value = mode
+        clearPhoneAuthState()
+    }
+
+    fun openUserEntry(preferredMode: AuthMode = AuthMode.SIGNUP) {
+        if (preferredMode == AuthMode.LOGIN && !_activeUserPhone.value.isNullOrBlank() && _verifiedUser.value != null) {
+            _currentRole.value = AppRole.USER_HOME
+            return
+        }
+        clearPhoneAuthState()
+        _userAuthMode.value = preferredMode
+        _currentRole.value = AppRole.USER_AUTH
+    }
+
+    fun openCaptainEntry(preferredMode: AuthMode = AuthMode.SIGNUP) {
+        val lock = captainActiveOrderLock.value
+        if (lock != null) {
+            if (lock.kind == CaptainActiveOrderKind.REGULAR_RIDE) {
+                _activeCaptainTab.value = CaptainMainTab.SEARCH_RIDE
+                _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+            } else {
+                _captainServiceOrdersInitialTab.value = lock.kind.serviceTabIndex ?: 1
+                _currentRole.value = AppRole.CAPTAIN_SERVICE_ORDERS
+            }
+            return
+        }
+        if (preferredMode == AuthMode.LOGIN && !_activeCaptainPhone.value.isNullOrBlank() && _verifiedCaptain.value != null) {
+            _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+            return
+        }
+        clearPhoneAuthState()
+        _captainAuthMode.value = preferredMode
+        _currentRole.value = AppRole.CAPTAIN_AUTH
+    }
+
+    fun openCaptainChallenges(initialTab: CaptainChallengesTab = CaptainChallengesTab.ALL) {
+        activeOrderNavigationBlockMessage(AppRole.CAPTAIN_CHALLENGES)?.let { showMessage(it); return }
+        _captainChallengesInitialTab.value = initialTab
+        markChallengesSeen()
+        _currentRole.value = AppRole.CAPTAIN_CHALLENGES
+    }
+
+    fun openCaptainAnalytics() {
+        activeOrderNavigationBlockMessage(AppRole.CAPTAIN_ANALYTICS)?.let { showMessage(it); return }
+        _currentRole.value = AppRole.CAPTAIN_ANALYTICS
+    }
+
+    fun openCaptainReferral() {
+        activeOrderNavigationBlockMessage(AppRole.CAPTAIN_REFERRAL)?.let { showMessage(it); return }
+        if (!referralSettings.value.captainReferralEnabled) {
+            showMessage("Captain Refer & Earn is currently paused by Admin.")
+            return
+        }
+        _currentRole.value = AppRole.CAPTAIN_REFERRAL
+    }
+
+    fun markChallengesSeen() {
+        val capUid = _activeCaptainPhone.value ?: return
+        val latestTs = allRideChallenges.value
+            .filter { it.isActive }
+            .maxOfOrNull { it.effectivePublishedAt }
+            ?: System.currentTimeMillis()
+        val effectiveSeen = maxOf(latestTs, System.currentTimeMillis())
+        _lastSeenChallengeTimestamp.value = effectiveSeen
+        sessionPrefs?.edit()?.putLong("${PREF_SEEN_CHALLENGE_TS_PREFIX}$capUid", effectiveSeen)?.apply()
+    }
+
+    fun captainAcceptChallenge(captainUid: String, challenge: RideChallenge) {
+        if (captainUid.isBlank()) return
+        val activeCaptain = (currentCaptainState.value as? UiState.Success<SawariCaptain?>)?.data ?: _verifiedCaptain.value
+        val isOnline = activeCaptain?.onlineActive == true
+        if (!canCaptainAcceptChallenge(isOnline)) {
+            showMessage("You must be actively On-Duty to accept challenges. Switch On-Duty from your Captain Dashboard first.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = growthRepository.captainAcceptChallenge(captainUid, challenge)
+            _isBusy.value = false
+            res.onSuccess {
+                markChallengesSeen()
+                showMessage("Joined '${challenge.title}'! Complete ${challenge.targetRides} rides in ${challenge.durationHours}h.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to join challenge")
+            }
+        }
+    }
+
+    fun retryActiveSession() {
+        _sessionRetryTick.value += 1
+    }
+
+    fun logoutUserSession() {
+        runCatching { firebaseAuth.signOut() }
+        clearUserSessionUid()
+        _verifiedUser.value = null
+        _activeUserPhone.value = null
+        _activeUserTab.value = UserMainTab.HOME
+        clearPhoneAuthState()
+        _userAuthMode.value = AuthMode.LOGIN
+        _currentRole.value = AppRole.USER_AUTH
+    }
+
+    fun logoutCaptainSession() {
+        stopIncomingRideAlert()
+        enforcedInitialOfflineCaptainUid = null
+        runCatching { firebaseAuth.signOut() }
+        clearCaptainSessionUid()
+        _verifiedCaptain.value = null
+        _captainApplicantDraft.value = null
+        _activeCaptainPhone.value = null
+        _activeCaptainTab.value = CaptainMainTab.HOME
+        clearPhoneAuthState()
+        _captainAuthMode.value = AuthMode.LOGIN
+        _currentRole.value = AppRole.CAPTAIN_AUTH
+    }
+
+    fun toggleMapStyle() {
+        _isSatelliteMap.value = !_isSatelliteMap.value
+    }
+
+    fun setPinSelectionMode(mode: PinSelectionMode) {
+        _pinMode.value = mode
+        if (mode == PinSelectionMode.PICKUP) {
+            val p = _pickupLocation.value
+            focusMapOn(p.lat, p.lng, zoom = 15.6)
+        } else if (mode == PinSelectionMode.DROP) {
+            _dropLocation.value?.let { d ->
+                focusMapOn(d.lat, d.lng, zoom = 15.6)
+            }
+        }
+    }
+
+    fun selectVehicleType(type: VehicleType) {
+        _selectedVehicle.value = type
+        _selectedBookingCategory.value = BookingCategory.fromRaw(null, type.name)
+        _selectedSeatsCount.value = 1
+    }
+
+    fun selectBookingCategory(category: BookingCategory) {
+        _selectedBookingCategory.value = category
+        _selectedVehicle.value = category.captainVehicleType
+        _selectedSeatsCount.value = 1
+    }
+
+    fun selectSeatsCount(seats: Int) {
+        val cat = _selectedBookingCategory.value
+        _selectedSeatsCount.value = if (cat.isSharing) seats.coerceIn(1, cat.maxSeats) else 1
+    }
+
+    fun selectUserTab(tab: UserMainTab) {
+        _activeUserTab.value = tab
+        if (_currentRole.value != AppRole.USER_HOME) {
+            _currentRole.value = AppRole.USER_HOME
+        }
+    }
+
+    fun openUserWallet() {
+        _activeUserTab.value = UserMainTab.WALLET
+        _currentRole.value = AppRole.USER_HOME
+    }
+
+    fun markUserNotificationRead(notificationId: String) {
+        val uid = _activeUserPhone.value ?: _verifiedUser.value?.userId ?: return
+        viewModelScope.launch {
+            repository.markUserNotificationRead(uid, notificationId)
+        }
+    }
+
+    fun dismissUserNotification(notificationId: String) {
+        val uid = _activeUserPhone.value ?: _verifiedUser.value?.userId ?: return
+        viewModelScope.launch {
+            repository.dismissUserNotification(uid, notificationId)
+        }
+    }
+
+    fun openUserReferral() {
+        if (!referralSettings.value.passengerReferralEnabled) {
+            showMessage("Passenger Refer & Earn is currently paused by Admin.")
+            return
+        }
+        _currentRole.value = AppRole.USER_REFERRAL
+    }
+
+    fun openUserSpinAndWin() {
+        if (!spinAndWinEnabled.value) {
+            return
+        }
+        _currentRole.value = AppRole.USER_SPIN_AND_WIN
+    }
+
+    fun startUserSpin(
+        onDeducted: (SpinDeductionOutcome) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (!spinAndWinEnabled.value) {
+            onError("Spin & Win is currently unavailable.")
+            return
+        }
+        val uid = _activeUserPhone.value ?: _verifiedUser.value?.userId
+        if (uid.isNullOrBlank()) {
+            onError("Please log in to spin the wheel.")
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.deductForSpinAndSelectReward(uid)
+            res.onSuccess { outcome ->
+                onDeducted(outcome)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Unable to start spin right now."
+                showMessage(msg)
+                onError(msg)
+            }
+        }
+    }
+
+    fun claimUserSpinReward(
+        segment: SpinWheelSegment,
+        onClaimed: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val uid = _activeUserPhone.value ?: _verifiedUser.value?.userId
+        if (uid.isNullOrBlank()) {
+            onError("Please log in to claim your reward.")
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.creditSpinRewardToWallet(uid, segment)
+            res.onSuccess {
+                showMessage("${segment.label} credited to your Sawari Wallet!")
+                onClaimed()
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not credit reward right now."
+                showMessage(msg)
+                onError(msg)
+            }
+        }
+    }
+
+    fun openCaptainSpinAndWin() {
+        activeOrderNavigationBlockMessage(AppRole.CAPTAIN_SPIN_AND_WIN)?.let { showMessage(it); return }
+        if (!captainSpinAndWinEnabled.value) {
+            return
+        }
+        _currentRole.value = AppRole.CAPTAIN_SPIN_AND_WIN
+    }
+
+    // ---- EXTENDED MOBILITY SERVICES (SCHEDULED RIDES, PARCEL DELIVERY, RENTALS/OUTSTATION, CAPTAIN GOAL) ----
+
+    fun openUserScheduledRides() {
+        if (!featureConfig.value.scheduledRidesEnabled) {
+            showMessage("Scheduled Rides are currently paused by Admin.")
+            return
+        }
+        _currentRole.value = AppRole.USER_SCHEDULED_RIDES
+    }
+
+    fun openUserParcelDelivery() {
+        if (!featureConfig.value.parcelDeliveryEnabled) {
+            showMessage("Parcel Delivery is currently paused by Admin.")
+            return
+        }
+        _currentRole.value = AppRole.USER_PARCEL_DELIVERY
+    }
+
+    fun openUserRentalOutstation() {
+        if (!featureConfig.value.rentalsOutstationEnabled) {
+            showMessage("Rentals & Outstation are currently paused by Admin.")
+            return
+        }
+        _currentRole.value = AppRole.USER_RENTAL_OUTSTATION
+    }
+
+    fun openCaptainServiceOrders(initialTab: Int = 0) {
+        val lock = captainActiveOrderLock.value
+        if (lock != null && lock.kind == CaptainActiveOrderKind.REGULAR_RIDE) {
+            showMessage("Complete your active Ride first.")
+            return
+        }
+        val lockedTab = lock?.kind?.serviceTabIndex
+        _captainServiceOrdersInitialTab.value = (lockedTab ?: initialTab).coerceIn(0, 2)
+        _currentRole.value = AppRole.CAPTAIN_SERVICE_ORDERS
+    }
+
+    fun createScheduledRide(
+        passenger: SawariUser,
+        category: BookingCategory,
+        pickupAddress: String,
+        pickupLat: Double,
+        pickupLng: Double,
+        dropAddress: String,
+        dropLat: Double,
+        dropLng: Double,
+        scheduledForMillis: Long,
+        estimatedFareInr: Long,
+        notes: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.createScheduledRide(
+                passenger = passenger,
+                category = category,
+                pickupAddress = pickupAddress,
+                pickupLat = pickupLat,
+                pickupLng = pickupLng,
+                dropAddress = dropAddress,
+                dropLat = dropLat,
+                dropLng = dropLng,
+                scheduledForMillis = scheduledForMillis,
+                estimatedFareInr = estimatedFareInr,
+                notes = notes
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Scheduled ride confirmed! Nearby Captains can now accept it.")
+                onDone()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to schedule ride.")
+            }
+        }
+    }
+
+    fun cancelScheduledRide(bookingId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.cancelScheduledRide(bookingId)
+            _isBusy.value = false
+            res.onSuccess { showMessage("Scheduled ride cancelled.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not cancel scheduled ride.") }
+        }
+    }
+
+    fun createParcelOrder(
+        sender: SawariUser,
+        pickupAddress: String,
+        pickupLat: Double = 0.0,
+        pickupLng: Double = 0.0,
+        dropAddress: String,
+        dropLat: Double = 0.0,
+        dropLng: Double = 0.0,
+        receiverName: String,
+        receiverPhone: String,
+        distanceKm: Double,
+        itemCategory: String,
+        vehicleType: ParcelVehicleType,
+        weightGrams: Long,
+        dimensionsLabel: String,
+        instructions: String,
+        fareInr: Long,
+        baseFareInr: Long = 0L,
+        perKmRateInr: Long = 0L,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val resolvedTier = featureConfig.value.parcelSettings.configFor(vehicleType)
+            val effectiveBaseFare = if (baseFareInr > 0L) baseFareInr else resolvedTier.baseFareInr
+            val effectivePerKm = if (perKmRateInr > 0L) perKmRateInr else resolvedTier.perKmInr
+            val res = extensionRepository.createParcelDeliveryOrder(
+                sender = sender,
+                pickupAddress = pickupAddress,
+                pickupLat = pickupLat,
+                pickupLng = pickupLng,
+                dropAddress = dropAddress,
+                dropLat = dropLat,
+                dropLng = dropLng,
+                receiverName = receiverName,
+                receiverPhone = receiverPhone,
+                distanceKm = distanceKm,
+                itemCategory = itemCategory,
+                vehicleType = vehicleType,
+                weightGrams = weightGrams,
+                dimensionsLabel = dimensionsLabel,
+                instructions = instructions,
+                fareInr = fareInr,
+                baseFareInr = effectiveBaseFare,
+                perKmRateInr = effectivePerKm
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Parcel pickup booked! Share the 4-digit OTP with the receiver.")
+                onDone()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to book parcel delivery.")
+            }
+        }
+    }
+
+    fun cancelParcelOrder(orderId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.cancelParcelOrder(orderId)
+            _isBusy.value = false
+            res.onSuccess { showMessage("Parcel order cancelled.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not cancel parcel order.") }
+        }
+    }
+
+    fun createRentalOutstationBooking(
+        passenger: SawariUser,
+        tripMode: String,
+        packageTitle: String,
+        vehicleType: VehicleType,
+        pickupAddress: String,
+        dropAddress: String,
+        destinationCity: String,
+        durationHours: Int,
+        includedKm: Int,
+        scheduledForMillis: Long,
+        fareInr: Long,
+        roundTrip: Boolean,
+        notes: String,
+        onDone: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.createRentalOutstationBooking(
+                passenger = passenger,
+                tripMode = tripMode,
+                packageTitle = packageTitle,
+                vehicleType = vehicleType,
+                pickupAddress = pickupAddress,
+                dropAddress = dropAddress,
+                destinationCity = destinationCity,
+                durationHours = durationHours,
+                includedKm = includedKm,
+                scheduledForMillis = scheduledForMillis,
+                fareInr = fareInr,
+                roundTrip = roundTrip,
+                notes = notes
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Booking submitted! A verified Captain will confirm shortly.")
+                onDone()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to create booking.")
+            }
+        }
+    }
+
+    fun cancelRentalOutstationBooking(bookingId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.cancelRentalOutstationBooking(bookingId)
+            _isBusy.value = false
+            res.onSuccess { showMessage("Booking cancelled.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not cancel booking.") }
+        }
+    }
+
+    fun saveCaptainDailyGoal(captainUid: String, goalInr: Long) {
+        viewModelScope.launch {
+            val res = extensionRepository.saveCaptainDailyGoalInr(captainUid, goalInr)
+            res.onSuccess { showMessage("Daily earnings goal updated to ₹$goalInr!") }
+                .onFailure { showMessage(it.localizedMessage ?: "Unable to update daily goal.") }
+        }
+    }
+
+    private suspend fun pauseRideSearchingWhileOnServiceOrder(captain: SawariCaptain) {
+        if (!captain.onlineActive) return
+        runCatching {
+            repository.setCaptainOnlineState(
+                captain = captain,
+                goOnline = false,
+                lat = captain.lat,
+                lng = captain.lng,
+                globalFreePassActive = false
+            )
+        }
+    }
+
+    fun captainAcceptScheduledRide(bookingId: String, captain: SawariCaptain) {
+        checkCaptainCanAcceptNewOrder()?.let { blockMsg ->
+            stopIncomingRideAlert()
+            showMessage(blockMsg)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainAcceptScheduledRide(bookingId, captain)
+            if (res.isSuccess) {
+                pauseRideSearchingWhileOnServiceOrder(captain)
+            }
+            _isBusy.value = false
+            res.onSuccess {
+                openCaptainServiceOrders(initialTab = 0)
+                showMessage("Scheduled ride accepted! Call the passenger before pickup.")
+            }.onFailure { showMessage(it.localizedMessage ?: "Unable to accept scheduled ride.") }
+        }
+    }
+
+    fun captainCompleteScheduledRide(bookingId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainCompleteScheduledRide(bookingId)
+            _isBusy.value = false
+            res.onSuccess { showMessage("Scheduled ride marked completed.") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not complete scheduled ride.") }
+        }
+    }
+
+    fun captainAcceptParcelOrder(
+        orderId: String,
+        captain: SawariCaptain,
+        openParcelsTabOnSuccess: Boolean = false
+    ) {
+        stopIncomingRideAlert()
+        checkCaptainCanAcceptNewOrder()?.let { blockMsg ->
+            showMessage(blockMsg)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainAcceptParcelOrder(orderId, captain)
+            if (res.isSuccess) {
+                pauseRideSearchingWhileOnServiceOrder(captain)
+            }
+            _isBusy.value = false
+            res.onSuccess {
+                openCaptainServiceOrders(initialTab = 1)
+                showMessage("Parcel order accepted! Head to pickup address.")
+            }.onFailure { showMessage(it.localizedMessage ?: "Unable to accept parcel order.") }
+        }
+    }
+
+    fun captainRejectParcelOrder(orderId: String, captainUid: String) {
+        stopIncomingRideAlert()
+        viewModelScope.launch {
+            extensionRepository.captainRejectParcelOrder(orderId, captainUid)
+        }
+    }
+
+    fun verifyParcelPickupOtpAndStart(
+        orderId: String,
+        enteredOtp: String,
+        onResult: (Result<Unit>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainVerifyParcelOtpAndMarkPickedUp(orderId, enteredOtp)
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("OTP verified! Parcel picked up — now In Progress.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage?.takeIf { it.isNotBlank() } ?: "Invalid OTP")
+            }
+            onResult(res)
+        }
+    }
+
+    fun captainUpdateParcelStatus(orderId: String, newStatus: ServiceBookingStatus) {
+        if (newStatus == ServiceBookingStatus.DELIVERED || newStatus == ServiceBookingStatus.COMPLETED) {
+            val captainUid = _activeCaptainPhone.value ?: _verifiedCaptain.value?.userId.orEmpty()
+            if (captainUid.isNotBlank()) {
+                captainCompleteParcelDeliveryWithCash(orderId, captainUid)
+                return
+            }
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainUpdateParcelStatus(orderId, newStatus)
+            _isBusy.value = false
+            res.onSuccess {
+                val label = if (newStatus == ServiceBookingStatus.DELIVERED) "Parcel marked delivered!" else "Parcel marked picked up!"
+                showMessage(label)
+            }.onFailure { showMessage(it.localizedMessage ?: "Could not update parcel status.") }
+        }
+    }
+
+    fun captainCompleteParcelDeliveryWithCash(orderId: String, captainUid: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainCompleteParcelDeliveryWithCash(
+                orderId = orderId,
+                captainUid = captainUid,
+                parcelSettings = featureConfig.value.parcelSettings
+            )
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                _completedParcelSettlement.value = outcome
+                val offDutyNote = if (outcome.autoOffDutyTriggered) {
+                    " Auto Off-Duty triggered (Wallet ${formatSignedInr(outcome.projectedCaptainWalletBalanceInr)} below ${formatSignedInr(outcome.maxNegativeLimitInr)})."
+                } else {
+                    ""
+                }
+                showMessage(
+                    "Parcel delivered! Cash ₹${outcome.cashCollectedInr} collected • Base fare -₹${outcome.baseFareDeductedInr} wallet debit • Congratulations! Net earning ₹${outcome.captainNetEarningInr}.$offDutyNote"
+                )
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not complete parcel delivery.")
+            }
+        }
+    }
+
+    fun captainAcceptRentalOutstation(bookingId: String, captain: SawariCaptain) {
+        checkCaptainCanAcceptNewOrder()?.let { blockMsg ->
+            stopIncomingRideAlert()
+            showMessage(blockMsg)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainAcceptRentalOutstation(bookingId, captain)
+            if (res.isSuccess) {
+                pauseRideSearchingWhileOnServiceOrder(captain)
+            }
+            _isBusy.value = false
+            res.onSuccess {
+                openCaptainServiceOrders(initialTab = 2)
+                showMessage("Rental / Outstation booking accepted!")
+            }.onFailure { showMessage(it.localizedMessage ?: "Unable to accept booking.") }
+        }
+    }
+
+    fun captainCompleteRentalOutstation(bookingId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainCompleteRentalOutstation(bookingId)
+            _isBusy.value = false
+            res.onSuccess { showMessage("Trip marked completed!") }
+                .onFailure { showMessage(it.localizedMessage ?: "Could not complete trip.") }
+        }
+    }
+
+    fun startCaptainSpin(
+        onDeducted: (SpinDeductionOutcome) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (!captainSpinAndWinEnabled.value) {
+            onError("Spin & Win is currently unavailable.")
+            return
+        }
+        val uid = _activeCaptainPhone.value ?: _verifiedCaptain.value?.userId
+        if (uid.isNullOrBlank()) {
+            onError("Please log in as Captain to spin the wheel.")
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.deductForCaptainSpinAndSelectReward(uid)
+            res.onSuccess { outcome ->
+                onDeducted(outcome)
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Unable to start spin right now."
+                showMessage(msg)
+                onError(msg)
+            }
+        }
+    }
+
+    fun claimCaptainSpinReward(
+        segment: SpinWheelSegment,
+        onClaimed: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val uid = _activeCaptainPhone.value ?: _verifiedCaptain.value?.userId
+        if (uid.isNullOrBlank()) {
+            onError("Please log in as Captain to claim your reward.")
+            return
+        }
+        viewModelScope.launch {
+            val res = repository.creditCaptainSpinRewardToWallet(uid, segment)
+            res.onSuccess {
+                showMessage("${segment.label} credited to your Captain Wallet!")
+                onClaimed()
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Could not credit reward right now."
+                showMessage(msg)
+                onError(msg)
+            }
+        }
+    }
+
+    fun setUseWalletForBooking(enabled: Boolean) {
+        _useWalletForBooking.value = enabled
+    }
+
+    fun checkAndExpireWelcomeBonus(userId: String) {
+        if (userId.isBlank()) return
+        viewModelScope.launch {
+            repository.expireUserWelcomeBonusIfNeeded(userId)
+        }
+    }
+
+    // ---- REAL FIREBASE PHONE AUTHENTICATION FLOW ----
+
+    fun clearPhoneAuthState() {
+        _phoneAuthState.value = PhoneAuthUiState()
+        resendToken = null
+        _isBusy.value = false
+    }
+
+    fun clearLoginError() {
+        val current = _phoneAuthState.value
+        if (current.loginErrorMessage != null || current.loginPrompt != DirectLoginPortalPrompt.NONE) {
+            _phoneAuthState.value = current.copy(
+                loginErrorMessage = null,
+                loginPrompt = DirectLoginPortalPrompt.NONE
+            )
+        }
+    }
+
+    /**
+     * Direct phone-number login without OTP.
+     * Verifies the entered number against Firebase Realtime Database and enforces that the
+     * registered account type matches the active login portal (User vs Captain).
+     */
+    fun submitDirectLogin(
+        phone: String,
+        isCaptainScreen: Boolean
+    ) {
+        val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
+        if (cleanPhone.length != 10) {
+            _phoneAuthState.value = _phoneAuthState.value.copy(
+                phoneNumber = cleanPhone,
+                loginErrorMessage = "Please enter a valid 10-digit mobile number.",
+                loginPrompt = DirectLoginPortalPrompt.NONE
+            )
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            _phoneAuthState.value = _phoneAuthState.value.copy(
+                phoneNumber = cleanPhone,
+                loginErrorMessage = null,
+                loginPrompt = DirectLoginPortalPrompt.NONE
+            )
+            try {
+                val res = repository.lookupAccountForDirectLogin(
+                    phone = cleanPhone,
+                    preferCaptain = isCaptainScreen
+                )
+                _isBusy.value = false
+                res.onSuccess { lookup ->
+                    when (lookup) {
+                        is DirectLoginLookupResult.UserAccount -> {
+                            val resolvedUid = lookup.user.userId.ifBlank { cleanPhone }
+                            saveUserSessionUid(resolvedUid, isDirectLoginSession = true)
+                            _verifiedUser.value = lookup.user.copy(id = resolvedUid, userId = resolvedUid)
+                            _activeUserPhone.value = resolvedUid
+                            clearPhoneAuthState()
+                            _currentRole.value = AppRole.USER_HOME
+                        }
+
+                        is DirectLoginLookupResult.CaptainApproved -> {
+                            val resolvedUid = lookup.captain.userId.ifBlank { cleanPhone }
+                            enforcedInitialOfflineCaptainUid = resolvedUid
+                            val captainProfile = lookup.captain.copy(id = resolvedUid, userId = resolvedUid)
+                            val initialCaptain = if (captainProfile.onlineActive) {
+                                val hasActiveRide = repository.hasCaptainActiveRideOnce(resolvedUid)
+                                if (!hasActiveRide) {
+                                    repository.setCaptainOnlineState(
+                                        captain = captainProfile,
+                                        goOnline = false,
+                                        lat = captainProfile.lat,
+                                        lng = captainProfile.lng,
+                                        globalFreePassActive = false
+                                    )
+                                    captainProfile.copy(onlineActive = false)
+                                } else {
+                                    captainProfile
+                                }
+                            } else {
+                                captainProfile
+                            }
+                            saveCaptainSessionUid(resolvedUid, isDirectLoginSession = true)
+                            _verifiedCaptain.value = initialCaptain
+                            _captainApplicantDraft.value = null
+                            _activeCaptainPhone.value = resolvedUid
+                            clearPhoneAuthState()
+                            _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+                        }
+
+                        is DirectLoginLookupResult.CaptainKycApplication -> {
+                            val resolvedUid = lookup.kyc.captainId.ifBlank { cleanPhone }
+                            saveCaptainSessionUid(resolvedUid, isDirectLoginSession = true)
+                            _verifiedCaptain.value = null
+                            _captainApplicantDraft.value = SawariCaptain(
+                                id = resolvedUid,
+                                userId = resolvedUid,
+                                name = lookup.kyc.name,
+                                phone = lookup.kyc.phone,
+                                vehicleType = lookup.kyc.vehicleType,
+                                vehicleSubType = lookup.kyc.vehicleSubType,
+                                vehicleNumber = lookup.kyc.vehicleNumber,
+                                panNumber = lookup.kyc.panNumber,
+                                chassisNumber = lookup.kyc.chassisNumber,
+                                kycStatus = lookup.kyc.status,
+                                rejectionReason = lookup.kyc.rejectionReason,
+                                selfieBase64 = lookup.kyc.selfieBase64
+                            )
+                            _activeCaptainPhone.value = resolvedUid
+                            clearPhoneAuthState()
+                            _currentRole.value = AppRole.CAPTAIN_STATUS
+                        }
+
+                        DirectLoginLookupResult.WrongPortalUseUser -> {
+                            _phoneAuthState.value = _phoneAuthState.value.copy(
+                                phoneNumber = cleanPhone,
+                                loginErrorMessage = "This number is registered as a User. Please log in on the User screen.",
+                                loginPrompt = DirectLoginPortalPrompt.GO_TO_USER_LOGIN
+                            )
+                        }
+
+                        DirectLoginLookupResult.WrongPortalUseCaptain -> {
+                            _phoneAuthState.value = _phoneAuthState.value.copy(
+                                phoneNumber = cleanPhone,
+                                loginErrorMessage = "This number is registered as a Captain. Please log in on the Captain screen.",
+                                loginPrompt = DirectLoginPortalPrompt.GO_TO_CAPTAIN_LOGIN
+                            )
+                        }
+
+                        DirectLoginLookupResult.NotRegistered -> {
+                            _phoneAuthState.value = _phoneAuthState.value.copy(
+                                phoneNumber = cleanPhone,
+                                loginErrorMessage = "This number is not registered, please sign up first.",
+                                loginPrompt = DirectLoginPortalPrompt.SIGN_UP
+                            )
+                        }
+                    }
+                }.onFailure { err ->
+                    val message = err.localizedMessage ?: "Unable to verify account right now. Please try again."
+                    _phoneAuthState.value = _phoneAuthState.value.copy(
+                        phoneNumber = cleanPhone,
+                        loginErrorMessage = message,
+                        loginPrompt = DirectLoginPortalPrompt.NONE
+                    )
+                    showMessage(message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SawariDirectLogin", "Direct login failed", e)
+                _isBusy.value = false
+                val message = e.localizedMessage ?: "Unable to log in right now. Please try again."
+                _phoneAuthState.value = _phoneAuthState.value.copy(
+                    phoneNumber = cleanPhone,
+                    loginErrorMessage = message,
+                    loginPrompt = DirectLoginPortalPrompt.NONE
+                )
+                showMessage(message)
+            }
+        }
+    }
+
+    fun sendUserPhoneOtp(
+        activity: Activity?,
+        name: String,
+        phone: String,
+        mode: AuthMode,
+        isResend: Boolean = false,
+        referralCode: String = ""
+    ) {
+        val cleanPhone = phone.filter { it.isDigit() }
+        if (mode == AuthMode.SIGNUP && name.trim().isEmpty()) {
+            showMessage("Please enter your full name.")
+            return
+        }
+        if (cleanPhone.length != 10) {
+            showMessage("Please enter a valid 10-digit mobile number.")
+            return
+        }
+        if (activity == null) {
+            showMessage("Unable to launch verification. Please try again.")
+            return
+        }
+        pendingName = name.trim()
+        pendingPhone = cleanPhone
+        pendingReferralCode = referralCode.filter { it.isDigit() }
+        startFirebasePhoneVerification(
+            activity = activity,
+            cleanPhone = cleanPhone,
+            isUser = true,
+            mode = mode,
+            isResend = isResend
+        )
+    }
+
+    fun sendCaptainPhoneOtp(
+        activity: Activity?,
+        name: String,
+        phone: String,
+        vehicleType: VehicleType,
+        mode: AuthMode,
+        isResend: Boolean = false,
+        referralCode: String = "",
+        vehicleSubType: String = VEHICLE_SUBTYPE_STANDARD
+    ) {
+        val cleanPhone = phone.filter { it.isDigit() }
+        if (mode == AuthMode.SIGNUP && name.trim().isEmpty()) {
+            showMessage("Please enter your full name.")
+            return
+        }
+        if (cleanPhone.length != 10) {
+            showMessage("Please enter a valid 10-digit mobile number.")
+            return
+        }
+        if (activity == null) {
+            showMessage("Unable to launch verification. Please try again.")
+            return
+        }
+        pendingName = name.trim()
+        pendingPhone = cleanPhone
+        pendingVehicleType = vehicleType
+        pendingVehicleSubType = if (vehicleType == VehicleType.BIKE &&
+            vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true)
+        ) VEHICLE_SUBTYPE_LOW_SPEED_EV else VEHICLE_SUBTYPE_STANDARD
+        pendingReferralCode = referralCode.filter { it.isDigit() }
+        startFirebasePhoneVerification(
+            activity = activity,
+            cleanPhone = cleanPhone,
+            isUser = false,
+            mode = mode,
+            isResend = isResend
+        )
+    }
+
+    private fun startFirebasePhoneVerification(
+        activity: Activity,
+        cleanPhone: String,
+        isUser: Boolean,
+        mode: AuthMode,
+        isResend: Boolean
+    ) {
+        _isBusy.value = true
+        val e164Phone = "+91$cleanPhone"
+
+        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
+            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
+                val smsCode = credential.smsCode
+                val existingVerId = _phoneAuthState.value.verificationId
+                if (!smsCode.isNullOrBlank() && !existingVerId.isNullOrBlank()) {
+                    // Populate the 6-digit SMS code so user confirms via strict server-side OTP verification
+                    _isBusy.value = false
+                    _phoneAuthState.value = _phoneAuthState.value.copy(
+                        otpSent = true,
+                        autoFilledCode = smsCode
+                    )
+                } else {
+                    // Play Services instant verification path: still verify credential server-side via FirebaseAuth
+                    completeServerPhoneSignIn(credential, isUser, mode)
+                }
+            }
+
+            override fun onVerificationFailed(e: FirebaseException) {
+                Log.e("SawariPhoneAuth", "Firebase Phone Auth failed", e)
+                _isBusy.value = false
+                _phoneAuthState.value = PhoneAuthUiState(
+                    otpSent = false,
+                    verificationId = null,
+                    phoneNumber = cleanPhone,
+                    autoFilledCode = null
+                )
+                showMessage(
+                    "Unable to send SMS OTP (${e.localizedMessage ?: "verification failed"}). Please check network & try again."
+                )
+            }
+
+            override fun onCodeSent(
+                verificationId: String,
+                token: PhoneAuthProvider.ForceResendingToken
+            ) {
+                resendToken = token
+                _isBusy.value = false
+                _phoneAuthState.value = PhoneAuthUiState(
+                    otpSent = true,
+                    verificationId = verificationId,
+                    phoneNumber = cleanPhone,
+                    autoFilledCode = null
+                )
+                showMessage("6-digit verification OTP sent to +91 $cleanPhone")
+            }
+        }
+
+        val optionsBuilder = PhoneAuthOptions.newBuilder(firebaseAuth)
+            .setPhoneNumber(e164Phone)
+            .setTimeout(60L, TimeUnit.SECONDS)
+            .setActivity(activity)
+            .setCallbacks(callbacks)
+
+        if (isResend && resendToken != null) {
+            optionsBuilder.setForceResendingToken(resendToken!!)
+        }
+
+        try {
+            PhoneAuthProvider.verifyPhoneNumber(optionsBuilder.build())
+        } catch (e: Exception) {
+            _isBusy.value = false
+            _phoneAuthState.value = PhoneAuthUiState(
+                otpSent = false,
+                verificationId = null,
+                phoneNumber = cleanPhone,
+                autoFilledCode = null
+            )
+            showMessage("Unable to send SMS OTP (${e.localizedMessage ?: "error"}). Please try again.")
+        }
+    }
+
+    fun verifyUserPhoneOtp(enteredOtp: String, mode: AuthMode) {
+        val verId = _phoneAuthState.value.verificationId
+        val cleanOtp = enteredOtp.filter { it.isDigit() }
+        if (cleanOtp.length != 6) {
+            showMessage("Please enter a valid 6-digit SMS OTP.")
+            return
+        }
+        if (verId.isNullOrBlank()) {
+            showMessage("Please request an SMS OTP first.")
+            return
+        }
+        val credential = PhoneAuthProvider.getCredential(verId, cleanOtp)
+        completeServerPhoneSignIn(credential, isUser = true, mode = mode)
+    }
+
+    fun verifyCaptainPhoneOtp(enteredOtp: String, mode: AuthMode) {
+        val verId = _phoneAuthState.value.verificationId
+        val cleanOtp = enteredOtp.filter { it.isDigit() }
+        if (cleanOtp.length != 6) {
+            showMessage("Please enter a valid 6-digit SMS OTP.")
+            return
+        }
+        if (verId.isNullOrBlank()) {
+            showMessage("Please request an SMS OTP first.")
+            return
+        }
+        val credential = PhoneAuthProvider.getCredential(verId, cleanOtp)
+        completeServerPhoneSignIn(credential, isUser = false, mode = mode)
+    }
+
+    private fun completeServerPhoneSignIn(
+        credential: PhoneAuthCredential,
+        isUser: Boolean,
+        mode: AuthMode
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                // Strictly verify OTP server-side with Firebase Authentication before any navigation
+                val authResult = firebaseAuth.signInWithCredential(credential).await()
+                if (authResult.user == null) {
+                    _isBusy.value = false
+                    showMessage("Firebase authentication failed. Please verify your OTP again.")
+                    return@launch
+                }
+
+                val effectivePhone = pendingPhone.ifBlank {
+                    authResult.user?.phoneNumber?.filter { it.isDigit() }?.takeLast(10).orEmpty()
+                }.filter { it.isDigit() }.takeLast(10)
+                finalizePhoneSignIn(
+                    effectivePhone = effectivePhone,
+                    effectiveName = pendingName,
+                    effectiveVehicle = pendingVehicleType,
+                    isUser = isUser,
+                    mode = mode,
+                    isDirectLoginSession = false
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e("SawariPhoneAuth", "OTP verification failed", e)
+                _isBusy.value = false
+                showMessage(e.localizedMessage ?: "Invalid or expired 6-digit OTP. Please try again.")
+            }
+        }
+    }
+
+    private suspend fun finalizePhoneSignIn(
+        effectivePhone: String,
+        effectiveName: String,
+        effectiveVehicle: VehicleType,
+        isUser: Boolean,
+        mode: AuthMode,
+        isDirectLoginSession: Boolean = false
+    ) {
+        val cleanUid = effectivePhone.filter { it.isDigit() }.takeLast(10)
+        try {
+            if (isUser) {
+                val res = if (mode == AuthMode.LOGIN) {
+                    repository.loginUserByPhone(cleanUid)
+                } else {
+                    repository.upsertUserProfile(effectiveName, cleanUid, pendingReferralCode)
+                }
+                _isBusy.value = false
+                res.onSuccess { user ->
+                    val resolvedUid = user.userId.ifBlank { cleanUid }
+                    saveUserSessionUid(resolvedUid, isDirectLoginSession)
+                    _verifiedUser.value = user.copy(id = resolvedUid, userId = resolvedUid)
+                    _activeUserPhone.value = resolvedUid
+                    clearPhoneAuthState()
+                    _currentRole.value = AppRole.USER_HOME
+                }.onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Unable to verify user profile")
+                }
+            } else {
+                // Deferred Captain Profile Creation: NEVER create /captains/{phone} on signup.
+                // Only look up existing approved captain or submitted KYC application.
+                val lookupRes = repository.lookupCaptainByPhone(cleanUid)
+                _isBusy.value = false
+                lookupRes.onSuccess { lookup ->
+                    when (lookup) {
+                        is CaptainLookupResult.Approved -> {
+                            val resolvedUid = lookup.captain.userId.ifBlank { cleanUid }
+                            enforcedInitialOfflineCaptainUid = resolvedUid
+                            val captainProfile = lookup.captain.copy(id = resolvedUid, userId = resolvedUid)
+                            val initialCaptain = if (captainProfile.onlineActive) {
+                                val hasActiveRide = repository.hasCaptainActiveRideOnce(resolvedUid)
+                                if (!hasActiveRide) {
+                                    repository.setCaptainOnlineState(
+                                        captain = captainProfile,
+                                        goOnline = false,
+                                        lat = captainProfile.lat,
+                                        lng = captainProfile.lng,
+                                        globalFreePassActive = false
+                                    )
+                                    captainProfile.copy(onlineActive = false)
+                                } else {
+                                    captainProfile
+                                }
+                            } else {
+                                captainProfile
+                            }
+                            saveCaptainSessionUid(resolvedUid, isDirectLoginSession)
+                            _verifiedCaptain.value = initialCaptain
+                            _captainApplicantDraft.value = null
+                            _activeCaptainPhone.value = resolvedUid
+                            clearPhoneAuthState()
+                            _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+                        }
+
+                        is CaptainLookupResult.KycApplication -> {
+                            val resolvedUid = lookup.kyc.captainId.ifBlank { cleanUid }
+                            saveCaptainSessionUid(resolvedUid, isDirectLoginSession)
+                            _verifiedCaptain.value = null
+                            _captainApplicantDraft.value = SawariCaptain(
+                                id = resolvedUid,
+                                userId = resolvedUid,
+                                name = lookup.kyc.name,
+                                phone = lookup.kyc.phone,
+                                vehicleType = lookup.kyc.vehicleType,
+                                vehicleSubType = lookup.kyc.vehicleSubType,
+                                vehicleNumber = lookup.kyc.vehicleNumber,
+                                panNumber = lookup.kyc.panNumber,
+                                chassisNumber = lookup.kyc.chassisNumber,
+                                kycStatus = lookup.kyc.status,
+                                rejectionReason = lookup.kyc.rejectionReason,
+                                selfieBase64 = lookup.kyc.selfieBase64
+                            )
+                            _activeCaptainPhone.value = resolvedUid
+                            clearPhoneAuthState()
+                            _currentRole.value = AppRole.CAPTAIN_STATUS
+                        }
+
+                        CaptainLookupResult.NotFound -> {
+                            if (mode == AuthMode.LOGIN) {
+                                showMessage("No Captain account or KYC application found for $cleanUid. Please Sign Up first.")
+                            } else {
+                                // Keep applicant in memory ONLY until KYC is submitted and Admin approves
+                                saveCaptainSessionUid(cleanUid, isDirectLoginSession)
+                                _verifiedCaptain.value = null
+                                _captainApplicantDraft.value = SawariCaptain(
+                                    id = cleanUid,
+                                    userId = cleanUid,
+                                    name = effectiveName,
+                                    phone = cleanUid,
+                                    vehicleType = effectiveVehicle.name,
+                                    vehicleSubType = if (effectiveVehicle == VehicleType.BIKE) pendingVehicleSubType else VEHICLE_SUBTYPE_STANDARD,
+                                    kycStatus = KycStatus.NOT_SUBMITTED.wireValue,
+                                    status = "active"
+                                )
+                                _activeCaptainPhone.value = cleanUid
+                                clearPhoneAuthState()
+                                _currentRole.value = AppRole.CAPTAIN_KYC
+                            }
+                        }
+                    }
+                }.onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Unable to verify Captain account")
+                }
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e("SawariPhoneAuth", "Profile sign-in failed", e)
+            _isBusy.value = false
+            showMessage(e.localizedMessage ?: "Unable to complete sign-in. Please try again.")
+        }
+    }
+
+    // ---- BIJNOR GEO-FENCE LOCATION & BOOKING ----
+
+    fun searchBijnorPlaces(query: String) {
+        placeSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _searchResults.value = emptyList()
+            _isSearchingPlaces.value = false
+            return
+        }
+        // Immediately pan the map to any known Bijnor town/locality while live geocoding runs
+        BijnorGeoFence.resolveKnownLocationPoint(trimmed)?.let { known ->
+            focusMapOn(known.latitude, known.longitude, zoom = 14.6)
+        }
+        placeSearchJob = viewModelScope.launch {
+            delay(280L)
+            _isSearchingPlaces.value = true
+            val res = geocodingService.searchInsideBijnor(trimmed)
+            _isSearchingPlaces.value = false
+            res.onSuccess { list ->
+                _searchResults.value = list
+                list.firstOrNull()?.let { top ->
+                    focusMapOn(top.lat, top.lng, zoom = 15.0)
+                }
+            }.onFailure { err ->
+                _searchResults.value = emptyList()
+                showMessage(err.localizedMessage ?: "Location must be inside Bijnor District.")
+            }
+        }
+    }
+
+    fun clearSearchResults() {
+        placeSearchJob?.cancel()
+        _isSearchingPlaces.value = false
+        _searchResults.value = emptyList()
+    }
+
+    fun selectSearchLocation(location: BijnorLocation) {
+        if (!BijnorGeoFence.isInsideBijnorBounds(location.lat, location.lng)) {
+            showMessage("Booking restricted strictly to Bijnor District boundary.")
+            return
+        }
+        if (_pinMode.value == PinSelectionMode.DROP) {
+            _dropLocation.value = location
+        } else {
+            _pickupLocation.value = location
+        }
+        focusMapOn(location.lat, location.lng, zoom = 16.2)
+        _searchResults.value = emptyList()
+    }
+
+    fun onMapPinMoved(latLng: GeoPoint, targetMode: PinSelectionMode = _pinMode.value) {
+        if (!BijnorGeoFence.isInsideBijnorBounds(latLng.latitude, latLng.longitude)) {
+            showMessage("Outside Bijnor District! Select locations strictly within Bijnor boundary.")
+            return
+        }
+        val mode = if (targetMode == PinSelectionMode.NONE) PinSelectionMode.DROP else targetMode
+        val isPickup = mode == PinSelectionMode.PICKUP
+        val tempLabel = BijnorGeoFence.resolveNearestAreaName(latLng.latitude, latLng.longitude, isPickup)
+        val initialLoc = BijnorLocation(tempLabel, latLng.latitude, latLng.longitude)
+        if (isPickup) {
+            _pickupLocation.value = initialLoc
+        } else {
+            _dropLocation.value = initialLoc
+        }
+        viewModelScope.launch {
+            val resolvedRaw = geocodingService.reverseGeocodeInsideBijnor(latLng.latitude, latLng.longitude)
+            val resolved = BijnorGeoFence.sanitizeLocationLabel(
+                rawLabel = resolvedRaw,
+                lat = latLng.latitude,
+                lng = latLng.longitude,
+                isPickup = isPickup
+            )
+            val updated = BijnorLocation(resolved, latLng.latitude, latLng.longitude)
+            if (isPickup && _pickupLocation.value.lat == latLng.latitude) {
+                _pickupLocation.value = updated
+            } else if (!isPickup && _dropLocation.value?.lat == latLng.latitude) {
+                _dropLocation.value = updated
+            }
+        }
+    }
+
+    fun setCurrentGpsLocation(lat: Double, lng: Double, isCaptain: Boolean = false, captain: SawariCaptain? = null) {
+        if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) {
+            if (!isCaptain) {
+                showMessage("Your GPS is outside Bijnor District. Map centered on Bijnor District.")
+            }
+            return
+        }
+        if (isCaptain && captain != null) {
+            viewModelScope.launch {
+                repository.updateCaptainLocation(captain, lat, lng)
+            }
+        } else {
+            onMapPinMoved(GeoPoint(lat, lng), PinSelectionMode.PICKUP)
+            focusMapOn(lat, lng, zoom = 16.0)
+        }
+    }
+
+    fun selectUserPromo(promo: UserPromo?, currentOriginalFare: Long?) {
+        if (promo == null) {
+            _selectedUserPromo.value = null
+            return
+        }
+        if (!promo.isActive) {
+            showMessage("Promo ${promo.code} is no longer active.")
+            return
+        }
+        if (currentOriginalFare != null && currentOriginalFare < promo.minRideFare) {
+            showMessage("${promo.code} requires minimum ride fare of ₹${promo.minRideFare}.")
+            return
+        }
+        _selectedUserPromo.value = promo
+        showMessage("Promo ${promo.code} applied! (${promo.summaryLabel()})")
+    }
+
+    fun applyUserPromoCode(rawCode: String, currentOriginalFare: Long?) {
+        val clean = rawCode.trim().uppercase()
+        if (clean.isEmpty()) {
+            showMessage("Enter a promo code first.")
+            return
+        }
+        val match = userPromos.value.firstOrNull { it.isActive && it.code.equals(clean, ignoreCase = true) }
+        if (match == null) {
+            showMessage("Invalid or inactive promo code '$clean'.")
+            return
+        }
+        selectUserPromo(match, currentOriginalFare)
+    }
+
+    fun clearSelectedPromo() {
+        _selectedUserPromo.value = null
+    }
+
+    /**
+     * Conditional Ride Logging: broadcasts an ephemeral dispatch request without creating
+     * any record in /rides until a Captain accepts.
+     */
+    fun bookRide(passenger: SawariUser) {
+        val ops = operationsSettings.value
+        if (!ops.acceptingNewRideBookings) {
+            showMessage("New ride bookings are temporarily paused by Sawari Admin. Please try again shortly.")
+            return
+        }
+        val pickup = _pickupLocation.value
+        val drop = _dropLocation.value
+        if (drop == null) {
+            showMessage("Select or drag Drop pin on the Bijnor map first.")
+            return
+        }
+        if (!BijnorGeoFence.isInsideBijnorBounds(pickup.lat, pickup.lng) ||
+            !BijnorGeoFence.isInsideBijnorBounds(drop.lat, drop.lng)
+        ) {
+            showMessage("Both Pickup & Drop must be inside Bijnor District boundary.")
+            return
+        }
+        val osrmDistKm = bookingRoute.value?.distanceKm
+        val activePromo = _selectedUserPromo.value?.takeIf { promo ->
+            userPromos.value.any { it.id == promo.id && it.isActive }
+        }
+        val wantWallet = _useWalletForBooking.value && passenger.walletBalance > 0L
+        val distKm = osrmDistKm ?: BijnorGeoFence.calculateRoadDistanceKm(
+            pickup.lat, pickup.lng, drop.lat, drop.lng
+        )
+        val selectedCategory = _selectedBookingCategory.value
+        val effectiveSeats = if (selectedCategory.isSharing) _selectedSeatsCount.value.coerceIn(1, selectedCategory.maxSeats) else 1
+        val estimatedBaseFare = BijnorGeoFence.calculateSlabFareInr(
+            category = selectedCategory,
+            distanceKm = distKm,
+            seatsCount = effectiveSeats,
+            fareSettings = fareSettings.value
+        )
+        val estimatedDiscount = activePromo?.calculateDiscount(estimatedBaseFare) ?: 0L
+        val estimatedPlatformFee = ops.effectivePlatformFeeInr
+        val estimatedPayable = (estimatedBaseFare - estimatedDiscount).coerceAtLeast(0L) + estimatedPlatformFee
+        val (expectedWalletPaid, _) = calculateWalletPaymentSplit(
+            payableFareInr = estimatedPayable,
+            usableWalletBalanceInr = passenger.walletBalance,
+            useWallet = wantWallet
+        )
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.createDispatchRequest(
+                passenger = passenger,
+                vehicleType = selectedCategory.captainVehicleType,
+                pickupAddress = pickup.displayName,
+                pickupLat = pickup.lat,
+                pickupLng = pickup.lng,
+                dropAddress = drop.displayName,
+                dropLat = drop.lat,
+                dropLng = drop.lng,
+                routeDistanceKm = osrmDistKm,
+                appliedPromo = activePromo,
+                fareSettings = fareSettings.value,
+                operationsSettings = ops,
+                useWallet = wantWallet,
+                bookingCategory = selectedCategory,
+                seatsCount = effectiveSeats
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                _selectedUserPromo.value = null
+                _useWalletForBooking.value = false
+                val walletMsg = if (expectedWalletPaid > 0L) " (₹$expectedWalletPaid deducted from Wallet)" else ""
+                val seatNote = if (selectedCategory.isSharing) " ($effectiveSeats ${if (effectiveSeats == 1) "Seat" else "Seats"})" else ""
+                showMessage("Searching nearby ${selectedCategory.displayName}$seatNote captains in Bijnor...$walletMsg")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not search for captains")
+            }
+        }
+    }
+
+    /**
+     * Cancels a searching dispatch request by completely deleting the ephemeral node,
+     * leaving zero cancelled records in the database and refunding any deducted Wallet amount.
+     */
+    fun cancelSearchingDispatch(requestId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.cancelDispatchRequest(requestId)
+            _isBusy.value = false
+            res.onSuccess { refunded ->
+                if (refunded > 0L) {
+                    showMessage("Search cancelled. ₹$refunded instantly refunded to your Sawari Wallet.")
+                } else {
+                    showMessage("Search cancelled.")
+                }
+            }.onFailure { showMessage(it.localizedMessage ?: "Failed to cancel search") }
+        }
+    }
+
+    fun cancelRideWithReason(rideId: String, cancelledBy: String, reason: String) {
+        val isCaptain = cancelledBy.equals("CAPTAIN", ignoreCase = true)
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.cancelRideWithReason(
+                rideId = rideId,
+                cancelledBy = cancelledBy,
+                reason = reason,
+                autoReassignForUser = isCaptain
+            )
+            _isBusy.value = false
+            res.onSuccess { reassignedId ->
+                if (isCaptain) {
+                    val suffix = if (!reassignedId.isNullOrBlank()) " Passenger auto-reassigned to nearby Captains." else ""
+                    showMessage("Ride cancelled ($reason).$suffix")
+                } else {
+                    showMessage("Ride cancelled ($reason). Captain has been notified.")
+                }
+            }.onFailure { showMessage(it.localizedMessage ?: "Failed to cancel ride") }
+        }
+    }
+
+    fun sendRideChatMessage(rideId: String, senderRole: String, senderName: String, text: String) {
+        viewModelScope.launch {
+            val res = growthRepository.sendRideMessage(rideId, senderRole, senderName, text)
+            res.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to send message")
+            }
+        }
+    }
+
+    fun submitUserCaptainRating(
+        rideId: String,
+        rating: Long,
+        skipped: Boolean = false,
+        tipInr: Long = 0L
+    ) {
+        val safeTip = clampPassengerTipInr(tipInr)
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitUserCaptainRating(rideId, rating, skipped, safeTip)
+            _isBusy.value = false
+            res.onSuccess {
+                if (!skipped) {
+                    val tipSuffix = if (safeTip > 0L) " + ₹$safeTip tip sent to Captain!" else ""
+                    showMessage("Thank you for rating your Captain! ($rating★)$tipSuffix")
+                } else if (safeTip > 0L) {
+                    showMessage("₹$safeTip tip sent directly to your Captain!")
+                }
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not save rating")
+            }
+        }
+    }
+
+    fun submitCaptainPassengerRating(
+        rideId: String,
+        rating: Long,
+        skipped: Boolean,
+        captain: SawariCaptain
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitCaptainPassengerRating(rideId, rating, skipped)
+            // Keep Captain cleanly in On Duty / Searching mode after completing a ride (if pass/campaign active)
+            val campaignActive = globalFreePassCampaign.value.isCurrentlyActive()
+            if (!captain.onlineActive && captain.canGoOnline(globalFreePassActive = campaignActive)) {
+                val lat = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lat
+                else BijnorGeoFence.DISTRICT_CENTER.latitude
+                val lng = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lng
+                else BijnorGeoFence.DISTRICT_CENTER.longitude
+                repository.setCaptainOnlineState(
+                    captain = captain,
+                    goOnline = true,
+                    lat = lat,
+                    lng = lng,
+                    globalFreePassActive = campaignActive
+                )
+            }
+            _isBusy.value = false
+            res.onSuccess {
+                val stayOfflineDueToWallet = captain.hasNegativeWalletBalance && !captain.onlineActive
+                showMessage(
+                    when {
+                        stayOfflineDueToWallet -> "Rating saved. Top up your negative wallet balance to go On-Duty again."
+                        skipped -> "Ready & On Duty — Searching for next ride!"
+                        else -> "Passenger rated ($rating★). Ready & On Duty for next ride!"
+                    }
+                )
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not save passenger rating")
+            }
+        }
+    }
+
+    /**
+     * Ensures a Captain opening the dashboard on login / app open starts OFFLINE (Off Duty)
+     * whenever they do not currently have an active ride in progress.
+     */
+    fun enforceCaptainOfflineOnStartupIfIdle(captain: SawariCaptain) {
+        val uid = captain.userId
+        if (uid.isBlank() || enforcedInitialOfflineCaptainUid == uid) return
+        enforcedInitialOfflineCaptainUid = uid
+        if (!captain.onlineActive) return
+        viewModelScope.launch {
+            val hasActiveRide = repository.hasCaptainActiveRideOnce(uid)
+            if (!hasActiveRide) {
+                repository.setCaptainOnlineState(
+                    captain = captain,
+                    goOnline = false,
+                    lat = captain.lat,
+                    lng = captain.lng,
+                    globalFreePassActive = false
+                )
+            }
+        }
+    }
+
+    // ---- CAPTAIN KYC (BASE64) & DISPATCH ----
+
+    fun compressSelectedUri(context: Context, uri: Uri, onCompressed: (String) -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ImageCompressor.compressUriToBase64(context, uri)
+            _isBusy.value = false
+            res.onSuccess { onCompressed(it) }
+                .onFailure { showMessage("Failed to process image: ${it.localizedMessage}") }
+        }
+    }
+
+    fun compressCapturedBitmap(bitmap: Bitmap, onCompressed: (String) -> Unit) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = ImageCompressor.compressBitmapToBase64(bitmap)
+            _isBusy.value = false
+            res.onSuccess { onCompressed(it) }
+                .onFailure { showMessage("Failed to process selfie: ${it.localizedMessage}") }
+        }
+    }
+
+    fun submitKyc(
+        captain: SawariCaptain,
+        vehicleSubType: String = captain.vehicleSubType,
+        vehicleNumber: String,
+        aadhaarNumber: String,
+        panNumber: String = "",
+        dlNumber: String,
+        chassisNumber: String = "",
+        aadhaarFrontBase64: String,
+        aadhaarBackBase64: String,
+        panPhotoBase64: String = "",
+        dlFrontBase64: String,
+        dlBackBase64: String,
+        rcPhotoBase64: String,
+        evPurchaseBillBase64: String = "",
+        captainWithEvPhotoBase64: String = "",
+        selfieBase64: String
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitKycRequest(
+                captainId = captain.userId,
+                name = captain.name,
+                phone = captain.phone,
+                vehicleType = VehicleType.fromRaw(captain.vehicleType),
+                vehicleSubType = vehicleSubType,
+                vehicleNumber = vehicleNumber,
+                aadhaarNumber = aadhaarNumber,
+                panNumber = panNumber,
+                dlNumber = dlNumber,
+                chassisNumber = chassisNumber,
+                aadhaarFrontBase64 = aadhaarFrontBase64,
+                aadhaarBackBase64 = aadhaarBackBase64,
+                panPhotoBase64 = panPhotoBase64,
+                dlFrontBase64 = dlFrontBase64,
+                dlBackBase64 = dlBackBase64,
+                rcPhotoBase64 = rcPhotoBase64,
+                evPurchaseBillBase64 = evPurchaseBillBase64,
+                captainWithEvPhotoBase64 = captainWithEvPhotoBase64,
+                selfieBase64 = selfieBase64,
+                referredByCaptainPhone = pendingReferralCode
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                val resolvedVehNo = if (vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true) && vehicleNumber.isBlank()) {
+                    "EV-NO-PLATE"
+                } else {
+                    vehicleNumber.trim().uppercase()
+                }
+                _captainApplicantDraft.value = captain.copy(
+                    vehicleSubType = vehicleSubType,
+                    vehicleNumber = resolvedVehNo,
+                    panNumber = panNumber.trim().uppercase(),
+                    chassisNumber = chassisNumber.trim().uppercase(),
+                    kycStatus = KycStatus.PENDING.wireValue,
+                    rejectionReason = "",
+                    selfieBase64 = selfieBase64
+                )
+                _currentRole.value = AppRole.CAPTAIN_STATUS
+                showMessage("KYC submitted! Awaiting Admin verification.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "KYC submission failed")
+            }
+        }
+    }
+
+    /**
+     * Handles the outcome of the mandatory On-Duty Live Selfie & automatic ML Kit face verification.
+     * - Always writes an audit record (with timestamped selfie) to Firebase for Admin review.
+     * - If matched: automatically enables Captain On-Duty status.
+     * - If not matched: keeps On-Duty OFF and displays the exact verification failure error.
+     */
+    fun handleOnDutySelfieVerificationResult(
+        captain: SawariCaptain,
+        result: FaceVerificationResult
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.recordOnDutySelfieLog(
+                captain = captain,
+                matched = result.matched,
+                livenessPassed = result.livenessPassed,
+                confidenceScore = result.confidenceScore,
+                failureReason = if (result.matched) "" else result.reason,
+                selfieBase64 = result.liveSelfieBase64
+            )
+            if (result.matched) {
+                val lat = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lat
+                else BijnorGeoFence.DISTRICT_CENTER.latitude
+                val lng = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lng
+                else BijnorGeoFence.DISTRICT_CENTER.longitude
+                val campaignActive = globalFreePassCampaign.value.isCurrentlyActive()
+                val res = repository.setCaptainOnlineState(
+                    captain = captain,
+                    goOnline = true,
+                    lat = lat,
+                    lng = lng,
+                    globalFreePassActive = campaignActive
+                )
+                _isBusy.value = false
+                res.onSuccess {
+                    val pct = (result.confidenceScore * 100.0).toInt()
+                    showMessage("Face verified (${pct}%)! You are now On-Duty in Bijnor District.")
+                }.onFailure { err ->
+                    showMessage(err.localizedMessage ?: "Cannot go On-Duty")
+                }
+            } else {
+                _isBusy.value = false
+                showMessage(CaptainFaceVerifier.FAILURE_USER_MESSAGE)
+            }
+        }
+    }
+
+    fun toggleCaptainOnline(captain: SawariCaptain, goOnline: Boolean) {
+        if (!goOnline) {
+            stopIncomingRideAlert()
+        } else if (captainActiveOrderLock.value != null) {
+            val lock = captainActiveOrderLock.value!!
+            showMessage("Complete your active ${lock.kind.label} first before searching for new rides.")
+            return
+        } else if (captain.promoWalletBalance < 0L) {
+            showMessage("Please clear your negative wallet balance (top-up to ₹0 or positive) before going On-Duty.")
+            return
+        } else if (!_captainBatteryState.value.canReceiveNewOrders) {
+            val pct = _captainBatteryState.value.levelPercent
+            showMessage("Low battery ($pct%). Charge phone to $MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%+ or plug in a charger to go On-Duty.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            var effectiveCaptain = captain
+            if (goOnline && captain.needsQueuedPassAutoActivation()) {
+                val autoRes = growthRepository.activateNextQueuedDutyPassIfExpired(captain.userId)
+                autoRes.getOrNull()?.let { activated ->
+                    effectiveCaptain = captain.copy(
+                        activeDutyPass = activated,
+                        dutyPassExpiresAt = activated.expiresAt,
+                        dutyPassPaused = false,
+                        dutyPassRemainingMs = 0L,
+                        queuedDutyPasses = captain.queuedDutyPasses.filterNot { it.id == activated.id }
+                    )
+                    showMessage("Standby pass '${activated.planName}' activated automatically!")
+                }
+            }
+            val lat = if (BijnorGeoFence.isInsideBijnorBounds(effectiveCaptain.lat, effectiveCaptain.lng)) effectiveCaptain.lat
+            else BijnorGeoFence.DISTRICT_CENTER.latitude
+            val lng = if (BijnorGeoFence.isInsideBijnorBounds(effectiveCaptain.lat, effectiveCaptain.lng)) effectiveCaptain.lng
+            else BijnorGeoFence.DISTRICT_CENTER.longitude
+            val campaignActive = globalFreePassCampaign.value.isCurrentlyActive()
+            val res = repository.setCaptainOnlineState(
+                captain = effectiveCaptain,
+                goOnline = goOnline,
+                lat = lat,
+                lng = lng,
+                globalFreePassActive = campaignActive
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage(if (goOnline) "You are now Online in Bijnor District." else "You are now Offline.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Cannot change online status")
+            }
+        }
+    }
+
+    fun acceptIncomingDispatch(request: DispatchRequest, captain: SawariCaptain) {
+        stopIncomingRideAlert()
+        checkCaptainCanAcceptNewOrder()?.let { blockMsg ->
+            showMessage(blockMsg)
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val campaignActive = globalFreePassCampaign.value.isCurrentlyActive()
+            val res = repository.acceptDispatchRequest(request, captain, globalFreePassActive = campaignActive)
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Ride accepted! Head to Pickup and verify 4-digit OTP.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not accept ride")
+            }
+        }
+    }
+
+    fun rejectIncomingDispatch(requestId: String, captainId: String) {
+        stopIncomingRideAlert()
+        viewModelScope.launch {
+            repository.rejectDispatchRequest(requestId, captainId)
+        }
+    }
+
+    fun markCaptainArrivedAtPickup(ride: SawariRide) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val settings = fareSettings.value
+            val res = repository.markCaptainArrivedAtPickup(
+                rideId = ride.id,
+                freeWaitingMinutes = settings.freeWaitingMinutes,
+                waitingChargePerMin = settings.waitingChargePerMinuteInr
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Marked arrived! ${settings.freeWaitingMinutes}-min free waiting timer started (₹${settings.waitingChargePerMinuteInr}/min after).")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not mark arrival")
+            }
+        }
+    }
+
+    fun verifyRideStartOtp(
+        ride: SawariRide,
+        otp: String,
+        captain: SawariCaptain,
+        onResult: (Result<Long>) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val settings = fareSettings.value
+            val res = repository.startRideWithOtp(
+                ride = ride,
+                enteredOtp = otp,
+                freeWaitingMinutes = if (ride.arrivedAtPickupAt > 0L) ride.freeWaitingMinutes else settings.freeWaitingMinutes,
+                waitingChargePerMin = if (ride.arrivedAtPickupAt > 0L) ride.waitingChargeRatePerMin else settings.waitingChargePerMinuteInr
+            )
+            _isBusy.value = false
+            res.onSuccess { waitingCharge ->
+                val waitingNote = if (waitingCharge > 0L) " (+₹$waitingCharge waiting fee added)" else ""
+                showMessage("OTP verified! Ride started toward Drop location.$waitingNote")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage?.takeIf { it.isNotBlank() } ?: "Invalid OTP")
+            }
+            onResult(res)
+        }
+    }
+
+    fun markReachedDropLocation(rideId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.markReachedDropLocation(rideId)
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Reached drop location! Tap Complete Ride to open Payment Summary.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to update drop arrival")
+            }
+        }
+    }
+
+    fun proceedToRidePayment(rideId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.markAwaitingPayment(rideId)
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Payment summary synced with Passenger. Collect fare & tap Collect Amount.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to open payment summary")
+            }
+        }
+    }
+
+    fun collectAmountAndCompleteRide(rideId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.completeRide(rideId)
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                _lastCompletedRideBill.value = outcome
+                val parts = mutableListOf("Amount collected! Your Earning: ₹${outcome.captainEarningInr}.")
+                if (outcome.walletCreditedInr > 0L) {
+                    parts.add("₹${outcome.walletCreditedInr} Added to Your Wallet!")
+                }
+                if (outcome.promoCreditedInr > 0L) {
+                    parts.add("₹${outcome.promoCreditedInr} Promo Bonus credited!")
+                }
+                if (outcome.platformFeeAdjustedInr > 0L && outcome.cashToCollectInr > 0L) {
+                    parts.add("₹${outcome.platformFeeAdjustedInr} Platform Fee adjusted from wallet.")
+                }
+                if (outcome.autoOffDutyTriggered) {
+                    parts.add("Auto Off-Duty: Wallet (${formatSignedInr(outcome.newCaptainWalletBalance)}) crossed limit (${formatSignedInr(outcome.maxNegativeLimitInr)}). Top up to go On-Duty again.")
+                }
+                if (outcome.challengeRewardGranted) {
+                    parts.add("Ride Challenge Met — 24h Free Duty Pass unlocked!")
+                }
+                showMessage(parts.joinToString(" "))
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to confirm payment collection")
+            }
+        }
+    }
+
+    fun emergencyEndActiveRide(rideId: String, reason: String) {
+        val cleanReason = reason.trim()
+        if (cleanReason.isEmpty()) {
+            showMessage("Please select or enter a reason for Emergency End Trip.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.completeRide(
+                rideId = rideId,
+                emergencyEnd = true,
+                emergencyReason = cleanReason
+            )
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                _lastCompletedRideBill.value = outcome
+                val walletNote = if (outcome.walletCreditedInr > 0L) " ₹${outcome.walletCreditedInr} added to your Wallet." else ""
+                val offDutyNote = if (outcome.autoOffDutyTriggered) {
+                    " Switched Off-Duty (wallet ${formatSignedInr(outcome.newCaptainWalletBalance)} below ${formatSignedInr(outcome.maxNegativeLimitInr)})."
+                } else ""
+                showMessage("Trip ended early ($cleanReason). Logged for Admin review.$walletNote$offDutyNote")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to end trip early")
+            }
+        }
+    }
+
+    fun dismissCompletedRideBill() {
+        _lastCompletedRideBill.value = null
+    }
+
+    // ---- HELP & SUPPORT COMPLAINT & DUAL CHAT ACTIONS ----
+
+    fun openUserSupport(preselectedRide: SawariRide? = null) {
+        val uid = _activeUserPhone.value.orEmpty()
+        if (preselectedRide != null && uid.isNotBlank()) {
+            val existingOpen = userComplaints.value.firstOrNull {
+                it.isOpen && it.rideId == preselectedRide.id && it.reporterUid == uid
+            }
+            if (existingOpen != null) {
+                _preselectedComplaintRide.value = null
+                _currentRole.value = AppRole.USER_SUPPORT
+                openSupportTicketChat(existingOpen.id, "userChat", "user")
+                showMessage("Opening your existing open ticket ${existingOpen.ticketNumber} for this ride.")
+                return
+            }
+        }
+        _activeSupportTicketId.value = null
+        _preselectedComplaintRide.value = preselectedRide
+        _currentRole.value = AppRole.USER_SUPPORT
+    }
+
+    fun openCaptainSupport(preselectedRide: SawariRide? = null) {
+        activeOrderNavigationBlockMessage(AppRole.CAPTAIN_SUPPORT)?.let { showMessage(it); return }
+        val uid = _activeCaptainPhone.value.orEmpty()
+        if (preselectedRide != null && uid.isNotBlank()) {
+            val existingOpen = captainComplaints.value.firstOrNull {
+                it.isOpen && it.rideId == preselectedRide.id && it.reporterUid == uid
+            }
+            if (existingOpen != null) {
+                _preselectedComplaintRide.value = null
+                _currentRole.value = AppRole.CAPTAIN_SUPPORT
+                openSupportTicketChat(existingOpen.id, "captainChat", "captain")
+                showMessage("Opening your existing open ticket ${existingOpen.ticketNumber} for this ride.")
+                return
+            }
+        }
+        _activeSupportTicketId.value = null
+        _preselectedComplaintRide.value = preselectedRide
+        _currentRole.value = AppRole.CAPTAIN_SUPPORT
+    }
+
+    fun clearPreselectedComplaintRide() {
+        _preselectedComplaintRide.value = null
+    }
+
+    fun openSupportTicketChat(complaintId: String, channel: String, readerRole: String) {
+        val safeChannel = if (channel == "captainChat") "captainChat" else "userChat"
+        _activeSupportChannel.value = safeChannel
+        _activeSupportTicketId.value = complaintId
+        viewModelScope.launch {
+            supportRepository.markChatRead(complaintId, readerRole, safeChannel)
+        }
+    }
+
+    fun closeSupportTicketChat() {
+        _activeSupportTicketId.value = null
+    }
+
+    fun submitSupportComplaint(
+        reporterRole: String,
+        reporterUser: SawariUser? = null,
+        reporterCaptain: SawariCaptain? = null,
+        ride: SawariRide? = null,
+        reason: String,
+        description: String,
+        proofImageBase64: String = "",
+        onTicketOpened: (SupportComplaint) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = supportRepository.createComplaint(
+                reporterRole = reporterRole,
+                reporterUser = reporterUser,
+                reporterCaptain = reporterCaptain,
+                ride = ride,
+                reason = reason,
+                description = description,
+                proofImageBase64 = proofImageBase64
+            )
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                _preselectedComplaintRide.value = null
+                val channel = if (reporterRole.equals("captain", ignoreCase = true)) "captainChat" else "userChat"
+                when (outcome) {
+                    is CreateComplaintResult.Created -> {
+                        showMessage("Ticket ${outcome.complaint.ticketNumber} created! You can chat with Admin below.")
+                        openSupportTicketChat(outcome.complaint.id, channel, reporterRole.lowercase())
+                        onTicketOpened(outcome.complaint)
+                    }
+                    is CreateComplaintResult.ExistingOpenTicket -> {
+                        showMessage("You already have an open ticket (${outcome.complaint.ticketNumber}) for this ride. Opening chat.")
+                        openSupportTicketChat(outcome.complaint.id, channel, reporterRole.lowercase())
+                        onTicketOpened(outcome.complaint)
+                    }
+                }
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not submit complaint")
+            }
+        }
+    }
+
+    fun sendSupportChatMessage(
+        complaintId: String,
+        channel: String,
+        senderUid: String,
+        senderRole: String,
+        senderName: String,
+        text: String,
+        imageBase64: String = ""
+    ) {
+        viewModelScope.launch {
+            val res = supportRepository.sendTicketMessage(
+                complaintId = complaintId,
+                channel = channel,
+                senderUid = senderUid,
+                senderRole = senderRole,
+                senderName = senderName,
+                text = text,
+                imageBase64 = imageBase64
+            )
+            res.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to send support message")
+            }
+        }
+    }
+
+    fun markSupportChatRead(complaintId: String, readerRole: String, channel: String) {
+        viewModelScope.launch {
+            supportRepository.markChatRead(complaintId, readerRole, channel)
+        }
+    }
+
+    // ---- CAPTAIN DUTY PASS & UPI PAYMENT ACTIONS ----
+
+    fun openCaptainDutyPass() {
+        activeOrderNavigationBlockMessage(AppRole.CAPTAIN_DUTY_PASS)?.let { showMessage(it); return }
+        _currentRole.value = AppRole.CAPTAIN_DUTY_PASS
+    }
+
+    private val inFlightDutyPassActivations = mutableSetOf<String>()
+
+    fun checkAndActivateQueuedDutyPassIfExpired(
+        captain: SawariCaptain,
+        onActivated: (CaptainDutyPassEntry) -> Unit = {}
+    ) {
+        if (captain.userId.isBlank() || !captain.needsQueuedPassAutoActivation()) return
+        if (!inFlightDutyPassActivations.add(captain.userId)) return
+        viewModelScope.launch {
+            try {
+                val res = growthRepository.activateNextQueuedDutyPassIfExpired(captain.userId)
+                res.getOrNull()?.let { activated ->
+                    showMessage("Standby pass '${activated.planName}' is now active automatically!")
+                    onActivated(activated)
+                }
+            } finally {
+                inFlightDutyPassActivations.remove(captain.userId)
+            }
+        }
+    }
+
+    fun captainActivateFreeTrial(captain: SawariCaptain, plan: DutyPassPlan) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.activateCaptainFreeTrial(captain, plan)
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                if (outcome.wasQueued) {
+                    showMessage("${plan.name} added to Standby Queue (#${outcome.queuePosition})! Auto-activates when your current pass expires.")
+                } else {
+                    showMessage("${plan.name} activated immediately! You can now go Online.")
+                }
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not activate Free Trial")
+            }
+        }
+    }
+
+    fun captainSubmitDutyPassPayment(
+        captain: SawariCaptain,
+        plan: DutyPassPlan,
+        utrNumber: String,
+        screenshotBase64: String,
+        onSubmitted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitDutyPassRequest(captain, plan, utrNumber, screenshotBase64)
+            _isBusy.value = false
+            res.onSuccess {
+                onSubmitted()
+                showMessage("Payment proof submitted! Admin will verify UTR & activate your Duty Pass shortly.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not submit payment proof")
+            }
+        }
+    }
+
+    fun selectCaptainTab(tab: CaptainMainTab) {
+        val lock = captainActiveOrderLock.value
+        if (lock != null) {
+            if (lock.kind == CaptainActiveOrderKind.REGULAR_RIDE) {
+                _activeCaptainTab.value = CaptainMainTab.SEARCH_RIDE
+                _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+            } else {
+                openCaptainServiceOrders(initialTab = lock.kind.serviceTabIndex ?: 1)
+                showMessage("Complete your active ${lock.kind.label} first.")
+            }
+            return
+        }
+        _activeCaptainTab.value = tab
+        if (_currentRole.value != AppRole.CAPTAIN_DASHBOARD) {
+            _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+        }
+    }
+
+    fun markCaptainNotificationRead(notificationId: String) {
+        val uid = _activeCaptainPhone.value ?: _verifiedCaptain.value?.userId ?: return
+        viewModelScope.launch {
+            repository.markCaptainNotificationRead(uid, notificationId)
+        }
+    }
+
+    fun dismissCaptainNotification(notificationId: String) {
+        val uid = _activeCaptainPhone.value ?: _verifiedCaptain.value?.userId ?: return
+        viewModelScope.launch {
+            repository.dismissCaptainNotification(uid, notificationId)
+        }
+    }
+
+    // ---- CAPTAIN PROMO WALLET ACTIONS ----
+
+    fun openCaptainPromoWallet() {
+        activeOrderNavigationBlockMessage(AppRole.CAPTAIN_DASHBOARD)?.let { showMessage(it); return }
+        if (captainActiveOrderLock.value != null) {
+            showMessage("Complete your active order first.")
+            return
+        }
+        _activeCaptainTab.value = CaptainMainTab.WALLET
+        _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+    }
+
+    fun captainBuyDutyPassFromWallet(
+        captain: SawariCaptain,
+        plan: DutyPassPlan,
+        returnToDashboardOnSuccess: Boolean = false
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = growthRepository.buyDutyPassWithPromoWallet(captain, plan)
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                if (outcome.wasQueued) {
+                    showMessage("${plan.name} added to Standby Queue (#${outcome.queuePosition})! ₹${plan.activePrice} deducted — auto-activates when your active pass expires.")
+                } else {
+                    showMessage("${plan.name} activated immediately! ₹${plan.activePrice} deducted from Captain Wallet.")
+                }
+                if (returnToDashboardOnSuccess) {
+                    _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+                }
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not activate Duty Pass from wallet")
+            }
+        }
+    }
+
+    fun captainSubmitWalletTopUp(
+        captain: SawariCaptain,
+        amount: Long,
+        utrNumber: String,
+        screenshotBase64: String,
+        onSubmitted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = growthRepository.submitCaptainWalletTopUpRequest(captain, amount, utrNumber, screenshotBase64)
+            _isBusy.value = false
+            res.onSuccess {
+                onSubmitted()
+                showMessage("Top-Up Request of ₹$amount submitted! Pending Admin verification.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not submit wallet top-up proof")
+            }
+        }
+    }
+
+    fun captainRequestPromoPayout(
+        captain: SawariCaptain,
+        captainUpiId: String,
+        amount: Long,
+        onSubmitted: () -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = growthRepository.submitPromoPayoutRequest(captain, captainUpiId, amount)
+            _isBusy.value = false
+            res.onSuccess {
+                onSubmitted()
+                showMessage("Weekly payout request of ₹$amount submitted for Admin approval.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Could not submit payout request")
+            }
+        }
+    }
+
+    // ---- REAL-TIME SAFETY RADAR SYSTEM (/safetyAlerts/{alertId}) ----
+
+    fun triggerSafetyRadarAlert(
+        ride: SawariRide,
+        alertType: String,
+        triggeredBy: String,
+        latitude: Double,
+        longitude: Double
+    ) {
+        viewModelScope.launch {
+            val alert = SafetyAlert(
+                rideId = ride.id,
+                alertType = alertType,
+                triggeredBy = triggeredBy,
+                passengerName = ride.passengerName,
+                passengerPhone = ride.passengerPhone,
+                captainName = ride.captainName,
+                captainPhone = ride.captainPhone,
+                vehicleNumber = ride.captainVehicleNumber,
+                latitude = latitude,
+                longitude = longitude,
+                timestamp = System.currentTimeMillis(),
+                status = SAFETY_STATUS_ACTIVE
+            )
+            val res = safetyRadarRepository.createSafetyAlert(alert)
+            res.onSuccess {
+                showMessage("Emergency $alertType alert sent to Sawari Admin! Help is being alerted.")
+            }.onFailure {
+                showMessage(it.localizedMessage ?: "Failed to send emergency alert. Please call 112 immediately.")
+            }
+        }
+    }
+
+    fun logSafetyRadarCheckSafe(
+        ride: SawariRide,
+        alertType: String,
+        triggeredBy: String,
+        latitude: Double,
+        longitude: Double
+    ) {
+        viewModelScope.launch {
+            safetyRadarRepository.logSafeCheckResponse(
+                rideId = ride.id,
+                alertType = alertType,
+                triggeredBy = triggeredBy,
+                latitude = latitude,
+                longitude = longitude
+            )
+            showMessage("Marked safe. Sawari Safety Radar continues monitoring your ride.")
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        authStateListener?.let { listener ->
+            runCatching { firebaseAuth.removeAuthStateListener(listener) }
+        }
+        batteryReceiver?.let { receiver ->
+            runCatching { appContext?.unregisterReceiver(receiver) }
+        }
+        batteryReceiver = null
+        stopIncomingRideAlert()
+    }
+
+    companion object {
+        private const val SESSION_PREFS_NAME = "sawari_session_prefs"
+        private const val PREF_ACTIVE_USER_UID = "active_user_uid"
+        private const val PREF_ACTIVE_CAPTAIN_UID = "active_captain_uid"
+        private const val PREF_LAST_ACTIVE_ROLE = "last_active_role"
+        private const val PREF_IS_DIRECT_LOGIN_SESSION = "is_direct_login_session"
+        private const val PREF_SEEN_CHALLENGE_TS_PREFIX = "seen_challenge_ts_"
+        private const val PREF_APP_THEME = "cached_app_theme"
+
+        val Factory: ViewModelProvider.Factory =
+            object : ViewModelProvider.Factory {
+                @Suppress("UNCHECKED_CAST")
+                override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
+                    val app = checkNotNull(extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as Application
+                    val prefs = app.applicationContext.getSharedPreferences(SESSION_PREFS_NAME, Context.MODE_PRIVATE)
+                    return SawariViewModel(
+                        repository = SawariRepository(),
+                        growthRepository = SawariGrowthRepository(),
+                        supportRepository = SupportComplaintRepository(),
+                        geocodingService = BijnorGeocodingService(app.applicationContext),
+                        routingService = BijnorRoutingService(),
+                        sessionPrefs = prefs,
+                        appContext = app.applicationContext
+                    ) as T
+                }
+            }
+    }
+}
+
