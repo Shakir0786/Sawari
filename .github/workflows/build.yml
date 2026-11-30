@@ -1,4 +1,4 @@
-name: Android Build
+name: Android Release Build
 
 on:
   push:
@@ -17,18 +17,23 @@ jobs:
         java-version: '17'
         distribution: 'temurin'
 
-    - name: Generate debug.keystore
+    - name: Generate release keystore
       run: |
-        keytool -genkey -v -keystore debug.keystore -storepass android -alias androiddebugkey -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+        keytool -genkey -v -keystore release.keystore -storepass android -alias sawari -keypass android -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Sawari,O=Sawari,C=IN"
 
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
-    - name: Build Debug APK
-      run: ./gradlew assembleDebug
+    - name: Build Signed Release APK
+      run: |
+        ./gradlew assembleRelease \
+        -Pandroid.injected.signing.store.file=$(pwd)/release.keystore \
+        -Pandroid.injected.signing.store.password=android \
+        -Pandroid.injected.signing.key.alias=sawari \
+        -Pandroid.injected.signing.key.password=android
 
-    - name: Upload APK
+    - name: Upload Release APK
       uses: actions/upload-artifact@v4
       with:
-        name: app-debug
-        path: app/build/outputs/apk/debug/app-debug.apk
+        name: app-release
+        path: app/build/outputs/apk/release/app-release.apk
