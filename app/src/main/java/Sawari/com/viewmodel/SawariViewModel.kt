@@ -11,6 +11,7 @@ import android.graphics.Bitmap
 import android.net.Uri
 import android.os.BatteryManager
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -30,6 +31,7 @@ import Sawari.com.geo.MapFocusEvent
 import Sawari.com.geo.OsrmRouteResult
 import Sawari.com.payment.RazorpayCheckoutPurpose
 import Sawari.com.payment.SawariRazorpayHelper
+import Sawari.com.util.SawariNetworkMonitor
 import Sawari.com.safety.SAFETY_STATUS_ACTIVE
 import Sawari.com.safety.SafetyAlert
 import Sawari.com.model.ActiveCaptain
@@ -1623,7 +1625,12 @@ class SawariViewModel(
         }
         batteryReceiver = receiver
         val initialSticky = runCatching {
-            ctx.registerReceiver(receiver, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            ContextCompat.registerReceiver(
+                ctx,
+                receiver,
+                IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
         }.getOrNull()
         updateBatteryStateFromIntent(initialSticky)
     }
@@ -1644,6 +1651,9 @@ class SawariViewModel(
      * (either already has an uncompleted active order, or battery is below 15% and unplugged).
      */
     private fun checkCaptainCanAcceptNewOrder(): String? {
+        if (!requireLiveInternetOrWarn("Accepting orders")) {
+            return "Live internet connection is required to accept orders."
+        }
         val activeLock = captainActiveOrderLock.value
         if (activeLock != null) {
             return "Complete your active ${activeLock.kind.label} first before accepting another order."
@@ -1653,6 +1663,21 @@ class SawariViewModel(
             return "Low battery (${battery.levelPercent}%). Please charge to $MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%+ or plug in a charger to accept new orders."
         }
         return null
+    }
+
+    /**
+     * Anti-fraud defense-in-depth gate: blocks critical booking, OTP, ride/parcel completion,
+     * and payment actions if live validated internet is lost mid-interaction.
+     */
+    private fun requireLiveInternetOrWarn(actionName: String = "This action"): Boolean {
+        val ctx = appContext ?: return true
+        if (SawariNetworkMonitor.isOnline(ctx)) return true
+        val isHindi = _appLanguage.value == SawariLanguage.HINDI
+        showMessage(
+            if (isHindi) "इंटरनेट बंद है! यह प्रक्रिया बिना लाइव इंटरनेट के नहीं हो सकती।"
+            else "$actionName requires a live internet connection. Please turn on Mobile Data or Wi-Fi."
+        )
+        return false
     }
 
     private fun computeRideNotificationStage(ride: SawariRide): String {
@@ -2449,6 +2474,7 @@ class SawariViewModel(
         captainUid: String,
         isOnlineQrPayment: Boolean = false
     ) {
+        if (!requireLiveInternetOrWarn("Completing scheduled ride")) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = extensionRepository.captainCompleteScheduledRideWithSettlement(
@@ -2503,6 +2529,10 @@ class SawariViewModel(
         pickupPhotoBase64: String,
         onResult: (Result<Unit>) -> Unit = {}
     ) {
+        if (!requireLiveInternetOrWarn("Verifying parcel OTP")) {
+            onResult(Result.failure(IllegalStateException("Live internet connection required.")))
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val res = extensionRepository.captainVerifyParcelOtpAndMarkPickedUp(
@@ -2567,6 +2597,7 @@ class SawariViewModel(
         dropPhotoBase64: String,
         isOnlineQrPayment: Boolean
     ) {
+        if (!requireLiveInternetOrWarn("Completing parcel delivery")) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = extensionRepository.captainCompleteParcelDelivery(
@@ -2639,6 +2670,7 @@ class SawariViewModel(
         captainUid: String,
         isOnlineQrPayment: Boolean = false
     ) {
+        if (!requireLiveInternetOrWarn("Completing rental trip")) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = extensionRepository.captainCompleteRentalOutstationWithSettlement(
@@ -3368,6 +3400,7 @@ class SawariViewModel(
      * any record in /rides until a Captain accepts.
      */
     fun bookRide(passenger: SawariUser) {
+        if (!requireLiveInternetOrWarn("Booking a ride")) return
         val ops = operationsSettings.value
         if (!ops.acceptingNewRideBookings) {
             showMessage("New ride bookings are temporarily paused by Sawari Admin. Please try again shortly.")
@@ -3820,6 +3853,10 @@ class SawariViewModel(
         captain: SawariCaptain,
         onResult: (Result<Long>) -> Unit = {}
     ) {
+        if (!requireLiveInternetOrWarn("Verifying ride OTP")) {
+            onResult(Result.failure(IllegalStateException("Live internet connection required.")))
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val settings = fareSettings.value
@@ -3868,6 +3905,7 @@ class SawariViewModel(
     }
 
     fun collectAmountAndCompleteRide(rideId: String) {
+        if (!requireLiveInternetOrWarn("Completing ride settlement")) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.completeRide(rideId)
@@ -3901,6 +3939,7 @@ class SawariViewModel(
     }
 
     fun confirmQrOnlinePaymentAndCompleteRide(rideId: String, amountInr: Long) {
+        if (!requireLiveInternetOrWarn("Confirming online payment")) return
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.confirmCaptainQrOnlinePaymentAndComplete(rideId, amountInr)
@@ -4427,6 +4466,7 @@ class SawariViewModel(
         purpose: RazorpayCheckoutPurpose,
         onSuccess: () -> Unit
     ) {
+        if (!requireLiveInternetOrWarn("Online payment")) return
         val amountError = SawariRazorpayHelper.validatePurposeAmount(purpose)
         if (amountError != null) {
             showMessage(amountError)

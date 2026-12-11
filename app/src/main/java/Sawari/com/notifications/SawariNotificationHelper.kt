@@ -48,65 +48,102 @@ object SawariNotificationHelper {
 
     fun ensureChannelsCreated(context: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
+        val manager = runCatching {
+            context.getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
+        }.getOrNull() ?: return
 
-        val generalChannel = NotificationChannel(
-            NOTIFICATION_CHANNEL_GENERAL,
-            "Sawari Ride & Account Updates",
-            NotificationManager.IMPORTANCE_DEFAULT
-        ).apply {
-            description = "Ride accepted, Captain arrival, ride started/completed, cancellations, and KYC updates."
-            enableVibration(true)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-        }
-
-        val alertSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-
-        val alarmAudioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_ALARM)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-
-        val rideAlertChannel = NotificationChannel(
-            NOTIFICATION_CHANNEL_RIDE_ALERTS,
-            "Captain Incoming Ride Alerts",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "Urgent full-screen incoming ride requests with loud ringtone and vibration for online Captains."
-            enableLights(true)
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0L, 700L, 350L, 700L, 350L)
-            setSound(alertSoundUri, alarmAudioAttributes)
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            setBypassDnd(true)
-        }
-
-        val defaultNotifSoundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
-        val notifAudioAttributes = AudioAttributes.Builder()
-            .setUsage(AudioAttributes.USAGE_NOTIFICATION)
-            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-            .build()
-
-        val otpChannel = NotificationChannel(
-            NOTIFICATION_CHANNEL_OTP,
-            "Sawari Ride & Parcel OTP Alerts",
-            NotificationManager.IMPORTANCE_HIGH
-        ).apply {
-            description = "High-priority heads-up OTP notifications when a Captain accepts your ride or parcel."
-            enableLights(true)
-            enableVibration(true)
-            vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
-            if (defaultNotifSoundUri != null) {
-                setSound(defaultNotifSoundUri, notifAudioAttributes)
+        runCatching {
+            val generalChannel = NotificationChannel(
+                NOTIFICATION_CHANNEL_GENERAL,
+                "Sawari Ride & Account Updates",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Ride accepted, Captain arrival, ride started/completed, cancellations, and KYC updates."
+                enableVibration(true)
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
             }
-            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            manager.createNotificationChannel(generalChannel)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to create general notification channel", err)
         }
 
-        manager.createNotificationChannel(generalChannel)
-        manager.createNotificationChannel(otpChannel)
-        manager.createNotificationChannel(rideAlertChannel)
+        runCatching {
+            val defaultNotifSoundUri = runCatching {
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            }.getOrNull()
+            val notifAudioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val otpChannel = NotificationChannel(
+                NOTIFICATION_CHANNEL_OTP,
+                "Sawari Ride & Parcel OTP Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "High-priority heads-up OTP notifications when a Captain accepts your ride or parcel."
+                enableLights(true)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 250L, 120L, 250L)
+                if (defaultNotifSoundUri != null) {
+                    setSound(defaultNotifSoundUri, notifAudioAttributes)
+                }
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+            }
+            manager.createNotificationChannel(otpChannel)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to create OTP notification channel; trying minimal fallback", err)
+            runCatching {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        NOTIFICATION_CHANNEL_OTP,
+                        "Sawari Ride & Parcel OTP Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                    )
+                )
+            }
+        }
+
+        runCatching {
+            val alertSoundUri = runCatching {
+                RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+                    ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+            }.getOrNull()
+
+            val alarmAudioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_ALARM)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                .build()
+
+            val rideAlertChannel = NotificationChannel(
+                NOTIFICATION_CHANNEL_RIDE_ALERTS,
+                "Captain Incoming Ride Alerts",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Urgent full-screen incoming ride requests with loud ringtone and vibration for online Captains."
+                enableLights(true)
+                enableVibration(true)
+                vibrationPattern = longArrayOf(0L, 700L, 350L, 700L, 350L)
+                if (alertSoundUri != null) {
+                    setSound(alertSoundUri, alarmAudioAttributes)
+                }
+                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+                runCatching { setBypassDnd(true) }
+            }
+            manager.createNotificationChannel(rideAlertChannel)
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to create ride alert notification channel; trying minimal fallback", err)
+            runCatching {
+                manager.createNotificationChannel(
+                    NotificationChannel(
+                        NOTIFICATION_CHANNEL_RIDE_ALERTS,
+                        "Captain Incoming Ride Alerts",
+                        NotificationManager.IMPORTANCE_HIGH
+                    )
+                )
+            }
+        }
     }
 
     fun hasPostNotificationsPermission(context: Context): Boolean {

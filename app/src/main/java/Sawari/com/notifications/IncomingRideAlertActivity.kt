@@ -46,6 +46,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -55,9 +56,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import Sawari.com.MainActivity
 import Sawari.com.model.INCOMING_RIDE_ALERT_TIMEOUT_SECONDS
 import Sawari.com.model.VehicleType
+import Sawari.com.ui.components.NoInternetBlockingOverlay
+import Sawari.com.ui.i18n.SawariLanguage
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -71,6 +75,8 @@ import Sawari.com.ui.theme.SawariTheme
 import Sawari.com.ui.theme.SubtleDivider
 import Sawari.com.ui.theme.TextPrimary
 import Sawari.com.ui.theme.TextSecondary
+import Sawari.com.util.InternetConnectionStatus
+import Sawari.com.util.SawariNetworkMonitor
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
@@ -173,25 +179,56 @@ class IncomingRideAlertActivity : ComponentActivity() {
             )
         )
 
+        val alertLanguage = SawariLanguage.fromCode(
+            prefs.getString("sawari_app_language", SawariLanguage.ENGLISH.code)
+        )
+
         setContent {
+            val appCtx = applicationContext
+            val statusFlow = remember(appCtx) { SawariNetworkMonitor.observeStatus(appCtx) }
+            val observedStatus by statusFlow.collectAsStateWithLifecycle(
+                initialValue = SawariNetworkMonitor.currentStatus(appCtx)
+            )
+            var manualStatus by remember { mutableStateOf<InternetConnectionStatus?>(null) }
+            LaunchedEffect(observedStatus) { manualStatus = null }
+            val effectiveStatus = manualStatus ?: observedStatus
+
             SawariTheme(appTheme = alertTheme) {
-                IncomingRideAlertContent(
-                    pickupAddress = pickupAddress,
-                    dropAddress = dropAddress,
-                    vehicleType = VehicleType.fromRaw(vehicleTypeRaw),
-                    distanceKm = distanceKm,
-                    totalFareInr = totalFareInr,
-                    captainEarningInr = captainEarningInr,
-                    platformFeeInr = platformFeeInr,
-                    discountInr = discountInr,
-                    promoCode = promoCode,
-                    walletPaidAmount = walletPaid,
-                    cashToPayInr = cashToPay,
-                    passengerName = passengerName,
-                    onAccept = { handleAcceptAndFinish() },
-                    onReject = { handleRejectAndFinish() },
-                    onTimeout = { handleRejectAndFinish() }
-                )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    IncomingRideAlertContent(
+                        pickupAddress = pickupAddress,
+                        dropAddress = dropAddress,
+                        vehicleType = VehicleType.fromRaw(vehicleTypeRaw),
+                        distanceKm = distanceKm,
+                        totalFareInr = totalFareInr,
+                        captainEarningInr = captainEarningInr,
+                        platformFeeInr = platformFeeInr,
+                        discountInr = discountInr,
+                        promoCode = promoCode,
+                        walletPaidAmount = walletPaid,
+                        cashToPayInr = cashToPay,
+                        passengerName = passengerName,
+                        onAccept = {
+                            if (SawariNetworkMonitor.isOnline(appCtx)) {
+                                handleAcceptAndFinish()
+                            } else {
+                                manualStatus = SawariNetworkMonitor.currentStatus(appCtx)
+                            }
+                        },
+                        onReject = { handleRejectAndFinish() },
+                        onTimeout = { handleRejectAndFinish() }
+                    )
+
+                    if (!effectiveStatus.isOnline) {
+                        NoInternetBlockingOverlay(
+                            status = effectiveStatus,
+                            language = alertLanguage,
+                            onRetryCheck = {
+                                manualStatus = SawariNetworkMonitor.currentStatus(appCtx)
+                            }
+                        )
+                    }
+                }
             }
         }
     }

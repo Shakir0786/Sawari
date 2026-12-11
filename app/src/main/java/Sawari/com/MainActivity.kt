@@ -12,6 +12,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -24,6 +25,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -32,6 +35,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import android.app.Activity
 import android.content.ContextWrapper
@@ -45,7 +49,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -66,6 +73,7 @@ import Sawari.com.model.SupportComplaint
 import Sawari.com.model.UiState
 import Sawari.com.notifications.RideAlertSoundController
 import Sawari.com.notifications.SawariNotificationHelper
+import Sawari.com.ui.components.NoInternetBlockingOverlay
 import Sawari.com.ui.components.Sawari3DGlassCard
 import Sawari.com.ui.i18n.LocalSawariStrings
 import Sawari.com.ui.i18n.stringsFor
@@ -99,16 +107,20 @@ import Sawari.com.ui.theme.SawariCoral
 import Sawari.com.ui.theme.SawariTheme
 import Sawari.com.ui.theme.TextPrimary
 import Sawari.com.ui.theme.TextSecondary
+import Sawari.com.util.InternetConnectionStatus
 import Sawari.com.util.SawariAppOpenAdController
 import Sawari.com.util.SawariInterstitialAdController
 import Sawari.com.util.SawariNativeAdLoader
+import Sawari.com.util.SawariNetworkMonitor
 import Sawari.com.util.SawariRewardedAdManager
 import Sawari.com.viewmodel.AppRole
 import Sawari.com.viewmodel.AuthMode
 import Sawari.com.viewmodel.CaptainChallengesTab
 import Sawari.com.viewmodel.SawariViewModel
+import com.google.firebase.FirebaseApp
 import com.razorpay.PaymentData
 import com.razorpay.PaymentResultWithDataListener
+import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -135,36 +147,70 @@ class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
         // Avoid eager Checkout.preload() at cold start because Razorpay's hidden applicationContext
         // WebView can trigger Chromium renderer termination (aw_browser_terminator code -1).
         // Razorpay Checkout initializes on-demand cleanly inside SawariRazorpayHelper.launchCheckout().
-        SawariNotificationHelper.ensureChannelsCreated(applicationContext)
+        val firebaseInitError = ensureFirebaseInitialized(applicationContext)
+        runCatching { SawariNotificationHelper.ensureChannelsCreated(applicationContext) }
+            .onFailure { Log.w("MainActivity", "Notification channel setup warning", it) }
         extractRideAlertAction(intent)
-        enableEdgeToEdge(
-            statusBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
-            ),
-            navigationBarStyle = SystemBarStyle.light(
-                android.graphics.Color.TRANSPARENT,
-                android.graphics.Color.TRANSPARENT
+        runCatching {
+            enableEdgeToEdge(
+                statusBarStyle = SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                ),
+                navigationBarStyle = SystemBarStyle.light(
+                    android.graphics.Color.TRANSPARENT,
+                    android.graphics.Color.TRANSPARENT
+                )
             )
-        )
+        }.onFailure { Log.w("MainActivity", "EdgeToEdge setup warning", it) }
         setContent {
-            SawariAppRoot(
-                pendingRideAlertActionFlow = _pendingRideAlertAction.asStateFlow(),
-                onConsumeRideAlertAction = { _pendingRideAlertAction.value = null },
-                pendingRazorpayEventFlow = _pendingRazorpayEvent.asStateFlow(),
-                onConsumeRazorpayEvent = { _pendingRazorpayEvent.value = null },
-                onSystemBarDarkModeChanged = { isDark ->
-                    val style = if (isDark) {
-                        SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
-                    } else {
-                        SystemBarStyle.light(
-                            android.graphics.Color.TRANSPARENT,
-                            android.graphics.Color.TRANSPARENT
-                        )
-                    }
-                    enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            var startupError by remember { mutableStateOf(firebaseInitError) }
+            if (startupError != null) {
+                SawariTheme {
+                    StartupRecoveryScreen(
+                        errorDetail = startupError.orEmpty(),
+                        onRetry = {
+                            startupError = ensureFirebaseInitialized(applicationContext)
+                        }
+                    )
                 }
-            )
+            } else {
+                SawariAppRoot(
+                    pendingRideAlertActionFlow = _pendingRideAlertAction.asStateFlow(),
+                    onConsumeRideAlertAction = { _pendingRideAlertAction.value = null },
+                    pendingRazorpayEventFlow = _pendingRazorpayEvent.asStateFlow(),
+                    onConsumeRazorpayEvent = { _pendingRazorpayEvent.value = null },
+                    onSystemBarDarkModeChanged = { isDark ->
+                        runCatching {
+                            val style = if (isDark) {
+                                SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                            } else {
+                                SystemBarStyle.light(
+                                    android.graphics.Color.TRANSPARENT,
+                                    android.graphics.Color.TRANSPARENT
+                                )
+                            }
+                            enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                        }
+                    }
+                )
+            }
+        }
+    }
+
+    private fun ensureFirebaseInitialized(appContext: Context): String? {
+        return try {
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                val app = FirebaseApp.initializeApp(appContext)
+                if (app == null && FirebaseApp.getApps(appContext).isEmpty()) {
+                    return "Firebase configuration (app/google-services.json) is missing in this APK build. " +
+                        "Please make sure app/google-services.json is present in your repository before building the APK."
+                }
+            }
+            null
+        } catch (t: Throwable) {
+            Log.e("MainActivity", "Firebase initialization failed at startup", t)
+            t.localizedMessage ?: t::class.java.simpleName
         }
     }
 
@@ -280,58 +326,81 @@ fun SawariAppRoot(
         appSettings.requiresForceUpdate(BuildConfig.VERSION_CODE, BuildConfig.VERSION_NAME)
     }
 
+    val appContext = context.applicationContext
+    val networkStatusFlow = remember(appContext) { SawariNetworkMonitor.observeStatus(appContext) }
+    val observedNetworkStatus by networkStatusFlow.collectAsStateWithLifecycle(
+        initialValue = SawariNetworkMonitor.currentStatus(appContext)
+    )
+    var manualNetworkCheckStatus by remember { mutableStateOf<InternetConnectionStatus?>(null) }
+    LaunchedEffect(observedNetworkStatus) {
+        manualNetworkCheckStatus = null
+    }
+    val effectiveNetworkStatus = manualNetworkCheckStatus ?: observedNetworkStatus
+
     SawariTheme(appTheme = activeAppTheme) {
         CompositionLocalProvider(LocalSawariStrings provides stringsFor(appLanguage)) {
-            Scaffold(
-                containerColor = ObsidianBg,
-                snackbarHost = {
-                    SnackbarHost(
-                        hostState = snackbarHostState,
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .imePadding()
-                    )
+            Box(modifier = Modifier.fillMaxSize()) {
+                Scaffold(
+                    containerColor = ObsidianBg,
+                    snackbarHost = {
+                        SnackbarHost(
+                            hostState = snackbarHostState,
+                            modifier = Modifier
+                                .navigationBarsPadding()
+                                .imePadding()
+                        )
+                    }
+                ) { _ ->
+                    when {
+                        needsForceUpdate -> {
+                            ForceUpdateBlockingScreen(
+                                settings = appSettings,
+                                onShowMessage = viewModel::showMessage
+                            )
+                        }
+                        appSettings.maintenanceMode -> {
+                            MaintenanceModeBlockingScreen(
+                                message = appSettings.maintenanceMessage
+                            )
+                        }
+                        isRestoringSession && currentRole == AppRole.LANDING -> {
+                            RestoringSessionSplash()
+                        }
+                        currentRole == AppRole.LANDING -> {
+                            LandingScreen(
+                                language = appLanguage,
+                                onToggleLanguage = viewModel::toggleAppLanguage,
+                                onUserSignUp = { viewModel.openUserEntry(AuthMode.SIGNUP) },
+                                onUserLogin = { viewModel.openUserEntry(AuthMode.LOGIN) },
+                                onCaptainSignUp = { viewModel.openCaptainEntry(AuthMode.SIGNUP) },
+                                onCaptainLogin = { viewModel.openCaptainEntry(AuthMode.LOGIN) }
+                            )
+                        }
+                        currentRole == AppRole.USER_AUTH ||
+                            currentRole == AppRole.USER_HOME ||
+                            currentRole == AppRole.USER_WALLET ||
+                            currentRole == AppRole.USER_REFERRAL ||
+                            currentRole == AppRole.USER_SUPPORT ||
+                            currentRole == AppRole.USER_SPIN_AND_WIN ||
+                            currentRole == AppRole.USER_SCHEDULED_RIDES ||
+                            currentRole == AppRole.USER_PARCEL_DELIVERY ||
+                            currentRole == AppRole.USER_RENTAL_OUTSTATION -> {
+                            SawariUserRoleHost(currentRole = currentRole, viewModel = viewModel)
+                        }
+                        else -> {
+                            SawariCaptainRoleHost(currentRole = currentRole, viewModel = viewModel)
+                        }
+                    }
                 }
-            ) { _ ->
-                when {
-                    needsForceUpdate -> {
-                        ForceUpdateBlockingScreen(
-                            settings = appSettings,
-                            onShowMessage = viewModel::showMessage
-                        )
-                    }
-                    appSettings.maintenanceMode -> {
-                        MaintenanceModeBlockingScreen(
-                            message = appSettings.maintenanceMessage
-                        )
-                    }
-                    isRestoringSession && currentRole == AppRole.LANDING -> {
-                        RestoringSessionSplash()
-                    }
-                    currentRole == AppRole.LANDING -> {
-                        LandingScreen(
-                            language = appLanguage,
-                            onToggleLanguage = viewModel::toggleAppLanguage,
-                            onUserSignUp = { viewModel.openUserEntry(AuthMode.SIGNUP) },
-                            onUserLogin = { viewModel.openUserEntry(AuthMode.LOGIN) },
-                            onCaptainSignUp = { viewModel.openCaptainEntry(AuthMode.SIGNUP) },
-                            onCaptainLogin = { viewModel.openCaptainEntry(AuthMode.LOGIN) }
-                        )
-                    }
-                    currentRole == AppRole.USER_AUTH ||
-                        currentRole == AppRole.USER_HOME ||
-                        currentRole == AppRole.USER_WALLET ||
-                        currentRole == AppRole.USER_REFERRAL ||
-                        currentRole == AppRole.USER_SUPPORT ||
-                        currentRole == AppRole.USER_SPIN_AND_WIN ||
-                        currentRole == AppRole.USER_SCHEDULED_RIDES ||
-                        currentRole == AppRole.USER_PARCEL_DELIVERY ||
-                        currentRole == AppRole.USER_RENTAL_OUTSTATION -> {
-                        SawariUserRoleHost(currentRole = currentRole, viewModel = viewModel)
-                    }
-                    else -> {
-                        SawariCaptainRoleHost(currentRole = currentRole, viewModel = viewModel)
-                    }
+
+                if (!effectiveNetworkStatus.isOnline) {
+                    NoInternetBlockingOverlay(
+                        status = effectiveNetworkStatus,
+                        language = appLanguage,
+                        onRetryCheck = {
+                            manualNetworkCheckStatus = SawariNetworkMonitor.currentStatus(appContext)
+                        }
+                    )
                 }
             }
         }
@@ -351,6 +420,20 @@ private fun RestoringSessionSplash() {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            Surface(
+                modifier = Modifier.size(96.dp),
+                shape = RoundedCornerShape(24.dp),
+                color = Color(0xFFF6F6F6),
+                shadowElevation = 6.dp
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.app_icon_sawari),
+                    contentDescription = "Sawari Logo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            Spacer(Modifier.height(4.dp))
             CircularProgressIndicator(color = SawariAmberDark)
             Spacer(Modifier.height(4.dp))
             Text(
@@ -1790,6 +1873,51 @@ private fun SessionRecoveryView(
                     ) {
                         Text("Back to Login")
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun StartupRecoveryScreen(
+    errorDetail: String,
+    onRetry: () -> Unit
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Sawari3DGlassCard(highlighted = true, accentColor = SawariCoral) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Sawari Startup Setup Required",
+                    style = MaterialTheme.typography.titleLarge,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    text = errorDetail,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                Button(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SawariAmber,
+                        contentColor = OnAmberText
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Retry", fontWeight = FontWeight.Bold)
                 }
             }
         }

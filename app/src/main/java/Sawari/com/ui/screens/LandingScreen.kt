@@ -103,18 +103,18 @@ fun LandingScreen(
                     modifier = Modifier.weight(1f),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .clip(RoundedCornerShape(13.dp))
-                            .background(SawariAmber),
-                        contentAlignment = Alignment.Center
+                    Surface(
+                        modifier = Modifier.size(46.dp),
+                        shape = RoundedCornerShape(13.dp),
+                        color = Color(0xFFF3F3F3),
+                        border = BorderStroke(1.dp, GlassBorder),
+                        shadowElevation = 2.dp
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.TwoWheeler,
+                        Image(
+                            painter = painterResource(id = R.drawable.app_icon_sawari),
                             contentDescription = "Sawari Logo",
-                            tint = OnAmberText,
-                            modifier = Modifier.size(24.dp)
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize()
                         )
                     }
                     Spacer(Modifier.width(10.dp))
