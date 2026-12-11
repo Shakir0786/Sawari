@@ -27,6 +27,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ElectricRickshaw
 import androidx.compose.material.icons.rounded.LocalShipping
@@ -114,13 +115,13 @@ fun Sawari3DGlassCard(
 
     val borderBrush = when {
         isNeon && highlighted -> Brush.linearGradient(
-            listOf(accentColor, palette.neonBorderSecondary, accentColor)
+            listOf(accentColor, palette.neonBorderSecondary.copy(alpha = 0.85f), accentColor)
         )
         isNeon -> Brush.linearGradient(
             listOf(
-                palette.neonBorderPrimary.copy(alpha = 0.78f),
-                palette.neonBorderSecondary.copy(alpha = 0.52f),
-                palette.neonBorderPrimary.copy(alpha = 0.72f)
+                palette.glassBorder,
+                palette.neonBorderPrimary.copy(alpha = 0.28f),
+                palette.glassBorder
             )
         )
         highlighted -> Brush.linearGradient(listOf(accentColor, accentColor.copy(alpha = 0.65f)))
@@ -128,30 +129,21 @@ fun Sawari3DGlassCard(
     }
 
     val borderWidth = when {
-        isNeon && highlighted -> (palette.cardBorderWidthDp + 0.45f).dp
-        isNeon -> palette.cardBorderWidthDp.dp
+        isNeon && highlighted -> 1.75.dp
+        isNeon -> 1.1.dp
         highlighted -> 1.75.dp
         else -> palette.cardBorderWidthDp.dp
     }
 
-    val neonGlowModifier = if (isNeon) {
+    val neonGlowModifier = if (isNeon && highlighted) {
         Modifier.drawBehind {
             val radiusPx = cornerDp.toPx()
-            val outerAlpha = if (highlighted) 0.24f else 0.12f
-            val midAlpha = if (highlighted) 0.36f else 0.18f
             drawRoundRect(
-                color = glowAccent.copy(alpha = outerAlpha),
-                topLeft = Offset(-3.dp.toPx(), -3.dp.toPx()),
-                size = Size(size.width + 6.dp.toPx(), size.height + 6.dp.toPx()),
-                cornerRadius = CornerRadius(radiusPx + 3.dp.toPx(), radiusPx + 3.dp.toPx()),
-                style = Stroke(width = 4.dp.toPx())
-            )
-            drawRoundRect(
-                color = glowAccent.copy(alpha = midAlpha),
-                topLeft = Offset(-1.dp.toPx(), -1.dp.toPx()),
-                size = Size(size.width + 2.dp.toPx(), size.height + 2.dp.toPx()),
-                cornerRadius = CornerRadius(radiusPx + 1.dp.toPx(), radiusPx + 1.dp.toPx()),
-                style = Stroke(width = 2.dp.toPx())
+                color = glowAccent.copy(alpha = 0.16f),
+                topLeft = Offset(-2.5.dp.toPx(), -2.5.dp.toPx()),
+                size = Size(size.width + 5.dp.toPx(), size.height + 5.dp.toPx()),
+                cornerRadius = CornerRadius(radiusPx + 2.5.dp.toPx(), radiusPx + 2.5.dp.toPx()),
+                style = Stroke(width = 3.5.dp.toPx())
             )
         }
     } else {
@@ -159,8 +151,8 @@ fun Sawari3DGlassCard(
     }
 
     val cardElevation = when {
-        isNeon && highlighted -> 12.dp
-        isNeon -> 7.dp
+        isNeon && highlighted -> 10.dp
+        isNeon -> 3.dp
         highlighted -> 6.dp
         else -> 2.dp
     }
@@ -170,12 +162,12 @@ fun Sawari3DGlassCard(
             .scale(scale)
             .then(neonGlowModifier)
             .then(
-                if (isNeon) {
+                if (isNeon && highlighted) {
                     Modifier.shadow(
                         elevation = cardElevation,
                         shape = cardShape,
-                        ambientColor = glowAccent,
-                        spotColor = glowAccent
+                        ambientColor = glowAccent.copy(alpha = 0.55f),
+                        spotColor = glowAccent.copy(alpha = 0.55f)
                     )
                 } else Modifier
             )
@@ -198,12 +190,12 @@ fun Sawari3DGlassCard(
                 Brush.verticalGradient(
                     colors = listOf(
                         when {
-                            isNeon && highlighted -> accentColor.copy(alpha = 0.14f)
-                            isNeon -> palette.neonBorderPrimary.copy(alpha = 0.06f)
+                            isNeon && highlighted -> accentColor.copy(alpha = 0.12f)
+                            isNeon -> Color.White.copy(alpha = 0.025f)
                             highlighted -> accentColor.copy(alpha = 0.06f)
                             else -> Color.Transparent
                         },
-                        if (isNeon) palette.neonBorderSecondary.copy(alpha = 0.04f) else Color.Transparent
+                        Color.Transparent
                     )
                 )
             )
@@ -324,38 +316,49 @@ fun BookingCategoryFareCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 16.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Vehicle3DAvatar(
                 vehicleType = category.captainVehicleType,
-                modifier = Modifier.size(56.dp)
+                modifier = Modifier.size(60.dp)
             )
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
                     Text(
                         text = category.localizedName(strings.language),
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold
                     )
+                    if (selected) {
+                        Icon(
+                            imageVector = Icons.Rounded.CheckCircle,
+                            contentDescription = "Selected",
+                            tint = SawariAmberBright,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
-                Spacer(Modifier.height(3.dp))
+                Spacer(Modifier.height(5.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Surface(
                         shape = CircleShape,
-                        color = if (category.isSharing) SawariAmber.copy(alpha = 0.16f) else SawariEmerald.copy(alpha = 0.14f)
+                        color = if (category.isSharing) SawariAmber.copy(alpha = 0.16f) else SawariEmerald.copy(alpha = 0.15f)
                     ) {
                         Text(
                             text = seatBadgeLabel,
                             style = MaterialTheme.typography.labelSmall,
                             color = if (category.isSharing) SawariAmberBright else SawariEmeraldBright,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
                         )
                     }
                     val taglineText = category.localizedTagline(strings.language)
@@ -368,13 +371,13 @@ fun BookingCategoryFareCard(
                     )
                 }
             }
-            Spacer(Modifier.width(8.dp))
+            Spacer(Modifier.width(10.dp))
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = if (fareInr != null) "₹$fareInr" else "—",
-                    style = MaterialTheme.typography.titleLarge,
+                    style = MaterialTheme.typography.headlineSmall,
                     color = if (selected) SawariAmberBright else TextPrimary,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.ExtraBold
                 )
                 if (fareInr != null && category.isSharing && selected) {
                     Text(

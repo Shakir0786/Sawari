@@ -129,6 +129,7 @@ fun UserScheduledRideScreen(
         notes: String,
         onDone: () -> Unit
     ) -> Unit,
+    onPayScheduledOnline: (ScheduledRideBooking) -> Unit = {},
     onCancelScheduledRide: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -587,8 +588,44 @@ fun UserScheduledRideScreen(
                                 }
                             }
 
+                            if (booking.isPaidOnline) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SawariEmeraldSurface,
+                                    border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "✓ Paid Online ₹${booking.onlinePaidAmount.coerceAtLeast(booking.estimatedFareInr)} (${booking.paymentMethodDisplayLabel}) • Do not pay cash",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SawariEmeraldBright,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            } else if (booking.status == ServiceBookingStatus.ACCEPTED.wireValue &&
+                                booking.assignedCaptainUid.isNotBlank() &&
+                                booking.estimatedFareInr > 0L
+                            ) {
+                                Button(
+                                    onClick = { onPayScheduledOnline(booking) },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = SawariEmerald),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("pay_scheduled_online_${booking.id}")
+                                ) {
+                                    Text(
+                                        text = "Pay ₹${booking.estimatedFareInr} Online (Razorpay / UPI)",
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+
                             if (booking.status == ServiceBookingStatus.SCHEDULED.wireValue ||
-                                booking.status == ServiceBookingStatus.ACCEPTED.wireValue
+                                (booking.status == ServiceBookingStatus.ACCEPTED.wireValue && !booking.isPaidOnline)
                             ) {
                                 OutlinedButton(
                                     onClick = { onCancelScheduledRide(booking.id) },

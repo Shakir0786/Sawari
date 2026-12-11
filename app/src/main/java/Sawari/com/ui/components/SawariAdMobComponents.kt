@@ -138,39 +138,58 @@ fun SawariAdMobBannerCard(
                     modifier = Modifier.fillMaxWidth(),
                     contentAlignment = Alignment.Center
                 ) {
-                    val adWidthDp = maxWidth.value.toInt().coerceAtLeast(300)
-                    val adView = remember(adUnitId, adWidthDp) {
-                        AdView(context).apply {
-                            this.adUnitId = adUnitId
-                            setAdSize(
-                                AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
-                                    context,
-                                    adWidthDp
-                                )
-                            )
-                            adListener = object : AdListener() {
-                                override fun onAdLoaded() {
-                                    isBannerLoaded = true
-                                }
+                    val adWidthDp = remember(adUnitId) {
+                        maxWidth.value.toInt().coerceAtLeast(300)
+                    }
+                    key(adUnitId, adWidthDp) {
+                        var currentAdView by remember { mutableStateOf<AdView?>(null) }
 
-                                override fun onAdFailedToLoad(error: LoadAdError) {
-                                    isBannerLoaded = false
+                        DisposableEffect(adUnitId, adWidthDp) {
+                            onDispose {
+                                currentAdView?.let { view ->
+                                    runCatching {
+                                        view.pause()
+                                        view.destroy()
+                                    }
                                 }
+                                currentAdView = null
                             }
-                            loadAd(AdRequest.Builder().build())
                         }
-                    }
 
-                    DisposableEffect(adView) {
-                        onDispose {
-                            runCatching { adView.destroy() }
-                        }
-                    }
+                        AndroidView(
+                            factory = { ctx ->
+                                AdView(ctx).apply {
+                                    this.adUnitId = adUnitId
+                                    setAdSize(
+                                        AdSize.getCurrentOrientationAnchoredAdaptiveBannerAdSize(
+                                            ctx,
+                                            adWidthDp
+                                        )
+                                    )
+                                    adListener = object : AdListener() {
+                                        override fun onAdLoaded() {
+                                            isBannerLoaded = true
+                                        }
 
-                    AndroidView(
-                        factory = { adView },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                                        override fun onAdFailedToLoad(error: LoadAdError) {
+                                            isBannerLoaded = false
+                                        }
+                                    }
+                                    runCatching { loadAd(AdRequest.Builder().build()) }
+                                }.also { currentAdView = it }
+                            },
+                            onRelease = { view ->
+                                runCatching {
+                                    view.pause()
+                                    view.destroy()
+                                }
+                                if (currentAdView === view) {
+                                    currentAdView = null
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
                 }
             }
         }

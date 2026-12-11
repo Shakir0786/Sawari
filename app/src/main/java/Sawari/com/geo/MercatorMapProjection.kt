@@ -28,8 +28,10 @@ data class CameraPosition(
 object MercatorMapProjection {
     const val BASE_TILE_DP = 256.0
     const val MIN_ZOOM = 9.5
-    const val MAX_ZOOM = 19.5
+    const val MAX_ZOOM = 20.5
+    const val MAX_TILE_Z = 20
     const val DEFAULT_ZOOM = 11.2
+    const val DETAIL_PIN_ZOOM = 17.8
 
     private const val MAX_MERCATOR_LAT = 85.05112878
     private const val CLAMP_MIN_LAT = 29.00
@@ -113,7 +115,7 @@ object MercatorMapProjection {
         tileSizePx: Double
     ): List<TileCoord> {
         if (viewportWidthPx <= 0f || viewportHeightPx <= 0f) return emptyList()
-        val tileZ = floor(camera.zoom).toInt().coerceIn(9, 18)
+        val tileZ = floor(camera.zoom).toInt().coerceIn(9, MAX_TILE_Z)
         val maxIdx = (1 shl tileZ) - 1
         val renderedTilePx = tileSizePx * 2.0.pow(camera.zoom - tileZ)
         val centerWorld = latLngToWorldPx(camera.centerLat, camera.centerLng, camera.zoom, tileSizePx)

@@ -591,10 +591,68 @@ class BijnorGeocodingService(private val context: Context) {
 
         val results = mutableListOf<BijnorLocation>()
 
-        // 1. Try OpenStreetMap Nominatim bounded strictly to Bijnor District bounding box
+        // 1. Android Geocoder (backed by Google's complete Indian village, mohalla & road database)
+        if (Geocoder.isPresent()) {
+            try {
+                val geocoder = Geocoder(context, Locale.getDefault())
+                val queries = listOf(
+                    "$trimmed, Bijnor, Uttar Pradesh",
+                    "$trimmed, Bijnor"
+                ).distinct()
+                for (q in queries) {
+                    val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        var list = emptyList<android.location.Address>()
+                        val latch = java.util.concurrent.CountDownLatch(1)
+                        geocoder.getFromLocationName(
+                            q,
+                            10,
+                            BijnorGeoFence.MIN_LAT,
+                            BijnorGeoFence.MIN_LNG,
+                            BijnorGeoFence.MAX_LAT,
+                            BijnorGeoFence.MAX_LNG
+                        ) { found ->
+                            list = found
+                            latch.countDown()
+                        }
+                        latch.await(4, TimeUnit.SECONDS)
+                        list
+                    } else {
+                        geocoder.getFromLocationName(
+                            q,
+                            10,
+                            BijnorGeoFence.MIN_LAT,
+                            BijnorGeoFence.MIN_LNG,
+                            BijnorGeoFence.MAX_LAT,
+                            BijnorGeoFence.MAX_LNG
+                        ).orEmpty()
+                    }
+                    addresses.forEach { addr ->
+                        if (BijnorGeoFence.isInsideBijnorBounds(addr.latitude, addr.longitude)) {
+                            val label = listOfNotNull(
+                                addr.featureName?.takeIf { !it.matches(Regex("^\\d+$")) },
+                                addr.thoroughfare,
+                                addr.subLocality,
+                                addr.locality ?: addr.subAdminArea ?: "Bijnor"
+                            ).map { it.trim() }
+                                .filter { it.isNotBlank() }
+                                .distinct()
+                                .take(3)
+                                .joinToString(", ")
+                                .ifBlank { BijnorGeoFence.formatCoordinatesLabel(addr.latitude, addr.longitude) }
+                            results.add(BijnorLocation(label, addr.latitude, addr.longitude))
+                        }
+                    }
+                    if (results.size >= 5) break
+                }
+            } catch (_: Exception) {
+                // Supplement with Nominatim & Photon below
+            }
+        }
+
+        // 2. OpenStreetMap Nominatim (bounded to Bijnor District viewbox, also catches rural hamlets/villages)
         try {
-            val encodedQuery = URLEncoder.encode("$trimmed, Bijnor, Uttar Pradesh, India", "UTF-8")
-            val url = "https://nominatim.openstreetmap.org/search?format=json&limit=8" +
+            val encodedQuery = URLEncoder.encode("$trimmed, Bijnor", "UTF-8")
+            val url = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&limit=10" +
                 "&bounded=1&viewbox=${BijnorGeoFence.MIN_LNG},${BijnorGeoFence.MAX_LAT}," +
                 "${BijnorGeoFence.MAX_LNG},${BijnorGeoFence.MIN_LAT}&q=$encodedQuery"
             val request = Request.Builder()
@@ -612,6 +670,8 @@ class BijnorGeocodingService(private val context: Context) {
                         if (BijnorGeoFence.isInsideBijnorBounds(lat, lng)) {
                             val label = obj.optString("display_name")
                                 .split(",")
+                                .map { it.trim() }
+                                .filter { it.isNotBlank() }
                                 .take(3)
                                 .joinToString(", ")
                                 .ifBlank { BijnorGeoFence.formatCoordinatesLabel(lat, lng) }
@@ -621,55 +681,62 @@ class BijnorGeocodingService(private val context: Context) {
                 }
             }
         } catch (_: Exception) {
-            // Fall through to Android Geocoder
+            // Fall through to Photon
         }
 
-        // 2. Fallback / supplement via Android Geocoder strictly bounded to Bijnor District
-        if (results.isEmpty() && Geocoder.isPresent()) {
+        // 3. Photon (fast fuzzy prefix search for small Bijnor villages & spelling variations)
+        if (results.size < 4) {
             try {
-                val geocoder = Geocoder(context, Locale.getDefault())
-                val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    var list = emptyList<android.location.Address>()
-                    val latch = java.util.concurrent.CountDownLatch(1)
-                    geocoder.getFromLocationName(
-                        "$trimmed, Bijnor, Uttar Pradesh",
-                        8,
-                        BijnorGeoFence.MIN_LAT,
-                        BijnorGeoFence.MIN_LNG,
-                        BijnorGeoFence.MAX_LAT,
-                        BijnorGeoFence.MAX_LNG
-                    ) { found ->
-                        list = found
-                        latch.countDown()
-                    }
-                    latch.await(4, TimeUnit.SECONDS)
-                    list
-                } else {
-                    geocoder.getFromLocationName(
-                        "$trimmed, Bijnor, Uttar Pradesh",
-                        8,
-                        BijnorGeoFence.MIN_LAT,
-                        BijnorGeoFence.MIN_LNG,
-                        BijnorGeoFence.MAX_LAT,
-                        BijnorGeoFence.MAX_LNG
-                    ).orEmpty()
-                }
-                addresses.forEach { addr ->
-                    if (BijnorGeoFence.isInsideBijnorBounds(addr.latitude, addr.longitude)) {
-                        val label = listOfNotNull(
-                            addr.featureName,
-                            addr.subLocality,
-                            addr.locality ?: "Bijnor District"
-                        ).distinct().joinToString(", ")
-                        results.add(BijnorLocation(label, addr.latitude, addr.longitude))
+                val encoded = URLEncoder.encode(trimmed, "UTF-8")
+                val url = "https://photon.komoot.io/api/?q=$encoded&limit=8" +
+                    "&bbox=${BijnorGeoFence.MIN_LNG},${BijnorGeoFence.MIN_LAT},${BijnorGeoFence.MAX_LNG},${BijnorGeoFence.MAX_LAT}"
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "SawariAndroidApp/1.0")
+                    .build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val json = JSONObject(response.body?.string().orEmpty())
+                        val features = json.optJSONArray("features")
+                        if (features != null) {
+                            for (i in 0 until features.length()) {
+                                val f = features.optJSONObject(i) ?: continue
+                                val coords = f.optJSONObject("geometry")?.optJSONArray("coordinates") ?: continue
+                                val lng = coords.optDouble(0, Double.NaN)
+                                val lat = coords.optDouble(1, Double.NaN)
+                                if (lat.isNaN() || lng.isNaN() || !BijnorGeoFence.isInsideBijnorBounds(lat, lng)) continue
+                                val props = f.optJSONObject("properties")
+                                val label = listOfNotNull(
+                                    props?.optString("name")?.takeIf { it.isNotBlank() },
+                                    props?.optString("street")?.takeIf { it.isNotBlank() },
+                                    props?.optString("city")?.takeIf { it.isNotBlank() }
+                                        ?: props?.optString("county")?.takeIf { it.isNotBlank() }
+                                        ?: "Bijnor"
+                                ).distinct().take(3).joinToString(", ")
+                                    .ifBlank { BijnorGeoFence.formatCoordinatesLabel(lat, lng) }
+                                results.add(BijnorLocation(label, lat, lng))
+                            }
+                        }
                     }
                 }
             } catch (_: Exception) {
-                // Handled below
+                // Ignore network failure
             }
         }
 
-        Result.success(results.distinctBy { "${"%.4f".format(it.lat)},${"%.4f".format(it.lng)}" })
+        val lowerQuery = trimmed.lowercase()
+        val deduped = results
+            .distinctBy { "${"%.4f".format(it.lat)},${"%.4f".format(it.lng)}" }
+            .sortedByDescending { loc ->
+                val l = loc.displayName.lowercase()
+                when {
+                    l.startsWith(lowerQuery) -> 3
+                    l.contains(lowerQuery) -> 2
+                    else -> 1
+                }
+            }
+            .take(8)
+        Result.success(deduped)
     }
 
     @Suppress("DEPRECATION")
@@ -677,8 +744,47 @@ class BijnorGeocodingService(private val context: Context) {
         if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) {
             return@withContext "Outside Bijnor District"
         }
+
+        // 1. Prefer Android Geocoder first for accurate Indian village, mohalla & road names
+        if (Geocoder.isPresent()) {
+            try {
+                val geocoder = Geocoder(context, Locale.getDefault())
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    var foundList = emptyList<android.location.Address>()
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    geocoder.getFromLocation(lat, lng, 1) { found ->
+                        foundList = found
+                        latch.countDown()
+                    }
+                    latch.await(3, TimeUnit.SECONDS)
+                    foundList
+                } else {
+                    geocoder.getFromLocation(lat, lng, 1).orEmpty()
+                }
+                val addr = list.firstOrNull()
+                if (addr != null) {
+                    val label = listOfNotNull(
+                        addr.thoroughfare?.takeIf { it.isNotBlank() },
+                        addr.featureName?.takeIf {
+                            it.isNotBlank() &&
+                                !it.matches(Regex("^\\d+$")) &&
+                                !it.contains("+")
+                        },
+                        addr.subLocality?.takeIf { it.isNotBlank() },
+                        addr.locality?.takeIf { it.isNotBlank() } ?: "Bijnor"
+                    ).distinct().take(3).joinToString(", ")
+                    if (label.isNotBlank() && !label.equals("Bijnor", ignoreCase = true)) {
+                        return@withContext label
+                    }
+                }
+            } catch (_: Exception) {
+                // Fall back to Nominatim below
+            }
+        }
+
+        // 2. Fallback to OSM Nominatim at zoom=18 with explicit village/hamlet/road extraction
         try {
-            val url = "https://nominatim.openstreetmap.org/reverse?format=json&lat=$lat&lon=$lng"
+            val url = "https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&addressdetails=1&lat=$lat&lon=$lng"
             val request = Request.Builder()
                 .url(url)
                 .header("User-Agent", "SawariAndroidApp/1.0")
@@ -686,8 +792,26 @@ class BijnorGeocodingService(private val context: Context) {
             httpClient.newCall(request).execute().use { response ->
                 if (response.isSuccessful) {
                     val json = JSONObject(response.body?.string().orEmpty())
+                    val addr = json.optJSONObject("address")
+                    if (addr != null) {
+                        val detailed = listOfNotNull(
+                            addr.optString("road").takeIf { it.isNotBlank() },
+                            addr.optString("neighbourhood").takeIf { it.isNotBlank() }
+                                ?: addr.optString("suburb").takeIf { it.isNotBlank() },
+                            addr.optString("village").takeIf { it.isNotBlank() }
+                                ?: addr.optString("hamlet").takeIf { it.isNotBlank() }
+                                ?: addr.optString("town").takeIf { it.isNotBlank() }
+                                ?: addr.optString("city").takeIf { it.isNotBlank() },
+                            "Bijnor"
+                        ).distinct().take(3).joinToString(", ")
+                        if (detailed.isNotBlank() && !detailed.equals("Bijnor", ignoreCase = true)) {
+                            return@withContext detailed
+                        }
+                    }
                     val name = json.optString("display_name")
                         .split(",")
+                        .map { it.trim() }
+                        .filter { it.isNotBlank() }
                         .take(3)
                         .joinToString(", ")
                         .trim()
@@ -695,25 +819,7 @@ class BijnorGeocodingService(private val context: Context) {
                 }
             }
         } catch (_: Exception) {
-            // Fallback to Android Geocoder
-        }
-
-        if (Geocoder.isPresent()) {
-            try {
-                val geocoder = Geocoder(context, Locale.getDefault())
-                val list = geocoder.getFromLocation(lat, lng, 1).orEmpty()
-                val addr = list.firstOrNull()
-                if (addr != null) {
-                    val label = listOfNotNull(
-                        addr.thoroughfare ?: addr.featureName,
-                        addr.subLocality ?: addr.locality,
-                        "Bijnor"
-                    ).distinct().joinToString(", ")
-                    if (label.isNotBlank()) return@withContext label
-                }
-            } catch (_: Exception) {
-                // Fallback to coordinate label
-            }
+            // Fallback below
         }
 
         BijnorGeoFence.formatCoordinatesLabel(lat, lng)

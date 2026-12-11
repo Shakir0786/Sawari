@@ -282,8 +282,8 @@ fun UserDashboardTabScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -304,7 +304,7 @@ fun UserDashboardTabScreen(
                             Text(
                                 text = strings.liveLocationTitle,
                                 style = MaterialTheme.typography.labelLarge,
-                                color = SawariAmberDark,
+                                color = SawariAmberBright,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -325,12 +325,12 @@ fun UserDashboardTabScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(44.dp)
+                                .size(48.dp)
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(SawariAmberSurface),
                             contentAlignment = Alignment.Center
@@ -338,8 +338,8 @@ fun UserDashboardTabScreen(
                             Icon(
                                 imageVector = Icons.Rounded.LocationOn,
                                 contentDescription = "Current Location",
-                                tint = SawariAmberDark,
-                                modifier = Modifier.size(24.dp)
+                                tint = SawariAmberBright,
+                                modifier = Modifier.size(26.dp)
                             )
                         }
                         Column(
@@ -348,7 +348,7 @@ fun UserDashboardTabScreen(
                         ) {
                             Text(
                                 text = cleanLocationLabel,
-                                style = MaterialTheme.typography.titleMedium,
+                                style = MaterialTheme.typography.titleLarge,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 2,
@@ -360,18 +360,7 @@ fun UserDashboardTabScreen(
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = String.format(
-                                    Locale.US,
-                                    "GPS: %.5f, %.5f",
-                                    pickupLocation.lat,
-                                    pickupLocation.lng
-                                ),
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SawariBlue,
-                                fontWeight = FontWeight.SemiBold,
+                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.testTag("home_live_location_coords")
                             )
                         }
@@ -385,9 +374,10 @@ fun UserDashboardTabScreen(
                         OutlinedButton(
                             onClick = onRefreshGps,
                             shape = RoundedCornerShape(14.dp),
-                            border = BorderStroke(1.2.dp, SawariBlue.copy(alpha = 0.55f)),
+                            border = BorderStroke(1.2.dp, SawariBlue.copy(alpha = 0.5f)),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .height(48.dp)
+                                .height(52.dp)
                                 .testTag("home_refresh_gps_button")
                         ) {
                             Icon(
@@ -414,18 +404,18 @@ fun UserDashboardTabScreen(
                             shape = RoundedCornerShape(14.dp),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(52.dp)
                                 .testTag("home_book_ride_cta")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.DirectionsCar,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(20.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = strings.bookARideTitle,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -438,42 +428,50 @@ fun UserDashboardTabScreen(
         item(key = "wallet_quick_row") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Surface(
                     onClick = onOpenWallet,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = CharcoalSurface,
-                    border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.4f)),
+                    border = BorderStroke(1.1.dp, SawariEmerald.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("home_wallet_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AccountBalanceWallet,
-                                contentDescription = strings.mySawariWallet,
-                                tint = SawariEmerald,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SawariEmeraldSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccountBalanceWallet,
+                                    contentDescription = strings.mySawariWallet,
+                                    tint = SawariEmeraldBright,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             Text(
                                 text = strings.navWalletTab,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = TextSecondary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         Text(
                             text = user.formattedWalletBalance,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = SawariEmerald,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = SawariEmeraldBright,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
@@ -486,38 +484,46 @@ fun UserDashboardTabScreen(
 
                 Surface(
                     onClick = onOpenHistory,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(18.dp),
                     color = CharcoalSurface,
-                    border = BorderStroke(1.dp, SawariBlue.copy(alpha = 0.45f)),
+                    border = BorderStroke(1.1.dp, SawariBlue.copy(alpha = 0.35f)),
                     modifier = Modifier
                         .weight(1f)
                         .testTag("home_rides_summary_card")
                 ) {
                     Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.History,
-                                contentDescription = strings.navRideHistoryTab,
-                                tint = SawariBlue,
-                                modifier = Modifier.size(18.dp)
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SawariBlueSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.History,
+                                    contentDescription = strings.navRideHistoryTab,
+                                    tint = SawariBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
                             Text(
                                 text = strings.navRideHistoryTab,
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelLarge,
                                 color = TextSecondary,
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
                         Text(
                             text = "${user.totalRides} Rides",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = SawariBlue,
+                            style = MaterialTheme.typography.headlineSmall,
+                            color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
@@ -530,142 +536,179 @@ fun UserDashboardTabScreen(
             }
         }
 
-        // 3a. More Sawari Services (Scheduled Ride • Send Parcel • Rentals & Outstation) — gated by Firebase appConfig/featureSettings
-        if (featureConfig.scheduledRidesEnabled || featureConfig.parcelDeliveryEnabled || featureConfig.rentalsOutstationEnabled) {
+        // 3a. More Sawari Services (Schedule • Parcel • Rentals)
+        // Strictly checks Firebase states: schedule_ride_enabled, parcel_booking_enabled, and rentals_enabled.
+        // Hides individual disabled cards, and completely collapses both the header and parent container when all three are false.
+        val isScheduleRideEnabled = featureConfig.scheduledRidesEnabled
+        val isParcelBookingEnabled = featureConfig.parcelDeliveryEnabled
+        val isRentalsEnabled = featureConfig.rentalsOutstationEnabled
+        if (featureConfig.hasAnyMoreSawariServiceEnabled) {
             item(key = "more_sawari_services") {
                 Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("more_sawari_services_section"),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
                         text = "More Sawari Services",
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.testTag("more_sawari_services_header")
                     )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = ElevatedCard.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("more_sawari_services_container")
                     ) {
-                        if (featureConfig.scheduledRidesEnabled) {
-                            Surface(
-                                onClick = onOpenScheduledRides,
-                                shape = RoundedCornerShape(16.dp),
-                                color = CharcoalSurface,
-                                border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("home_service_scheduled_ride")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (isScheduleRideEnabled) {
+                                Surface(
+                                    onClick = onOpenScheduledRides,
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = CharcoalSurface,
+                                    border = BorderStroke(1.dp, GlassBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("home_service_scheduled_ride")
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(SawariAmberSurface),
-                                        contentAlignment = Alignment.Center
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Schedule, contentDescription = "Schedule Ride", tint = SawariAmberDark, modifier = Modifier.size(20.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(SawariAmberSurface),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Schedule,
+                                                contentDescription = "Schedule Ride",
+                                                tint = SawariAmberBright,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Schedule",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (activeScheduledCount > 0) "$activeScheduledCount active" else "Book ahead",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (activeScheduledCount > 0) SawariAmberBright else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    Text(
-                                        text = "Schedule",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (activeScheduledCount > 0) "$activeScheduledCount active" else "Book ahead",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (activeScheduledCount > 0) SawariAmberDark else TextSecondary,
-                                        maxLines = 1
-                                    )
                                 }
                             }
-                        }
 
-                        if (featureConfig.parcelDeliveryEnabled) {
-                            Surface(
-                                onClick = onOpenParcelDelivery,
-                                shape = RoundedCornerShape(16.dp),
-                                color = CharcoalSurface,
-                                border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("home_service_parcel_delivery")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                            if (isParcelBookingEnabled) {
+                                Surface(
+                                    onClick = onOpenParcelDelivery,
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = CharcoalSurface,
+                                    border = BorderStroke(1.dp, GlassBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("home_service_parcel_delivery")
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(SawariEmeraldSurface),
-                                        contentAlignment = Alignment.Center
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.LocalShipping, contentDescription = "Send Parcel", tint = SawariEmerald, modifier = Modifier.size(20.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(SawariEmeraldSurface),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.LocalShipping,
+                                                contentDescription = "Send Parcel",
+                                                tint = SawariEmeraldBright,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Parcel",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (activeParcelCount > 0) "$activeParcelCount active" else "Fast drop",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (activeParcelCount > 0) SawariEmeraldBright else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    Text(
-                                        text = "Parcel",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (activeParcelCount > 0) "$activeParcelCount active" else "Fast drop",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (activeParcelCount > 0) SawariEmerald else TextSecondary,
-                                        maxLines = 1
-                                    )
                                 }
                             }
-                        }
 
-                        if (featureConfig.rentalsOutstationEnabled) {
-                            Surface(
-                                onClick = onOpenRentalOutstation,
-                                shape = RoundedCornerShape(16.dp),
-                                color = CharcoalSurface,
-                                border = BorderStroke(1.dp, SawariBlue.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("home_service_rental_outstation")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                            if (isRentalsEnabled) {
+                                Surface(
+                                    onClick = onOpenRentalOutstation,
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = CharcoalSurface,
+                                    border = BorderStroke(1.dp, GlassBorder),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("home_service_rental_outstation")
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(36.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(SawariBlueSurface),
-                                        contentAlignment = Alignment.Center
+                                    Column(
+                                        modifier = Modifier.padding(14.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
-                                        Icon(Icons.Rounded.Commute, contentDescription = "Rentals and Outstation", tint = SawariBlue, modifier = Modifier.size(20.dp))
+                                        Box(
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .clip(RoundedCornerShape(12.dp))
+                                                .background(SawariBlueSurface),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                Icons.Rounded.Commute,
+                                                contentDescription = "Rentals and Outstation",
+                                                tint = SawariBlue,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "Rentals",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = if (activeRentalCount > 0) "$activeRentalCount active" else "Outstation",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (activeRentalCount > 0) SawariBlue else TextSecondary,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
                                     }
-                                    Text(
-                                        text = "Rentals",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Text(
-                                        text = if (activeRentalCount > 0) "$activeRentalCount active" else "Outstation",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (activeRentalCount > 0) SawariBlue else TextSecondary,
-                                        maxLines = 1
-                                    )
                                 }
                             }
                         }
@@ -822,7 +865,7 @@ fun UserDashboardTabScreen(
                         Icon(
                             imageVector = Icons.Rounded.Campaign,
                             contentDescription = null,
-                            tint = SawariAmberDark,
+                            tint = SawariAmberBright,
                             modifier = Modifier.size(20.dp)
                         )
                         Text(
@@ -840,9 +883,9 @@ fun UserDashboardTabScreen(
                             Text(
                                 text = "${activeUserBanners.size} Live",
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SawariAmberDark,
+                                color = SawariAmberBright,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -881,20 +924,20 @@ fun UserDashboardTabScreen(
                                 Icon(
                                     imageVector = Icons.Rounded.Campaign,
                                     contentDescription = null,
-                                    tint = SawariAmberDark,
+                                    tint = SawariAmberBright,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Admin Promotional Banners",
+                                    text = "Offers & Announcements",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Live district offers and announcements configured by Sawari Admin appear here automatically.",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "Latest Sawari offers and local ride updates will appear here.",
+                                    style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
                             }
@@ -915,25 +958,25 @@ fun UserDashboardTabScreen(
                                 onClick = onOpenBookRide,
                                 shape = RoundedCornerShape(14.dp),
                                 color = ElevatedCard,
-                                border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.55f)),
+                                border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.4f)),
                                 modifier = Modifier.testTag("home_promo_chip_${promo.code}")
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.LocalOffer,
                                         contentDescription = null,
-                                        tint = SawariAmberDark,
+                                        tint = SawariAmberBright,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Column {
                                         Text(
                                             text = promo.code,
                                             style = MaterialTheme.typography.labelLarge,
-                                            color = SawariAmberDark,
+                                            color = SawariAmberBright,
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
@@ -944,249 +987,6 @@ fun UserDashboardTabScreen(
                                     }
                                 }
                             }
-                        }
-                    }
-                }
-            }
-        }
-
-        // 6. Active Notifications Center Header
-        item(key = "notifications_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsActive,
-                        contentDescription = null,
-                        tint = SawariBlue,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = strings.activeNotificationsTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
-                val totalBadge = unreadNotifCount + unreadSupportCount
-                if (totalBadge > 0) {
-                    Surface(
-                        shape = CircleShape,
-                        color = SawariCoral
-                    ) {
-                        Text(
-                            text = "$totalBadge New",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Unread Support Replies Alert (if any)
-        if (unreadSupportCount > 0) {
-            item(key = "unread_support_alert") {
-                Surface(
-                    onClick = onOpenSupport,
-                    shape = RoundedCornerShape(16.dp),
-                    color = SawariCoralSurface,
-                    border = BorderStroke(1.2.dp, SawariCoral.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_support_notification_card")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SupportAgent,
-                            contentDescription = "Support Alert",
-                            tint = SawariCoral,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "New Support Reply ($unreadSupportCount)",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = SawariCoral,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Tap to open Help & Support and view replies on your tickets.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = "Open Support",
-                            tint = SawariCoral,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // Live Firebase Notifications List or Empty State
-        if (notifications.isEmpty() && unreadSupportCount == 0) {
-            item(key = "notifications_empty") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = CharcoalSurface,
-                    border = BorderStroke(1.dp, GlassBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_notifications_empty")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsNone,
-                            contentDescription = null,
-                            tint = TextSecondary,
-                            modifier = Modifier.size(30.dp)
-                        )
-                        Text(
-                            text = strings.noActiveNotificationsTitle,
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = strings.noActiveNotificationsBody,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-            }
-        } else {
-            items(notifications, key = { it.id }) { notif ->
-                val accent = when {
-                    notif.type.contains("cancel", ignoreCase = true) -> SawariCoral
-                    notif.type.contains("referral", ignoreCase = true) || notif.type.contains("spin", ignoreCase = true) -> SawariAmberDark
-                    notif.type.contains("complete", ignoreCase = true) || notif.type.contains("accept", ignoreCase = true) -> SawariEmerald
-                    else -> SawariBlue
-                }
-                val iconBg = when (accent) {
-                    SawariCoral -> SawariCoralSurface
-                    SawariAmberDark -> SawariAmberSurface
-                    SawariEmerald -> SawariEmeraldSurface
-                    else -> SawariBlueSurface
-                }
-
-                Surface(
-                    onClick = {
-                        if (!notif.isRead) onMarkNotificationRead(notif.id)
-                        when {
-                            notif.type.contains("referral", ignoreCase = true) || notif.type.contains("spin", ignoreCase = true) -> onOpenWallet()
-                            notif.rideId.isNotBlank() && (activeRide?.id == notif.rideId) -> onOpenBookRide()
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (notif.isRead) CharcoalSurface else ElevatedCard,
-                    border = BorderStroke(
-                        width = if (notif.isRead) 1.dp else 1.25.dp,
-                        color = if (notif.isRead) GlassBorder else accent.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("home_notification_item_${notif.id}")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(iconBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (notif.type.contains("ride", ignoreCase = true)) {
-                                    Icons.Rounded.DirectionsCar
-                                } else {
-                                    Icons.Rounded.NotificationsActive
-                                },
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (!notif.isRead) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(accent)
-                                    )
-                                }
-                                Text(
-                                    text = notif.title.ifBlank { "Sawari Update" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (notif.body.isNotBlank()) {
-                                Text(
-                                    text = notif.body,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            if (notif.createdAt > 0L) {
-                                Text(
-                                    text = dateFmt.format(Date(notif.createdAt)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary.copy(alpha = 0.85f)
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { onDismissNotification(notif.id) },
-                            modifier = Modifier.testTag("dismiss_notification_${notif.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Dismiss notification",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
                         }
                     }
                 }

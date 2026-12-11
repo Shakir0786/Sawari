@@ -28,21 +28,26 @@ import Sawari.com.model.FavoriteLocation
 import Sawari.com.model.GlobalFreePassCampaign
 import Sawari.com.model.KycStatus
 import Sawari.com.model.MAX_AUTO_DISPATCH_RADIUS_KM
+import Sawari.com.model.MAX_USER_WALLET_TOPUP_INR
 import Sawari.com.model.MIN_AUTO_DISPATCH_RADIUS_KM
 import Sawari.com.model.MIN_CAPTAIN_WALLET_TOPUP_INR
+import Sawari.com.model.MIN_USER_WALLET_TOPUP_INR
 import Sawari.com.model.OperationsSettings
 import Sawari.com.model.PromoTransaction
 import Sawari.com.model.ReferralSettings
 import Sawari.com.model.RideChallenge
 import Sawari.com.model.RideChatMessage
 import Sawari.com.model.SawariCaptain
+import Sawari.com.model.SawariUser
 import Sawari.com.model.UserPromo
+import Sawari.com.model.UserWalletTopUpRequest
 import Sawari.com.model.WalletTopUpRequest
 import Sawari.com.model.canCaptainAcceptChallenge
 import Sawari.com.model.planDutyPassPurchase
 import Sawari.com.model.resolveDutyPassQueueState
 import Sawari.com.model.sortQueuedDutyPassesFifo
 import Sawari.com.model.validateCaptainTopUpSubmission
+import Sawari.com.model.validateUserWalletTopUpSubmission
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
@@ -540,6 +545,278 @@ class SawariGrowthRepository(
         }
     }
 
+    // ---- 2C. PASSENGER / USER WALLET ADD MONEY (userWalletTopUpRequests) ----
+
+    private fun DataSnapshot.toUserWalletTopUpRequest(): UserWalletTopUpRequest? {
+        if (!exists()) return null
+        val id = key.orEmpty()
+        if (id.isBlank()) return null
+        return UserWalletTopUpRequest(
+            id = id,
+            userUid = str("userUid"),
+            userName = str("userName"),
+            userPhone = str("userPhone"),
+            amount = lng("amount", 0L).coerceAtLeast(0L),
+            utrNumber = str("utrNumber"),
+            screenshotBase64 = str("screenshotBase64"),
+            paymentGateway = str("paymentGateway", "UPI"),
+            gatewayPaymentId = str("gatewayPaymentId"),
+            status = str("status", "pending").lowercase(),
+            rejectionReason = str("rejectionReason"),
+            createdAt = lng("createdAt", 0L),
+            updatedAt = lng("updatedAt", 0L)
+        )
+    }
+
+    fun observeUserWalletTopUpRequests(userUid: String): Flow<List<UserWalletTopUpRequest>> =
+        observeNode(rtdb.getReference("userWalletTopUpRequests")) { snap ->
+            snap.children.mapNotNull { it.toUserWalletTopUpRequest() }
+                .filter { it.userUid == userUid }
+                .sortedByDescending { it.createdAt }
+        }
+
+    suspend fun submitUserWalletTopUpRequest(
+        user: SawariUser,
+        amount: Long,
+        utrNumber: String,
+        screenshotBase64: String
+    ): Result<String> {
+        return try {
+            val nowMillis = System.currentTimeMillis()
+            val cleanUtr = utrNumber.filter { it.isDigit() }
+
+            val allUserTopUpsSnap = fetchOnce(rtdb.getReference("userWalletTopUpRequests"))
+            val existingUserTopUps = allUserTopUpsSnap.children.mapNotNull { it.toUserWalletTopUpRequest() }
+            val hasPending = existingUserTopUps.any {
+                it.userUid == user.userId && it.status.equals("pending", ignoreCase = true)
+            }
+
+            val validationError = validateUserWalletTopUpSubmission(
+                amount = amount,
+                utrNumber = cleanUtr,
+                screenshotBase64 = screenshotBase64,
+                hasPendingRequest = hasPending
+            )
+            require(validationError == null) { validationError ?: "Invalid Add Money request." }
+
+            // Global duplicate-UTR protection across user & captain top-ups
+            val usedUtrSnap = runCatching {
+                fetchOnce(rtdb.getReference("usedUtrNumbers").child(cleanUtr))
+            }.getOrNull()
+            val utrAlreadyUsed = usedUtrSnap?.exists() == true ||
+                existingUserTopUps.any { it.utrNumber == cleanUtr } ||
+                runCatching {
+                    fetchOnce(rtdb.getReference("walletTopUpRequests")).children.any { it.str("utrNumber") == cleanUtr }
+                }.getOrDefault(false)
+
+            require(!utrAlreadyUsed) {
+                "Duplicate UTR detected: UTR $cleanUtr has already been submitted. Please enter a unique 12-digit UTR."
+            }
+
+            val reqRef = rtdb.getReference("userWalletTopUpRequests").push()
+            val requestId = reqRef.key ?: "utopup_$nowMillis"
+
+            withTimeout(15_000L) {
+                rootRef.updateChildren(
+                    mapOf(
+                        "userWalletTopUpRequests/$requestId" to mapOf(
+                            "userUid" to user.userId,
+                            "userName" to user.name.take(80),
+                            "userPhone" to user.phone.take(20),
+                            "amount" to amount,
+                            "utrNumber" to cleanUtr,
+                            "screenshotBase64" to screenshotBase64,
+                            "paymentGateway" to "UPI",
+                            "gatewayPaymentId" to "",
+                            "status" to "pending",
+                            "rejectionReason" to "",
+                            "createdAt" to ServerValue.TIMESTAMP,
+                            "updatedAt" to ServerValue.TIMESTAMP
+                        ),
+                        "usedUtrNumbers/$cleanUtr" to mapOf(
+                            "requestId" to requestId,
+                            "userUid" to user.userId,
+                            "role" to "USER",
+                            "amount" to amount,
+                            "createdAt" to ServerValue.TIMESTAMP
+                        )
+                    )
+                ).await()
+            }
+            Result.success(requestId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Automated Razorpay Captain Wallet Top-Up Credit (zero manual Admin approval).
+     * Includes global replay-attack guard on `razorpayPayments/{paymentKey}` so the same
+     * Razorpay Payment ID can never credit a wallet twice.
+     */
+    suspend fun creditCaptainWalletFromRazorpay(
+        captain: SawariCaptain,
+        amountInr: Long,
+        razorpayPaymentId: String,
+        razorpayOrderId: String = "",
+        verificationMode: String = "CLIENT_CHECKOUT"
+    ): Result<String> {
+        return try {
+            require(captain.userId.isNotBlank()) { "Captain session missing." }
+            require(amountInr >= MIN_CAPTAIN_WALLET_TOPUP_INR) {
+                "Minimum Captain Wallet top-up is ₹$MIN_CAPTAIN_WALLET_TOPUP_INR."
+            }
+            val cleanPaymentId = razorpayPaymentId.trim()
+            require(cleanPaymentId.isNotBlank()) { "Missing Razorpay Payment ID." }
+            val paymentKey = Sawari.com.payment.SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
+            require(paymentKey.isNotBlank()) { "Invalid Razorpay Payment ID." }
+
+            // Replay-protection guard
+            val existingPaymentSnap = fetchOnce(rtdb.getReference("razorpayPayments").child(paymentKey))
+            require(!existingPaymentSnap.exists()) {
+                "Payment $cleanPaymentId has already been processed."
+            }
+
+            withTimeout(15_000L) {
+                rootRef.updateChildren(
+                    mapOf(
+                        "razorpayPayments/$paymentKey" to mapOf(
+                            "paymentId" to cleanPaymentId,
+                            "orderId" to razorpayOrderId.trim(),
+                            "role" to "CAPTAIN",
+                            "uid" to captain.userId,
+                            "name" to captain.name.take(80),
+                            "phone" to captain.phone.take(20),
+                            "purpose" to "CAPTAIN_WALLET_TOPUP",
+                            "amountInr" to amountInr,
+                            "gateway" to "RAZORPAY",
+                            "verificationMode" to verificationMode,
+                            "status" to "captured",
+                            "createdAt" to ServerValue.TIMESTAMP
+                        ),
+                        "captains/${captain.userId}/promoWalletBalance" to ServerValue.increment(amountInr),
+                        "captains/${captain.userId}/updatedAt" to ServerValue.TIMESTAMP,
+                        "captains/${captain.userId}/promoTransactions/$paymentKey" to mapOf(
+                            "type" to "WALLET_TOPUP",
+                            "direction" to "CREDIT",
+                            "amount" to amountInr,
+                            "description" to "Wallet Add Money via Razorpay ($cleanPaymentId)",
+                            "referenceId" to cleanPaymentId,
+                            "status" to "completed",
+                            "createdAt" to ServerValue.TIMESTAMP
+                        ),
+                        "walletTopUpRequests/$paymentKey" to mapOf(
+                            "captainUid" to captain.userId,
+                            "captainName" to captain.name.take(80),
+                            "captainPhone" to captain.phone.take(20),
+                            "amount" to amountInr,
+                            "utrNumber" to cleanPaymentId,
+                            "screenshotBase64" to "",
+                            "paymentGateway" to "RAZORPAY",
+                            "gatewayPaymentId" to cleanPaymentId,
+                            "gatewayOrderId" to razorpayOrderId.trim(),
+                            "verificationMode" to verificationMode,
+                            "status" to "approved",
+                            "isFakeProof" to false,
+                            "rejectionReason" to "",
+                            "createdAt" to ServerValue.TIMESTAMP,
+                            "updatedAt" to ServerValue.TIMESTAMP
+                        )
+                    )
+                ).await()
+            }
+            Result.success(cleanPaymentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Automated Razorpay Passenger / User Wallet Top-Up Credit (zero manual Admin approval).
+     * Includes global replay-attack guard on `razorpayPayments/{paymentKey}`.
+     */
+    suspend fun creditUserWalletFromRazorpay(
+        user: SawariUser,
+        amountInr: Long,
+        razorpayPaymentId: String,
+        razorpayOrderId: String = "",
+        verificationMode: String = "CLIENT_CHECKOUT"
+    ): Result<String> {
+        return try {
+            require(user.userId.isNotBlank()) { "User session missing." }
+            require(amountInr in MIN_USER_WALLET_TOPUP_INR..MAX_USER_WALLET_TOPUP_INR) {
+                "Add Money amount must be between ₹$MIN_USER_WALLET_TOPUP_INR and ₹$MAX_USER_WALLET_TOPUP_INR."
+            }
+            val cleanPaymentId = razorpayPaymentId.trim()
+            require(cleanPaymentId.isNotBlank()) { "Missing Razorpay Payment ID." }
+            val paymentKey = Sawari.com.payment.SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
+            require(paymentKey.isNotBlank()) { "Invalid Razorpay Payment ID." }
+
+            // Replay-protection guard
+            val existingPaymentSnap = fetchOnce(rtdb.getReference("razorpayPayments").child(paymentKey))
+            require(!existingPaymentSnap.exists()) {
+                "Payment $cleanPaymentId has already been processed."
+            }
+
+            withTimeout(15_000L) {
+                rootRef.updateChildren(
+                    mapOf(
+                        "razorpayPayments/$paymentKey" to mapOf(
+                            "paymentId" to cleanPaymentId,
+                            "orderId" to razorpayOrderId.trim(),
+                            "role" to "USER",
+                            "uid" to user.userId,
+                            "name" to user.name.take(80),
+                            "phone" to user.phone.take(20),
+                            "purpose" to "USER_WALLET_TOPUP",
+                            "amountInr" to amountInr,
+                            "gateway" to "RAZORPAY",
+                            "verificationMode" to verificationMode,
+                            "status" to "captured",
+                            "createdAt" to ServerValue.TIMESTAMP
+                        ),
+                        "users/${user.userId}/walletBalance" to ServerValue.increment(amountInr),
+                        "users/${user.userId}/updatedAt" to ServerValue.TIMESTAMP,
+                        "users/${user.userId}/walletTransactions/$paymentKey" to mapOf(
+                            "type" to "WALLET_TOPUP",
+                            "direction" to "CREDIT",
+                            "amount" to amountInr,
+                            "title" to "Wallet Add Money (Razorpay)",
+                            "description" to "Instant Razorpay deposit • ID: $cleanPaymentId",
+                            "referenceId" to cleanPaymentId,
+                            "createdAt" to ServerValue.TIMESTAMP
+                        ),
+                        "userWalletTopUpRequests/$paymentKey" to mapOf(
+                            "userUid" to user.userId,
+                            "userName" to user.name.take(80),
+                            "userPhone" to user.phone.take(20),
+                            "amount" to amountInr,
+                            "utrNumber" to cleanPaymentId,
+                            "screenshotBase64" to "",
+                            "paymentGateway" to "RAZORPAY",
+                            "gatewayPaymentId" to cleanPaymentId,
+                            "gatewayOrderId" to razorpayOrderId.trim(),
+                            "verificationMode" to verificationMode,
+                            "status" to "approved",
+                            "rejectionReason" to "",
+                            "createdAt" to ServerValue.TIMESTAMP,
+                            "updatedAt" to ServerValue.TIMESTAMP
+                        )
+                    )
+                ).await()
+            }
+            Result.success(cleanPaymentId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     /**
      * Option B: Captain requests Weekly Payout / Withdrawal to their UPI ID.
      */
@@ -589,7 +866,7 @@ class SawariGrowthRepository(
                         "type" to "PAYOUT_WITHDRAWAL",
                         "direction" to "DEBIT",
                         "amount" to amount,
-                        "description" to "Weekly Payout Request to $cleanUpi",
+                        "description" to "Wallet Withdrawal to $cleanUpi",
                         "referenceId" to requestId,
                         "status" to "pending",
                         "createdAt" to ServerValue.TIMESTAMP
@@ -1362,6 +1639,9 @@ class SawariGrowthRepository(
                 } else {
                     50L
                 }.coerceAtLeast(0L)
+                val customDownloadUrl = snap.str("appDownloadUrl").trim()
+                    .ifBlank { snap.str("inviteLink").trim() }
+                    .ifBlank { snap.str("playStoreUrl").trim() }
                 ReferralSettings(
                     enabled = passengerEnabled || captainEnabled,
                     passengerReferralEnabled = passengerEnabled,
@@ -1372,6 +1652,7 @@ class SawariGrowthRepository(
                     welcomeBonusValidityHours = snap.lng("welcomeBonusValidityHours", 48L).coerceAtLeast(1L),
                     userReferralBonusInr = passengerReward,
                     captainReferralRewardHours = snap.lng("captainReferralRewardHours", 24L).coerceAtLeast(0L),
+                    appDownloadUrl = customDownloadUrl,
                     updatedAt = snap.lng("updatedAt", 0L)
                 )
             }
@@ -1387,12 +1668,35 @@ class SawariGrowthRepository(
                 val normalizedNegLimit = if (rawNegLimit > 0L) -rawNegLimit else rawNegLimit
                 val rawRadius = snap.dbl("autoDispatchRadiusKm", DEFAULT_AUTO_DISPATCH_RADIUS_KM)
                     .coerceIn(MIN_AUTO_DISPATCH_RADIUS_KM, MAX_AUTO_DISPATCH_RADIUS_KM)
+                val platformFee = snap.lng("platformFeeInr", DEFAULT_PLATFORM_FEE_INR).coerceAtLeast(0L)
+                val cashDebitMode = snap.str("cashWalletDebitMode", Sawari.com.model.SETTLEMENT_MODE_FLAT).uppercase()
+                val cashDebitFlat = if (snap.hasChild("cashWalletDebitFlatInr")) {
+                    snap.lng("cashWalletDebitFlatInr", platformFee).coerceAtLeast(0L)
+                } else -1L
+                val cashDebitPercent = snap.dbl("cashWalletDebitPercent", 0.0).coerceIn(0.0, 100.0)
+                val onlineCreditMode = snap.str("onlineWalletCreditMode", Sawari.com.model.SETTLEMENT_MODE_FLAT).uppercase()
+                val onlineFlatCut = if (snap.hasChild("onlinePlatformDeductionFlatInr")) {
+                    snap.lng("onlinePlatformDeductionFlatInr", platformFee).coerceAtLeast(0L)
+                } else -1L
+                val onlineCreditPercent = when {
+                    snap.hasChild("onlineCaptainCreditPercent") -> snap.dbl("onlineCaptainCreditPercent", 100.0).coerceIn(0.0, 100.0)
+                    snap.hasChild("onlineCommissionPercent") -> (100.0 - snap.dbl("onlineCommissionPercent", 0.0).coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
+                    else -> 100.0
+                }
                 OperationsSettings(
                     minCaptainWithdrawalInr = snap.lng("minCaptainWithdrawalInr", 100L).coerceAtLeast(1L),
                     acceptingNewRideBookings = snap.bool("acceptingNewRideBookings", true),
-                    platformFeeInr = snap.lng("platformFeeInr", DEFAULT_PLATFORM_FEE_INR).coerceAtLeast(0L),
+                    platformFeeInr = platformFee,
                     captainWalletMaxNegativeLimitInr = normalizedNegLimit,
                     autoDispatchRadiusKm = rawRadius,
+                    cashWalletDebitMode = cashDebitMode,
+                    cashWalletDebitFlatInr = cashDebitFlat,
+                    cashWalletDebitPercent = cashDebitPercent,
+                    onlineWalletCreditMode = onlineCreditMode,
+                    onlinePlatformDeductionFlatInr = onlineFlatCut,
+                    onlineCaptainCreditPercent = onlineCreditPercent,
+                    razorpayKeyId = snap.str("razorpayKeyId", "").trim(),
+                    razorpayBackendUrl = snap.str("razorpayBackendUrl", "").trim(),
                     updatedAt = snap.lng("updatedAt", 0L)
                 )
             }

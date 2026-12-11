@@ -125,6 +125,8 @@ dependencies {
   implementation(libs.play.services.location)
   implementation(libs.play.services.ads)
   implementation(libs.mlkit.face.detection)
+  implementation(libs.razorpay.checkout)
+  implementation(libs.zxing.core)
   // implementation(libs.retrofit)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)

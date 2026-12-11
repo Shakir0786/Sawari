@@ -107,15 +107,34 @@ import Sawari.com.viewmodel.AppRole
 import Sawari.com.viewmodel.AuthMode
 import Sawari.com.viewmodel.CaptainChallengesTab
 import Sawari.com.viewmodel.SawariViewModel
+import com.razorpay.PaymentData
+import com.razorpay.PaymentResultWithDataListener
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-class MainActivity : ComponentActivity() {
+sealed class RazorpayActivityEvent {
+    data class Success(
+        val paymentId: String?,
+        val orderId: String?,
+        val signature: String?
+    ) : RazorpayActivityEvent()
+
+    data class Error(
+        val code: Int,
+        val description: String?
+    ) : RazorpayActivityEvent()
+}
+
+class MainActivity : ComponentActivity(), PaymentResultWithDataListener {
     private val _pendingRideAlertAction = MutableStateFlow<Pair<String, String>?>(null)
+    private val _pendingRazorpayEvent = MutableStateFlow<RazorpayActivityEvent?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Avoid eager Checkout.preload() at cold start because Razorpay's hidden applicationContext
+        // WebView can trigger Chromium renderer termination (aw_browser_terminator code -1).
+        // Razorpay Checkout initializes on-demand cleanly inside SawariRazorpayHelper.launchCheckout().
         SawariNotificationHelper.ensureChannelsCreated(applicationContext)
         extractRideAlertAction(intent)
         enableEdgeToEdge(
@@ -132,6 +151,8 @@ class MainActivity : ComponentActivity() {
             SawariAppRoot(
                 pendingRideAlertActionFlow = _pendingRideAlertAction.asStateFlow(),
                 onConsumeRideAlertAction = { _pendingRideAlertAction.value = null },
+                pendingRazorpayEventFlow = _pendingRazorpayEvent.asStateFlow(),
+                onConsumeRazorpayEvent = { _pendingRazorpayEvent.value = null },
                 onSystemBarDarkModeChanged = { isDark ->
                     val style = if (isDark) {
                         SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
@@ -145,6 +166,21 @@ class MainActivity : ComponentActivity() {
                 }
             )
         }
+    }
+
+    override fun onPaymentSuccess(razorpayPaymentID: String?, paymentData: PaymentData?) {
+        _pendingRazorpayEvent.value = RazorpayActivityEvent.Success(
+            paymentId = razorpayPaymentID ?: paymentData?.paymentId,
+            orderId = paymentData?.orderId,
+            signature = paymentData?.signature
+        )
+    }
+
+    override fun onPaymentError(code: Int, response: String?, paymentData: PaymentData?) {
+        _pendingRazorpayEvent.value = RazorpayActivityEvent.Error(
+            code = code,
+            description = response
+        )
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -169,6 +205,8 @@ class MainActivity : ComponentActivity() {
 fun SawariAppRoot(
     pendingRideAlertActionFlow: StateFlow<Pair<String, String>?> = remember { MutableStateFlow(null) },
     onConsumeRideAlertAction: () -> Unit = {},
+    pendingRazorpayEventFlow: StateFlow<RazorpayActivityEvent?> = remember { MutableStateFlow(null) },
+    onConsumeRazorpayEvent: () -> Unit = {},
     onSystemBarDarkModeChanged: (Boolean) -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -203,6 +241,24 @@ fun SawariAppRoot(
         pendingRideAlertAction?.let { (action, dispatchId) ->
             viewModel.handleIncomingRideAlertAction(action, dispatchId)
             onConsumeRideAlertAction()
+        }
+    }
+
+    val pendingRazorpayEvent by pendingRazorpayEventFlow.collectAsStateWithLifecycle()
+    LaunchedEffect(pendingRazorpayEvent) {
+        pendingRazorpayEvent?.let { event ->
+            when (event) {
+                is RazorpayActivityEvent.Success -> viewModel.handleRazorpayPaymentSuccess(
+                    razorpayPaymentId = event.paymentId,
+                    orderId = event.orderId,
+                    signature = event.signature
+                )
+                is RazorpayActivityEvent.Error -> viewModel.handleRazorpayPaymentError(
+                    code = event.code,
+                    description = event.description
+                )
+            }
+            onConsumeRazorpayEvent()
         }
     }
 
@@ -321,6 +377,9 @@ private fun SawariUserRoleHost(
     val phoneAuthState by viewModel.phoneAuthState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val activeAppTheme by viewModel.activeAppTheme.collectAsStateWithLifecycle()
+    val adminDefaultTheme by viewModel.adminDefaultTheme.collectAsStateWithLifecycle()
+    val localThemeOverride by viewModel.localThemeOverride.collectAsStateWithLifecycle()
     val currentUserState by viewModel.currentUserState.collectAsStateWithLifecycle()
     val isSatellite by viewModel.isSatelliteMap.collectAsStateWithLifecycle()
     val pinMode by viewModel.pinMode.collectAsStateWithLifecycle()
@@ -345,6 +404,7 @@ private fun SawariUserRoleHost(
     val bannerAds by viewModel.bannerAds.collectAsStateWithLifecycle()
     val activeUserTab by viewModel.activeUserTab.collectAsStateWithLifecycle()
     val userWalletTransactions by viewModel.userWalletTransactions.collectAsStateWithLifecycle()
+    val userWalletTopUpRequests by viewModel.userWalletTopUpRequests.collectAsStateWithLifecycle()
     val userNotifications by viewModel.userNotifications.collectAsStateWithLifecycle()
     val userFavorites by viewModel.userFavorites.collectAsStateWithLifecycle()
     val userReferrals by viewModel.userReferrals.collectAsStateWithLifecycle()
@@ -506,6 +566,11 @@ private fun SawariUserRoleHost(
                         userFavorites = userFavorites,
                         language = appLanguage,
                         onToggleLanguage = viewModel::toggleAppLanguage,
+                        activeAppTheme = activeAppTheme,
+                        adminDefaultTheme = adminDefaultTheme,
+                        localThemeOverride = localThemeOverride,
+                        onSelectLocalTheme = viewModel::setLocalDeviceTheme,
+                        onResetThemeToAdminDefault = viewModel::resetLocalDeviceThemeToAdminDefault,
                         onSaveFavorite = viewModel::saveUserFavoriteLocation,
                         onDeleteFavorite = viewModel::deleteUserFavoriteLocation,
                         onSelectFavorite = viewModel::selectFavoriteLocation,
@@ -560,6 +625,23 @@ private fun SawariUserRoleHost(
                         activeTab = activeUserTab,
                         onSelectTab = viewModel::selectUserTab,
                         walletTransactions = userWalletTransactions,
+                        walletTopUpRequests = userWalletTopUpRequests,
+                        onPayWalletTopUpWithRazorpay = { amount, onDone ->
+                            val act = hostActivity
+                            if (act != null) {
+                                viewModel.startUserRazorpayTopUp(act, user, amount, onDone)
+                            } else {
+                                viewModel.showMessage("Could not launch Razorpay Checkout. Please retry.")
+                            }
+                        },
+                        onPayRideOnlineWithRazorpay = { ride, amountDue ->
+                            val act = hostActivity
+                            if (act != null) {
+                                viewModel.startUserRideRazorpayPayment(act, ride, user, amountDue)
+                            } else {
+                                viewModel.showMessage("Could not launch Razorpay Checkout. Please retry.")
+                            }
+                        },
                         userNotifications = userNotifications,
                         onMarkNotificationRead = viewModel::markUserNotificationRead,
                         onDismissNotification = viewModel::dismissUserNotification,
@@ -591,8 +673,19 @@ private fun SawariUserRoleHost(
                     AppRole.USER_WALLET -> UserWalletScreen(
                         user = user,
                         transactions = userWalletTransactions,
+                        topUpRequests = userWalletTopUpRequests,
                         referralSettings = referralSettings,
+                        isBusy = isBusy,
                         onWelcomeBonusExpired = { viewModel.checkAndExpireWelcomeBonus(user.userId) },
+                        onPayAddMoneyWithRazorpay = { amount, onDone ->
+                            val act = hostActivity
+                            if (act != null) {
+                                viewModel.startUserRazorpayTopUp(act, user, amount, onDone)
+                            } else {
+                                viewModel.showMessage("Could not launch Razorpay Checkout. Please retry.")
+                            }
+                        },
+                        onShowMessage = viewModel::showMessage,
                         onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
                     )
 
@@ -708,6 +801,14 @@ private fun SawariUserRoleHost(
                                 onDone = onDone
                             )
                         },
+                        onPayScheduledOnline = { booking ->
+                            val act = hostActivity
+                            if (act != null) {
+                                viewModel.startUserScheduledRideRazorpayPayment(act, booking, user)
+                            } else {
+                                viewModel.showMessage("Unable to open Razorpay Checkout right now.")
+                            }
+                        },
                         onCancelScheduledRide = viewModel::cancelScheduledRide,
                         onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
                     )
@@ -745,6 +846,14 @@ private fun SawariUserRoleHost(
                                 onDone = onDone
                             )
                         },
+                        onPayParcelOnline = { parcel ->
+                            val act = hostActivity
+                            if (act != null) {
+                                viewModel.startUserParcelRazorpayPayment(act, parcel, user)
+                            } else {
+                                viewModel.showMessage("Unable to open Razorpay Checkout right now.")
+                            }
+                        },
                         onCancelParcelOrder = viewModel::cancelParcelOrder,
                         onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
                     )
@@ -772,6 +881,14 @@ private fun SawariUserRoleHost(
                                 onDone = onDone
                             )
                         },
+                        onPayRentalOnline = { booking ->
+                            val act = hostActivity
+                            if (act != null) {
+                                viewModel.startUserRentalRazorpayPayment(act, booking, user)
+                            } else {
+                                viewModel.showMessage("Unable to open Razorpay Checkout right now.")
+                            }
+                        },
                         onCancelBooking = viewModel::cancelRentalOutstationBooking,
                         onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
                     )
@@ -792,6 +909,9 @@ private fun SawariCaptainRoleHost(
     val phoneAuthState by viewModel.phoneAuthState.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
     val appLanguage by viewModel.appLanguage.collectAsStateWithLifecycle()
+    val activeAppTheme by viewModel.activeAppTheme.collectAsStateWithLifecycle()
+    val adminDefaultTheme by viewModel.adminDefaultTheme.collectAsStateWithLifecycle()
+    val localThemeOverride by viewModel.localThemeOverride.collectAsStateWithLifecycle()
     val currentCaptainState by viewModel.currentCaptainState.collectAsStateWithLifecycle()
     val currentKycState by viewModel.currentKycState.collectAsStateWithLifecycle()
     val captainProfileOrApplicant by viewModel.captainProfileOrApplicant.collectAsStateWithLifecycle()
@@ -949,11 +1069,16 @@ private fun SawariCaptainRoleHost(
     }
 
     val observedInProgressCaptainRideIds = remember { mutableSetOf<String>() }
-    LaunchedEffect(captainRides, captainAdSettings, hostActivity) {
+    val resolvedCaptain = (currentCaptainState as? UiState.Success)?.data
+    LaunchedEffect(captainRides, captainAdSettings, hostActivity, resolvedCaptain) {
         captainRides.forEach { ride ->
             if (ride.isRideInProgress()) {
                 observedInProgressCaptainRideIds.add(ride.id)
             } else if (ride.status == RideStatus.COMPLETED.wireValue && observedInProgressCaptainRideIds.remove(ride.id)) {
+                val cap = resolvedCaptain
+                if (cap != null && lastCompletedRideBill == null) {
+                    viewModel.presentCompletedRideBillFromSyncedRide(ride, cap)
+                }
                 captainInterstitialController.showOnRideCompleted(
                     activity = hostActivity,
                     settings = captainAdSettings,
@@ -1136,6 +1261,7 @@ private fun SawariCaptainRoleHost(
                     CaptainServiceOrdersScreen(
                         captainUid = captain.userId,
                         featureConfig = featureConfig,
+                        operationsSettings = operationsSettings,
                         scheduledRides = captainScheduledRides,
                         parcels = captainParcels,
                         parcelHistory = captainParcelHistory,
@@ -1159,16 +1285,20 @@ private fun SawariCaptainRoleHost(
                                 viewModel.showMessage("Enable location permission to center on your GPS.")
                             }
                         },
+                        onCompressUri = viewModel::compressSelectedUri,
                         onDismissParcelSettlement = viewModel::dismissCompletedParcelSettlement,
                         onShowLockedMessage = viewModel::showMessage,
                         onAcceptScheduled = { id -> viewModel.captainAcceptScheduledRide(id, captain) },
-                        onCompleteScheduled = viewModel::captainCompleteScheduledRide,
+                        onCompleteScheduled = { id -> viewModel.captainCompleteScheduledRideWithSettlement(id, captain.userId, isOnlineQrPayment = false) },
+                        onCompleteScheduledWithPayment = { id, isQr -> viewModel.captainCompleteScheduledRideWithSettlement(id, captain.userId, isOnlineQrPayment = isQr) },
                         onAcceptParcel = { id -> viewModel.captainAcceptParcelOrder(id, captain) },
                         onMarkParcelPickedUp = { id -> viewModel.captainUpdateParcelStatus(id, ServiceBookingStatus.PICKED_UP) },
                         onVerifyParcelPickupOtp = viewModel::verifyParcelPickupOtpAndStart,
-                        onMarkParcelDelivered = { id -> viewModel.captainCompleteParcelDeliveryWithCash(id, captain.userId) },
+                        onMarkParcelDelivered = { id, dropPhoto -> viewModel.captainCompleteParcelDeliveryWithCash(id, captain.userId, dropPhoto) },
+                        onMarkParcelDeliveredOnlineQr = { id, dropPhoto -> viewModel.captainCompleteParcelDeliveryWithQrOnline(id, captain.userId, dropPhoto) },
                         onAcceptRental = { id -> viewModel.captainAcceptRentalOutstation(id, captain) },
-                        onCompleteRental = viewModel::captainCompleteRentalOutstation,
+                        onCompleteRental = { id -> viewModel.captainCompleteRentalOutstationWithSettlement(id, captain.userId, isOnlineQrPayment = false) },
+                        onCompleteRentalWithPayment = { id, isQr -> viewModel.captainCompleteRentalOutstationWithSettlement(id, captain.userId, isOnlineQrPayment = isQr) },
                         onBack = { viewModel.showMessage("Complete your active ${lockedOrder.kind.label} first.") }
                     )
                 } else {
@@ -1202,6 +1332,11 @@ private fun SawariCaptainRoleHost(
                             joinedChallengesCount = captainJoinedChallenges.size,
                             language = appLanguage,
                             onToggleLanguage = viewModel::toggleAppLanguage,
+                            activeAppTheme = activeAppTheme,
+                            adminDefaultTheme = adminDefaultTheme,
+                            localThemeOverride = localThemeOverride,
+                            onSelectLocalTheme = viewModel::setLocalDeviceTheme,
+                            onResetThemeToAdminDefault = viewModel::resetLocalDeviceThemeToAdminDefault,
                             isSatellite = isSatellite,
                             isBusy = isBusy,
                             onToggleSatellite = viewModel::toggleMapStyle,
@@ -1222,6 +1357,7 @@ private fun SawariCaptainRoleHost(
                             onReachedDropLocation = viewModel::markReachedDropLocation,
                             onProceedToPayment = viewModel::proceedToRidePayment,
                             onCollectAmount = viewModel::collectAmountAndCompleteRide,
+                            onConfirmQrOnlinePayment = viewModel::confirmQrOnlinePaymentAndCompleteRide,
                             onSubmitPassengerRating = { rideId, rating, skipped ->
                                 viewModel.submitCaptainPassengerRating(rideId, rating, skipped, captain)
                             },
@@ -1244,8 +1380,13 @@ private fun SawariCaptainRoleHost(
                             captainTopUpRequests = captainWalletTopUpRequests,
                             captainNotifications = captainNotifications,
                             onCompressUri = viewModel::compressSelectedUri,
-                            onSubmitWalletTopUp = { amount, utr, screenshotB64, onDone ->
-                                viewModel.captainSubmitWalletTopUp(captain, amount, utr, screenshotB64, onDone)
+                            onPayWalletTopUpWithRazorpay = { amount, onDone ->
+                                val act = hostActivity
+                                if (act != null) {
+                                    viewModel.startCaptainRazorpayTopUp(act, captain, amount, onDone)
+                                } else {
+                                    viewModel.showMessage("Could not launch Razorpay Checkout. Please retry.")
+                                }
                             },
                             onBuyDutyPassFromWallet = { plan -> viewModel.captainBuyDutyPassFromWallet(captain, plan) },
                             onRequestPayout = { upiId, amount, onDone ->
@@ -1282,6 +1423,11 @@ private fun SawariCaptainRoleHost(
                             onOpenParcelOrders = { viewModel.openCaptainServiceOrders(initialTab = 1) },
                             onSaveDailyGoal = { goal -> viewModel.saveCaptainDailyGoal(captain.userId, goal) },
                             onOpenServiceOrders = { viewModel.openCaptainServiceOrders(initialTab = 0) },
+                            allRideChallenges = allRideChallenges,
+                            joinedChallenges = captainJoinedChallenges,
+                            onAcceptChallenge = { challenge ->
+                                viewModel.captainAcceptChallenge(captain.userId, challenge)
+                            },
                             onLogout = viewModel::logoutCaptainSession,
                             onBack = { viewModel.navigateTo(AppRole.LANDING) }
                         )
@@ -1335,9 +1481,13 @@ private fun SawariCaptainRoleHost(
                         topUpRequests = captainWalletTopUpRequests,
                         operationsSettings = operationsSettings,
                         isBusy = isBusy,
-                        onCompressUri = viewModel::compressSelectedUri,
-                        onSubmitWalletTopUp = { amount, utr, screenshotB64, onDone ->
-                            viewModel.captainSubmitWalletTopUp(captain, amount, utr, screenshotB64, onDone)
+                        onPayTopUpWithRazorpay = { amount, onDone ->
+                            val act = hostActivity
+                            if (act != null) {
+                                viewModel.startCaptainRazorpayTopUp(act, captain, amount, onDone)
+                            } else {
+                                viewModel.showMessage("Could not launch Razorpay Checkout. Please retry.")
+                            }
                         },
                         onBuyDutyPassFromWallet = { plan -> viewModel.captainBuyDutyPassFromWallet(captain, plan) },
                         onRequestPayout = { upiId, amount, onDone ->
@@ -1440,6 +1590,7 @@ private fun SawariCaptainRoleHost(
                     AppRole.CAPTAIN_SERVICE_ORDERS -> CaptainServiceOrdersScreen(
                         captainUid = captain.userId,
                         featureConfig = featureConfig,
+                        operationsSettings = operationsSettings,
                         scheduledRides = captainScheduledRides,
                         parcels = captainParcels,
                         parcelHistory = captainParcelHistory,
@@ -1463,16 +1614,20 @@ private fun SawariCaptainRoleHost(
                                 viewModel.showMessage("Enable location permission to center on your GPS.")
                             }
                         },
+                        onCompressUri = viewModel::compressSelectedUri,
                         onDismissParcelSettlement = viewModel::dismissCompletedParcelSettlement,
                         onShowLockedMessage = viewModel::showMessage,
                         onAcceptScheduled = { id -> viewModel.captainAcceptScheduledRide(id, captain) },
-                        onCompleteScheduled = viewModel::captainCompleteScheduledRide,
+                        onCompleteScheduled = { id -> viewModel.captainCompleteScheduledRideWithSettlement(id, captain.userId, isOnlineQrPayment = false) },
+                        onCompleteScheduledWithPayment = { id, isQr -> viewModel.captainCompleteScheduledRideWithSettlement(id, captain.userId, isOnlineQrPayment = isQr) },
                         onAcceptParcel = { id -> viewModel.captainAcceptParcelOrder(id, captain) },
                         onMarkParcelPickedUp = { id -> viewModel.captainUpdateParcelStatus(id, ServiceBookingStatus.PICKED_UP) },
                         onVerifyParcelPickupOtp = viewModel::verifyParcelPickupOtpAndStart,
-                        onMarkParcelDelivered = { id -> viewModel.captainCompleteParcelDeliveryWithCash(id, captain.userId) },
+                        onMarkParcelDelivered = { id, dropPhoto -> viewModel.captainCompleteParcelDeliveryWithCash(id, captain.userId, dropPhoto) },
+                        onMarkParcelDeliveredOnlineQr = { id, dropPhoto -> viewModel.captainCompleteParcelDeliveryWithQrOnline(id, captain.userId, dropPhoto) },
                         onAcceptRental = { id -> viewModel.captainAcceptRentalOutstation(id, captain) },
-                        onCompleteRental = viewModel::captainCompleteRentalOutstation,
+                        onCompleteRental = { id -> viewModel.captainCompleteRentalOutstationWithSettlement(id, captain.userId, isOnlineQrPayment = false) },
+                        onCompleteRentalWithPayment = { id, isQr -> viewModel.captainCompleteRentalOutstationWithSettlement(id, captain.userId, isOnlineQrPayment = isQr) },
                         onBack = { viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD) }
                     )
 

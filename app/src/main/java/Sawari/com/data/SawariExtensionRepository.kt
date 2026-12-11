@@ -6,10 +6,12 @@ import Sawari.com.model.DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
 import Sawari.com.model.DEFAULT_PARCEL_BASE_FARE_INR
 import Sawari.com.model.DEFAULT_PARCEL_MAX_WEIGHT_KG
 import Sawari.com.model.DEFAULT_PARCEL_PER_KM_INR
+import Sawari.com.model.DEFAULT_PLATFORM_FEE_INR
 import Sawari.com.model.DemandHotspotConfig
 import Sawari.com.model.KycStatus
 import Sawari.com.model.NOTIFICATION_CHANNEL_GENERAL
 import Sawari.com.model.NOTIFICATION_CHANNEL_OTP
+import Sawari.com.model.OperationsSettings
 import Sawari.com.model.OutstationRouteConfig
 import Sawari.com.model.PARCEL_OTP_NOTIFICATION_TITLE
 import Sawari.com.model.ParcelDeliveryCompletionResult
@@ -19,14 +21,16 @@ import Sawari.com.model.ParcelVehicleTierConfig
 import Sawari.com.model.ParcelVehicleType
 import Sawari.com.model.RentalOutstationBooking
 import Sawari.com.model.RentalPackageConfig
+import Sawari.com.model.SETTLEMENT_MODE_FLAT
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariFeatureConfig
 import Sawari.com.model.SawariUser
 import Sawari.com.model.ScheduledRideBooking
 import Sawari.com.model.ServiceBookingStatus
+import Sawari.com.model.ServiceOrderKind
 import Sawari.com.model.TRIP_MODE_RENTAL
 import Sawari.com.model.VehicleType
-import Sawari.com.model.calculateParcelCashSettlement
+import Sawari.com.model.calculateServiceOrderSettlement
 import Sawari.com.model.defaultBijnorDemandHotspots
 import Sawari.com.model.defaultOutstationRoutes
 import Sawari.com.model.defaultParcelBikeConfig
@@ -38,9 +42,12 @@ import Sawari.com.model.formatParcelOtpNotificationBody
 import Sawari.com.model.formatParcelWeightLabel
 import Sawari.com.model.formatSignedInr
 import Sawari.com.model.generateFourDigitOtp
+import Sawari.com.model.parseOptionalServiceFlagValue
 import Sawari.com.model.resolveParcelSettingsFromMaps
+import Sawari.com.model.resolveServiceToggleFlag
 import Sawari.com.model.shouldAutoOffDutyAfterSettlement
 import Sawari.com.model.validateFourDigitPickupOtp
+import Sawari.com.payment.SawariRazorpayHelper
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
@@ -113,17 +120,23 @@ class SawariExtensionRepository(
         }
 
     private fun DataSnapshot.bool(key: String, default: Boolean = false): Boolean =
-        when (val v = child(key).value) {
-            is Boolean -> v
-            is Long -> v != 0L
-            is Int -> v != 0
-            is String -> when (v.trim().lowercase()) {
-                "true", "1", "yes", "on", "enabled" -> true
-                "false", "0", "no", "off", "disabled" -> false
-                else -> default
+        parseOptionalServiceFlagValue(child(key).value) ?: default
+
+    private fun DataSnapshot.parseOptionalBooleanFlag(): Boolean? {
+        if (!exists()) return null
+        return parseOptionalServiceFlagValue(value)
+    }
+
+    private fun DataSnapshot.optionalBoolChild(vararg keys: String): Boolean? {
+        if (!exists()) return null
+        for (key in keys) {
+            val childSnap = child(key)
+            if (childSnap.exists()) {
+                parseOptionalServiceFlagValue(childSnap.value)?.let { return it }
             }
-            else -> default
         }
+        return null
+    }
 
     private fun DataSnapshot.toStringKeyMap(): Map<String, Any?> {
         if (!exists()) return emptyMap()
@@ -158,16 +171,33 @@ class SawariExtensionRepository(
     // ---- 1. CENTRAL FIREBASE FEATURE CONFIG (appConfig/featureSettings & featureSettings) ----
 
     /**
-     * Observes `appConfig/featureSettings` (and merges root `featureSettings` if Admin updates there) in real time.
-     * Dynamically parses Admin-configured parcel base fares, per-km rates, max weights, cm/in dimension thresholds,
-     * and vehicle enabled flags for Bike, E-Ricksha, and Mini-Truck with instant updates.
+     * Observes central feature settings in real time across `appConfig` (including `featureSettings`,
+     * `appSettings`, `serviceSettings`, `services`, and direct keys), `featureSettings`, and root flag keys
+     * (`schedule_ride_enabled`, `parcel_booking_enabled`, `rentals_enabled`).
+     * Explicit snake_case Firebase states (`schedule_ride_enabled`, `parcel_booking_enabled`, `rentals_enabled`)
+     * take priority over legacy/auto-seeded camelCase keys so disabling any flag immediately hides its card.
      */
     fun observeFeatureConfig(): Flow<SawariFeatureConfig> {
-        val appConfigFeatureFlow = observeNode(rtdb.getReference("appConfig").child("featureSettings")) { it }
+        val appConfigFlow = observeNode(rtdb.getReference("appConfig")) { it }
         val rootFeatureFlow = observeNode(rtdb.getReference("featureSettings")) { it }
+        val rootScheduleFlagFlow = observeNode(rootRef.child("schedule_ride_enabled")) { it.parseOptionalBooleanFlag() }
+        val rootParcelFlagFlow = observeNode(rootRef.child("parcel_booking_enabled")) { it.parseOptionalBooleanFlag() }
+        val rootRentalsFlagFlow = observeNode(rootRef.child("rentals_enabled")) { it.parseOptionalBooleanFlag() }
 
-        return combine(appConfigFeatureFlow, rootFeatureFlow) { appConfigSnap, rootSnap ->
-            if (!appConfigSnap.exists() && !rootSnap.exists()) {
+        return combine(
+            appConfigFlow,
+            rootFeatureFlow,
+            rootScheduleFlagFlow,
+            rootParcelFlagFlow,
+            rootRentalsFlagFlow
+        ) { appConfigRootSnap, rootSnap, rootScheduleFlag, rootParcelFlag, rootRentalsFlag ->
+            val appConfigSnap = appConfigRootSnap.child("featureSettings")
+            val appSettingsSnap = appConfigRootSnap.child("appSettings")
+            val serviceSettingsSnap = appConfigRootSnap.child("serviceSettings")
+            val servicesSnap = appConfigRootSnap.child("services")
+
+            val hasAnyRootServiceFlags = rootScheduleFlag != null || rootParcelFlag != null || rootRentalsFlag != null
+            if (!appConfigRootSnap.exists() && !rootSnap.exists() && !hasAnyRootServiceFlags) {
                 return@combine SawariFeatureConfig()
             }
 
@@ -177,15 +207,43 @@ class SawariExtensionRepository(
                 rootSnap.exists() && !appConfigSnap.exists() -> listOf(rootSnap)
                 rootSnap.exists() && rootUpdatedAt > appUpdatedAt -> listOf(rootSnap, appConfigSnap)
                 appConfigSnap.exists() && rootSnap.exists() -> listOf(appConfigSnap, rootSnap)
-                else -> listOf(appConfigSnap)
+                appConfigSnap.exists() -> listOf(appConfigSnap)
+                else -> emptyList()
             }
-            val primarySnap = orderedSnaps.first()
+            val primarySnap = orderedSnaps.firstOrNull()
 
             fun firstBool(key: String, default: Boolean): Boolean {
                 for (s in orderedSnaps) {
                     if (s.hasChild(key)) return s.bool(key, default)
                 }
                 return default
+            }
+
+            fun resolveServiceEnabled(
+                snakeCaseKeys: Array<String>,
+                camelCaseKeys: Array<String>,
+                rootFlag: Boolean?
+            ): Boolean {
+                val snakeValues = buildList<Boolean?> {
+                    orderedSnaps.forEach { add(it.optionalBoolChild(*snakeCaseKeys)) }
+                    add(appConfigRootSnap.optionalBoolChild(*snakeCaseKeys))
+                    add(appSettingsSnap.optionalBoolChild(*snakeCaseKeys))
+                    add(serviceSettingsSnap.optionalBoolChild(*snakeCaseKeys))
+                    add(servicesSnap.optionalBoolChild(*snakeCaseKeys))
+                    add(rootFlag)
+                }
+                val camelValues = buildList<Boolean?> {
+                    orderedSnaps.forEach { add(it.optionalBoolChild(*camelCaseKeys)) }
+                    add(appConfigRootSnap.optionalBoolChild(*camelCaseKeys))
+                    add(appSettingsSnap.optionalBoolChild(*camelCaseKeys))
+                    add(serviceSettingsSnap.optionalBoolChild(*camelCaseKeys))
+                    add(servicesSnap.optionalBoolChild(*camelCaseKeys))
+                }
+                return resolveServiceToggleFlag(
+                    explicitSnakeCaseValues = snakeValues,
+                    legacyCamelCaseValues = camelValues,
+                    default = true
+                )
             }
 
             fun firstLongOrNull(key: String): Long? {
@@ -249,16 +307,33 @@ class SawariExtensionRepository(
                 legacyPerKmInr = legacyPerKm
             )
 
+            val scheduleRideEnabled = resolveServiceEnabled(
+                snakeCaseKeys = arrayOf("schedule_ride_enabled", "scheduled_rides_enabled"),
+                camelCaseKeys = arrayOf("scheduledRidesEnabled", "scheduleRideEnabled"),
+                rootFlag = rootScheduleFlag
+            )
+            val parcelBookingEnabled = resolveServiceEnabled(
+                snakeCaseKeys = arrayOf("parcel_booking_enabled", "parcel_delivery_enabled"),
+                camelCaseKeys = arrayOf("parcelDeliveryEnabled", "parcelBookingEnabled"),
+                rootFlag = rootParcelFlag
+            )
+            val rentalsEnabled = resolveServiceEnabled(
+                snakeCaseKeys = arrayOf("rentals_enabled", "rentals_outstation_enabled"),
+                camelCaseKeys = arrayOf("rentalsOutstationEnabled", "rentalsEnabled"),
+                rootFlag = rootRentalsFlag
+            )
+
             SawariFeatureConfig(
                 liveTripShareEnabled = firstBool("liveTripShareEnabled", true),
-                scheduledRidesEnabled = firstBool("scheduledRidesEnabled", true),
-                parcelDeliveryEnabled = firstBool("parcelDeliveryEnabled", true),
-                rentalsOutstationEnabled = firstBool("rentalsOutstationEnabled", true),
+                scheduledRidesEnabled = scheduleRideEnabled,
+                parcelDeliveryEnabled = parcelBookingEnabled,
+                rentalsOutstationEnabled = rentalsEnabled,
                 captainDemandAlertsEnabled = firstBool("captainDemandAlertsEnabled", true),
                 rideReceiptsEnabled = firstBool("rideReceiptsEnabled", true),
                 parcelBaseFareInr = parcelSettings.bike.baseFareInr,
                 parcelPerKmInr = parcelSettings.bike.perKmInr,
-                parcelMaxWeightKg = primarySnap.lng("parcelMaxWeightKg", parcelSettings.bike.maxWeightKg.toLong()).toInt().coerceIn(1, 5000),
+                parcelMaxWeightKg = (primarySnap?.lng("parcelMaxWeightKg", parcelSettings.bike.maxWeightKg.toLong())
+                    ?: parcelSettings.bike.maxWeightKg.toLong()).toInt().coerceIn(1, 5000),
                 parcelSettings = parcelSettings,
                 defaultCaptainDailyGoalInr = (firstLongOrNull("defaultCaptainDailyGoalInr") ?: DEFAULT_CAPTAIN_DAILY_GOAL_INR).coerceIn(200L, 10_000L),
                 rentalPackages = parsedRentals.ifEmpty { defaultRentalPackages() },
@@ -397,6 +472,16 @@ class SawariExtensionRepository(
             assignedCaptainName = str("assignedCaptainName"),
             assignedCaptainPhone = str("assignedCaptainPhone"),
             assignedCaptainVehicle = str("assignedCaptainVehicle"),
+            paymentMethod = str("paymentMethod"),
+            onlinePaidAmount = lng("onlinePaidAmount", 0L).coerceAtLeast(0L),
+            onlinePaymentId = str("onlinePaymentId"),
+            onlinePaymentGateway = str("onlinePaymentGateway"),
+            captainEarningInr = lng("captainEarningInr", 0L).coerceAtLeast(0L),
+            captainOnlineCreditInr = lng("captainOnlineCreditInr", 0L).coerceAtLeast(0L),
+            captainCashDebitInr = lng("captainCashDebitInr", 0L).coerceAtLeast(0L),
+            captainWalletDeltaInr = lng("captainWalletDeltaInr", 0L),
+            sawariCommissionInr = lng("sawariCommissionInr", 0L).coerceAtLeast(0L),
+            walletSettledAt = lng("walletSettledAt", 0L).coerceAtLeast(0L),
             createdAt = lng("createdAt", 0L),
             updatedAt = lng("updatedAt", 0L)
         )
@@ -502,6 +587,206 @@ class SawariExtensionRepository(
         newStatus = ServiceBookingStatus.COMPLETED.wireValue
     )
 
+    suspend fun captainCompleteScheduledRideWithSettlement(
+        bookingId: String,
+        captainUid: String,
+        isOnlineQrPayment: Boolean = false
+    ): Result<ParcelDeliveryCompletionResult> {
+        return try {
+            require(bookingId.isNotBlank()) { "Scheduled ride ID missing." }
+            require(captainUid.isNotBlank()) { "Captain ID missing." }
+
+            val liveOpsSettings = fetchLiveOperationsSettings()
+            val ref = rtdb.getReference("scheduled_rides").child(bookingId)
+            val qrPaymentId = if (isOnlineQrPayment) "SAWARI_QR_SCHED_${System.currentTimeMillis()}" else ""
+
+            val committedSnap: DataSnapshot = suspendCancellableCoroutine { cont ->
+                ref.runTransaction(object : Transaction.Handler {
+                    override fun doTransaction(currentData: MutableData): Transaction.Result {
+                        val currentStatus = currentData.child("status").getValue(String::class.java).orEmpty()
+                        val assignedCap = currentData.child("assignedCaptainUid").getValue(String::class.java).orEmpty()
+                        val alreadySettledAt = (currentData.child("walletSettledAt").value as? Number)?.toLong() ?: 0L
+                        if (assignedCap.isBlank() || assignedCap != captainUid) return Transaction.abort()
+                        if (alreadySettledAt > 0L ||
+                            currentStatus == ServiceBookingStatus.COMPLETED.wireValue ||
+                            currentStatus == ServiceBookingStatus.CANCELLED.wireValue ||
+                            currentStatus == ServiceBookingStatus.SCHEDULED.wireValue
+                        ) {
+                            return Transaction.abort()
+                        }
+
+                        val fare = ((currentData.child("estimatedFareInr").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        val existingOnline = ((currentData.child("onlinePaidAmount").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        val existingGateway = currentData.child("onlinePaymentGateway").getValue(String::class.java).orEmpty()
+                        val effectiveOnline = existingOnline > 0L || isOnlineQrPayment
+                        val resolvedGateway = when {
+                            existingGateway.isNotBlank() -> existingGateway
+                            isOnlineQrPayment -> "SAWARI_QR"
+                            else -> ""
+                        }
+                        val breakdown = calculateServiceOrderSettlement(
+                            fareInr = fare,
+                            isOnlinePayment = effectiveOnline,
+                            operationsSettings = liveOpsSettings,
+                            paymentGateway = resolvedGateway
+                        )
+
+                        currentData.child("status").value = ServiceBookingStatus.COMPLETED.wireValue
+                        currentData.child("paymentMethod").value = breakdown.paymentMethodWire
+                        if (effectiveOnline) {
+                            currentData.child("onlinePaidAmount").value = if (existingOnline > 0L) existingOnline else fare
+                            if (currentData.child("onlinePaymentId").getValue(String::class.java).isNullOrBlank() && qrPaymentId.isNotBlank()) {
+                                currentData.child("onlinePaymentId").value = qrPaymentId
+                            }
+                            currentData.child("onlinePaymentGateway").value = breakdown.paymentGateway
+                        }
+                        currentData.child("captainEarningInr").value = breakdown.captainNetEarningInr
+                        currentData.child("captainOnlineCreditInr").value = breakdown.captainOnlineCreditInr
+                        currentData.child("captainCashDebitInr").value = breakdown.captainCashDebitInr
+                        currentData.child("captainWalletDeltaInr").value = breakdown.captainWalletDeltaInr
+                        currentData.child("sawariCommissionInr").value = breakdown.sawariDeductionInr
+                        currentData.child("walletSettledAt").value = ServerValue.TIMESTAMP
+                        currentData.child("completedAt").value = ServerValue.TIMESTAMP
+                        currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                        return Transaction.success(currentData)
+                    }
+
+                    override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                        if (!cont.isActive) return
+                        when {
+                            error != null -> cont.resumeWithException(error.toException())
+                            !committed || snapshot == null -> cont.resumeWithException(
+                                IllegalStateException("Scheduled ride already completed or no longer assigned to you.")
+                            )
+                            else -> cont.resume(snapshot)
+                        }
+                    }
+                })
+            }
+
+            val booking = committedSnap.toScheduledRide()
+                ?: return Result.failure(IllegalStateException("Could not verify completed scheduled ride."))
+
+            val outcome = applyCaptainServiceWalletSettlement(
+                serviceKind = ServiceOrderKind.SCHEDULED_RIDE,
+                orderId = bookingId,
+                captainUid = captainUid,
+                captainName = booking.assignedCaptainName,
+                customerUid = booking.passengerUid,
+                customerName = booking.passengerName,
+                totalFareInr = booking.estimatedFareInr,
+                isOnlinePayment = booking.isPaidOnline,
+                paymentGateway = booking.onlinePaymentGateway,
+                paymentId = booking.onlinePaymentId.ifBlank { qrPaymentId },
+                recordSawariQrLog = isOnlineQrPayment && booking.onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true),
+                liveOpsSettings = liveOpsSettings
+            )
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordScheduledRideOnlineRazorpayPaymentAndComplete(
+        bookingId: String,
+        user: SawariUser,
+        amountInr: Long,
+        razorpayPaymentId: String,
+        razorpayOrderId: String,
+        verificationMode: String
+    ): Result<ParcelDeliveryCompletionResult> {
+        return try {
+            val cleanPaymentId = razorpayPaymentId.trim()
+            require(bookingId.isNotBlank() && cleanPaymentId.isNotBlank()) { "Scheduled ride & payment ID required." }
+            require(amountInr > 0L) { "Online payment amount must be positive." }
+
+            val paymentKey = SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
+            val existingPayment = rtdb.getReference("razorpayPayments").child(paymentKey).get().await()
+            if (existingPayment.exists()) {
+                return Result.failure(IllegalStateException("This Razorpay payment ($cleanPaymentId) was already processed."))
+            }
+
+            val liveOpsSettings = fetchLiveOperationsSettings()
+            val ref = rtdb.getReference("scheduled_rides").child(bookingId)
+            val committedSnap: DataSnapshot = suspendCancellableCoroutine { cont ->
+                ref.runTransaction(object : Transaction.Handler {
+                    override fun doTransaction(currentData: MutableData): Transaction.Result {
+                        val currentStatus = currentData.child("status").getValue(String::class.java).orEmpty()
+                        val passengerUid = currentData.child("passengerUid").getValue(String::class.java).orEmpty()
+                        val assignedCap = currentData.child("assignedCaptainUid").getValue(String::class.java).orEmpty()
+                        val alreadySettledAt = (currentData.child("walletSettledAt").value as? Number)?.toLong() ?: 0L
+                        if (passengerUid != user.userId || assignedCap.isBlank()) return Transaction.abort()
+                        if (alreadySettledAt > 0L || currentStatus != ServiceBookingStatus.ACCEPTED.wireValue) {
+                            return Transaction.abort()
+                        }
+
+                        val fare = ((currentData.child("estimatedFareInr").value as? Number)?.toLong() ?: amountInr).coerceAtLeast(amountInr)
+                        val breakdown = calculateServiceOrderSettlement(
+                            fareInr = fare,
+                            isOnlinePayment = true,
+                            operationsSettings = liveOpsSettings,
+                            paymentGateway = "RAZORPAY"
+                        )
+
+                        currentData.child("status").value = ServiceBookingStatus.COMPLETED.wireValue
+                        currentData.child("paymentMethod").value = "ONLINE_GATEWAY"
+                        currentData.child("onlinePaidAmount").value = amountInr
+                        currentData.child("onlinePaymentId").value = cleanPaymentId
+                        currentData.child("onlinePaymentGateway").value = "RAZORPAY"
+                        currentData.child("captainEarningInr").value = breakdown.captainNetEarningInr
+                        currentData.child("captainOnlineCreditInr").value = breakdown.captainOnlineCreditInr
+                        currentData.child("captainCashDebitInr").value = 0L
+                        currentData.child("captainWalletDeltaInr").value = breakdown.captainWalletDeltaInr
+                        currentData.child("sawariCommissionInr").value = breakdown.sawariDeductionInr
+                        currentData.child("walletSettledAt").value = ServerValue.TIMESTAMP
+                        currentData.child("completedAt").value = ServerValue.TIMESTAMP
+                        currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                        return Transaction.success(currentData)
+                    }
+
+                    override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                        if (!cont.isActive) return
+                        when {
+                            error != null -> cont.resumeWithException(error.toException())
+                            !committed || snapshot == null -> cont.resumeWithException(
+                                IllegalStateException("Scheduled ride must be assigned to a Captain and not already settled.")
+                            )
+                            else -> cont.resume(snapshot)
+                        }
+                    }
+                })
+            }
+
+            val booking = committedSnap.toScheduledRide()
+                ?: return Result.failure(IllegalStateException("Could not verify scheduled ride."))
+
+            val outcome = applyCaptainServiceWalletSettlement(
+                serviceKind = ServiceOrderKind.SCHEDULED_RIDE,
+                orderId = bookingId,
+                captainUid = booking.assignedCaptainUid,
+                captainName = booking.assignedCaptainName,
+                customerUid = user.userId,
+                customerName = user.name.ifBlank { booking.passengerName },
+                totalFareInr = booking.estimatedFareInr.coerceAtLeast(amountInr),
+                isOnlinePayment = true,
+                paymentGateway = "RAZORPAY",
+                paymentId = cleanPaymentId,
+                razorpayOrderId = razorpayOrderId.trim(),
+                verificationMode = verificationMode,
+                recordRazorpayGatewayLog = true,
+                notifyCaptainOnlineCredit = true,
+                liveOpsSettings = liveOpsSettings
+            )
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     // ---- 4. LOCAL PARCEL / MEDICINE DELIVERY (parcel_deliveries/{id}) ----
 
     private fun DataSnapshot.toParcelOrder(): ParcelDeliveryOrder? {
@@ -537,6 +822,10 @@ class SawariExtensionRepository(
             baseFareDeductedInr = lng("baseFareDeductedInr", 0L).coerceAtLeast(0L),
             walletSettledAt = lng("walletSettledAt", 0L).coerceAtLeast(0L),
             deliveryOtp = str("deliveryOtp"),
+            pickupParcelPhotoBase64 = str("pickupParcelPhotoBase64"),
+            pickupParcelPhotoAt = lng("pickupParcelPhotoAt", 0L).coerceAtLeast(0L),
+            dropParcelPhotoBase64 = str("dropParcelPhotoBase64"),
+            dropParcelPhotoAt = lng("dropParcelPhotoAt", 0L).coerceAtLeast(0L),
             status = str("status", ServiceBookingStatus.OPEN.wireValue),
             captainUid = str("captainUid"),
             captainName = str("captainName"),
@@ -550,6 +839,14 @@ class SawariExtensionRepository(
                     else -> null
                 }
             },
+            paymentMethod = str("paymentMethod"),
+            onlinePaidAmount = lng("onlinePaidAmount", 0L).coerceAtLeast(0L),
+            onlinePaymentId = str("onlinePaymentId"),
+            onlinePaymentGateway = str("onlinePaymentGateway"),
+            captainOnlineCreditInr = lng("captainOnlineCreditInr", 0L).coerceAtLeast(0L),
+            captainCashDebitInr = lng("captainCashDebitInr", 0L).coerceAtLeast(0L),
+            captainWalletDeltaInr = lng("captainWalletDeltaInr", 0L),
+            sawariCommissionInr = lng("sawariCommissionInr", 0L).coerceAtLeast(0L),
             createdAt = lng("createdAt", 0L),
             updatedAt = lng("updatedAt", 0L)
         )
@@ -653,6 +950,10 @@ class SawariExtensionRepository(
                     "baseFareDeductedInr" to 0L,
                     "walletSettledAt" to 0L,
                     "deliveryOtp" to "",
+                    "pickupParcelPhotoBase64" to "",
+                    "pickupParcelPhotoAt" to 0L,
+                    "dropParcelPhotoBase64" to "",
+                    "dropParcelPhotoAt" to 0L,
                     "status" to ServiceBookingStatus.OPEN.wireValue,
                     "captainUid" to "",
                     "captainName" to "",
@@ -726,10 +1027,15 @@ class SawariExtensionRepository(
 
     suspend fun captainVerifyParcelOtpAndMarkPickedUp(
         orderId: String,
-        enteredOtp: String
+        enteredOtp: String,
+        pickupPhotoBase64: String
     ): Result<Unit> {
         return try {
             require(orderId.isNotBlank()) { "Parcel order ID missing." }
+            val cleanPhoto = pickupPhotoBase64.trim()
+            require(cleanPhoto.isNotBlank()) {
+                "Please capture a live Pickup photo of the parcel first."
+            }
             val orderSnap = fetchSingleValue(rtdb.getReference("parcel_deliveries").child(orderId))
                 ?: throw IllegalStateException("Parcel order not found.")
             val status = orderSnap.child("status").getValue(String::class.java).orEmpty()
@@ -744,6 +1050,8 @@ class SawariExtensionRepository(
             val senderUid = orderSnap.child("senderUid").getValue(String::class.java).orEmpty().trim()
             val updates = mutableMapOf<String, Any?>(
                 "parcel_deliveries/$orderId/status" to ServiceBookingStatus.PICKED_UP.wireValue,
+                "parcel_deliveries/$orderId/pickupParcelPhotoBase64" to cleanPhoto,
+                "parcel_deliveries/$orderId/pickupParcelPhotoAt" to ServerValue.TIMESTAMP,
                 "parcel_deliveries/$orderId/pickedUpAt" to ServerValue.TIMESTAMP,
                 "parcel_deliveries/$orderId/updatedAt" to ServerValue.TIMESTAMP
             )
@@ -751,7 +1059,7 @@ class SawariExtensionRepository(
                 updates["pushNotifications/users/$senderUid/parcel_picked_$orderId"] = mapOf(
                     "type" to "parcel_picked_up",
                     "title" to "Parcel Picked Up • In Progress",
-                    "body" to "Captain has verified your OTP and picked up the parcel.",
+                    "body" to "Captain has captured the pickup photo, verified your OTP, and started delivery.",
                     "channelId" to NOTIFICATION_CHANNEL_GENERAL,
                     "orderId" to orderId,
                     "createdAt" to ServerValue.TIMESTAMP
@@ -785,13 +1093,35 @@ class SawariExtensionRepository(
     suspend fun captainCompleteParcelDeliveryWithCash(
         orderId: String,
         captainUid: String,
+        dropPhotoBase64: String,
+        parcelSettings: ParcelSettingsConfig = ParcelSettingsConfig()
+    ): Result<ParcelDeliveryCompletionResult> = captainCompleteParcelDelivery(
+        orderId = orderId,
+        captainUid = captainUid,
+        dropPhotoBase64 = dropPhotoBase64,
+        isOnlineQrPayment = false,
+        parcelSettings = parcelSettings
+    )
+
+    suspend fun captainCompleteParcelDelivery(
+        orderId: String,
+        captainUid: String,
+        dropPhotoBase64: String,
+        isOnlineQrPayment: Boolean = false,
         parcelSettings: ParcelSettingsConfig = ParcelSettingsConfig()
     ): Result<ParcelDeliveryCompletionResult> {
         return try {
             require(orderId.isNotBlank()) { "Parcel order ID missing." }
             require(captainUid.isNotBlank()) { "Captain ID missing." }
+            val cleanDropPhoto = dropPhotoBase64.trim()
+            require(cleanDropPhoto.isNotBlank()) {
+                "Please capture a live Drop / Delivery photo of the parcel before completing."
+            }
 
+            val liveOpsSettings = fetchLiveOperationsSettings()
+            val qrPaymentId = if (isOnlineQrPayment) "SAWARI_QR_PARCEL_${System.currentTimeMillis()}" else ""
             val orderRef = rtdb.getReference("parcel_deliveries").child(orderId)
+
             val committedSnapshot: DataSnapshot = suspendCancellableCoroutine { cont ->
                 orderRef.runTransaction(object : Transaction.Handler {
                     override fun doTransaction(currentData: MutableData): Transaction.Result {
@@ -813,23 +1143,40 @@ class SawariExtensionRepository(
                         }
 
                         val totalFare = ((currentData.child("fareInr").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
-                        val storedBaseFare = ((currentData.child("baseFareInr").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
-                        val vehicleRaw = currentData.child("vehicleType").getValue(String::class.java).orEmpty()
-                        val resolvedBaseFare = if (storedBaseFare > 0L) {
-                            storedBaseFare
-                        } else {
-                            parcelSettings.configFor(ParcelVehicleType.fromRaw(vehicleRaw)).baseFareInr
+                        val existingOnline = ((currentData.child("onlinePaidAmount").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        val existingGateway = currentData.child("onlinePaymentGateway").getValue(String::class.java).orEmpty()
+                        val effectiveOnline = existingOnline > 0L || isOnlineQrPayment
+                        val resolvedGateway = when {
+                            existingGateway.isNotBlank() -> existingGateway
+                            isOnlineQrPayment -> "SAWARI_QR"
+                            else -> ""
                         }
-                        val settlement = calculateParcelCashSettlement(
-                            totalFareInr = totalFare,
-                            baseFareInr = resolvedBaseFare
+
+                        val breakdown = calculateServiceOrderSettlement(
+                            fareInr = totalFare,
+                            isOnlinePayment = effectiveOnline,
+                            operationsSettings = liveOpsSettings,
+                            paymentGateway = resolvedGateway
                         )
 
                         currentData.child("status").value = ServiceBookingStatus.DELIVERED.wireValue
-                        currentData.child("cashCollected").value = true
-                        currentData.child("baseFareInr").value = settlement.platformBaseFareDebitInr
-                        currentData.child("captainEarningInr").value = settlement.captainPerKmEarningInr
-                        currentData.child("baseFareDeductedInr").value = settlement.platformBaseFareDebitInr
+                        currentData.child("cashCollected").value = !effectiveOnline
+                        currentData.child("paymentMethod").value = breakdown.paymentMethodWire
+                        if (effectiveOnline) {
+                            currentData.child("onlinePaidAmount").value = if (existingOnline > 0L) existingOnline else totalFare
+                            if (currentData.child("onlinePaymentId").getValue(String::class.java).isNullOrBlank() && qrPaymentId.isNotBlank()) {
+                                currentData.child("onlinePaymentId").value = qrPaymentId
+                            }
+                            currentData.child("onlinePaymentGateway").value = breakdown.paymentGateway
+                        }
+                        currentData.child("dropParcelPhotoBase64").value = cleanDropPhoto
+                        currentData.child("dropParcelPhotoAt").value = ServerValue.TIMESTAMP
+                        currentData.child("captainEarningInr").value = breakdown.captainNetEarningInr
+                        currentData.child("baseFareDeductedInr").value = breakdown.captainCashDebitInr
+                        currentData.child("captainOnlineCreditInr").value = breakdown.captainOnlineCreditInr
+                        currentData.child("captainCashDebitInr").value = breakdown.captainCashDebitInr
+                        currentData.child("captainWalletDeltaInr").value = breakdown.captainWalletDeltaInr
+                        currentData.child("sawariCommissionInr").value = breakdown.sawariDeductionInr
                         currentData.child("walletSettledAt").value = ServerValue.TIMESTAMP
                         currentData.child("deliveredAt").value = ServerValue.TIMESTAMP
                         currentData.child("updatedAt").value = ServerValue.TIMESTAMP
@@ -851,92 +1198,124 @@ class SawariExtensionRepository(
 
             val committedOrder = committedSnapshot.toParcelOrder()
                 ?: return Result.failure(IllegalStateException("Could not verify delivered parcel details."))
-            val settlement = calculateParcelCashSettlement(
+
+            val outcome = applyCaptainServiceWalletSettlement(
+                serviceKind = ServiceOrderKind.PARCEL,
+                orderId = orderId,
+                captainUid = captainUid,
+                captainName = committedOrder.captainName,
+                customerUid = committedOrder.senderUid,
+                customerName = committedOrder.senderName,
                 totalFareInr = committedOrder.fareInr,
-                baseFareInr = committedOrder.effectiveBaseFareInr(parcelSettings)
+                isOnlinePayment = committedOrder.isPaidOnline,
+                paymentGateway = committedOrder.onlinePaymentGateway,
+                paymentId = committedOrder.onlinePaymentId.ifBlank { qrPaymentId },
+                recordSawariQrLog = isOnlineQrPayment && committedOrder.onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true),
+                liveOpsSettings = liveOpsSettings
             )
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
-            val liveOpsSnap = runCatching {
-                rtdb.getReference("appConfig").child("operationsSettings").get().await()
-            }.getOrNull()
-            val rawMaxNeg = liveOpsSnap?.lng("captainWalletMaxNegativeLimitInr", DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR)
-                ?: DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
-            val maxNegativeLimitInr = if (rawMaxNeg > 0L) -rawMaxNeg else rawMaxNeg
+    /**
+     * Records a User's online Razorpay payment for an active Parcel order.
+     * Preserves mandatory Drop Photo proof: once paid, Captain sees "Paid Online (Razorpay)"
+     * and upon capturing the Drop Photo, Captain's wallet is automatically credited.
+     */
+    suspend fun recordParcelOnlineRazorpayPayment(
+        orderId: String,
+        user: SawariUser,
+        amountInr: Long,
+        razorpayPaymentId: String,
+        razorpayOrderId: String,
+        verificationMode: String
+    ): Result<Unit> {
+        return try {
+            val cleanPaymentId = razorpayPaymentId.trim()
+            require(orderId.isNotBlank() && cleanPaymentId.isNotBlank()) { "Parcel ID & Razorpay Payment ID required." }
+            require(amountInr > 0L) { "Online payment amount must be positive." }
 
-            val capSnap = runCatching {
-                rtdb.getReference("captains").child(captainUid).get().await()
-            }.getOrNull()
-            val prevWalletBalance = capSnap?.lng("promoWalletBalance", 0L) ?: 0L
-            val wasOnline = capSnap?.bool("onlineActive", false) ?: false
-            val projectedBalance = prevWalletBalance + settlement.captainNetWalletDeltaInr
-            var autoOffDutyTriggered = false
-
-            if (settlement.platformBaseFareDebitInr > 0L) {
-                val updates = mutableMapOf<String, Any?>()
-                updates["captains/$captainUid/promoWalletBalance"] =
-                    ServerValue.increment(settlement.captainNetWalletDeltaInr)
-                updates["captains/$captainUid/updatedAt"] = ServerValue.TIMESTAMP
-
-                val txKey = "parcel_base_fare_$orderId"
-                updates["captains/$captainUid/promoTransactions/$txKey"] = mapOf(
-                    "type" to "PARCEL_BASE_FARE_DEDUCTION",
-                    "direction" to "DEBIT",
-                    "amount" to settlement.platformBaseFareDebitInr,
-                    "description" to "Parcel Base Fare Deducted (Cash ₹${settlement.totalCashCollectedInr} collected • Your km earning ₹${settlement.captainPerKmEarningInr}) • Parcel #${orderId.takeLast(6)}",
-                    "referenceId" to orderId,
-                    "status" to "completed",
-                    "createdAt" to ServerValue.TIMESTAMP
-                )
-
-                updates["appStats/platformFeeStats/totalCollectedInr"] =
-                    ServerValue.increment(settlement.platformBaseFareDebitInr)
-                updates["appStats/platformFeeStats/totalParcelsCount"] = ServerValue.increment(1L)
-                updates["appStats/platformFeeStats/updatedAt"] = ServerValue.TIMESTAMP
-
-                updates["platformFeeLogs/parcel_$orderId"] = mapOf(
-                    "orderId" to orderId,
-                    "rideId" to orderId,
-                    "serviceType" to "PARCEL",
-                    "captainUid" to captainUid,
-                    "captainName" to committedOrder.captainName,
-                    "passengerUid" to committedOrder.senderUid,
-                    "passengerName" to committedOrder.senderName,
-                    "platformFeeInr" to settlement.platformBaseFareDebitInr,
-                    "captainBaseEarningInr" to settlement.captainPerKmEarningInr,
-                    "totalFareInr" to settlement.totalCashCollectedInr,
-                    "paymentMethod" to "CASH",
-                    "createdAt" to ServerValue.TIMESTAMP
-                )
-
-                if (wasOnline && shouldAutoOffDutyAfterSettlement(projectedBalance, maxNegativeLimitInr)) {
-                    autoOffDutyTriggered = true
-                    updates["captains/$captainUid/onlineActive"] = false
-                    updates["active_captains/$captainUid"] = null
-                    updates["pushNotifications/captains/$captainUid/auto_offduty_parcel_$orderId"] = mapOf(
-                        "type" to "auto_off_duty",
-                        "title" to "Auto Off-Duty: Wallet Limit Reached",
-                        "body" to "Wallet balance (${formatSignedInr(projectedBalance)}) dropped below ${formatSignedInr(maxNegativeLimitInr)} after parcel base fare deduction. Top up to ₹0 or positive to go On-Duty again.",
-                        "channelId" to NOTIFICATION_CHANNEL_GENERAL,
-                        "rideId" to orderId,
-                        "read" to false,
-                        "createdAt" to ServerValue.TIMESTAMP
-                    )
-                }
-
-                rootRef.updateChildren(updates).await()
+            val paymentKey = SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
+            val existingPayment = rtdb.getReference("razorpayPayments").child(paymentKey).get().await()
+            if (existingPayment.exists()) {
+                return Result.failure(IllegalStateException("This Razorpay payment ($cleanPaymentId) was already recorded."))
             }
 
-            Result.success(
-                ParcelDeliveryCompletionResult(
-                    orderId = orderId,
-                    cashCollectedInr = settlement.totalCashCollectedInr,
-                    baseFareDeductedInr = settlement.platformBaseFareDebitInr,
-                    captainNetEarningInr = settlement.captainPerKmEarningInr,
-                    autoOffDutyTriggered = autoOffDutyTriggered,
-                    projectedCaptainWalletBalanceInr = projectedBalance,
-                    maxNegativeLimitInr = maxNegativeLimitInr
-                )
+            val orderRef = rtdb.getReference("parcel_deliveries").child(orderId)
+            val committedSnap: DataSnapshot = suspendCancellableCoroutine { cont ->
+                orderRef.runTransaction(object : Transaction.Handler {
+                    override fun doTransaction(currentData: MutableData): Transaction.Result {
+                        val senderUid = currentData.child("senderUid").getValue(String::class.java).orEmpty()
+                        val assignedCap = currentData.child("captainUid").getValue(String::class.java).orEmpty()
+                        val status = currentData.child("status").getValue(String::class.java).orEmpty()
+                        val existingOnline = ((currentData.child("onlinePaidAmount").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        if (senderUid != user.userId || assignedCap.isBlank() || existingOnline > 0L) {
+                            return Transaction.abort()
+                        }
+                        if (status != ServiceBookingStatus.ACCEPTED.wireValue &&
+                            status != ServiceBookingStatus.PICKED_UP.wireValue
+                        ) {
+                            return Transaction.abort()
+                        }
+                        currentData.child("paymentMethod").value = "ONLINE_GATEWAY"
+                        currentData.child("onlinePaidAmount").value = amountInr
+                        currentData.child("onlinePaymentId").value = cleanPaymentId
+                        currentData.child("onlinePaymentGateway").value = "RAZORPAY"
+                        currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                        return Transaction.success(currentData)
+                    }
+
+                    override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                        if (!cont.isActive) return
+                        when {
+                            error != null -> cont.resumeWithException(error.toException())
+                            !committed || snapshot == null -> cont.resumeWithException(
+                                IllegalStateException("Parcel is already paid online or not yet assigned to a Captain.")
+                            )
+                            else -> cont.resume(snapshot)
+                        }
+                    }
+                })
+            }
+
+            val order = committedSnap.toParcelOrder()
+                ?: return Result.failure(IllegalStateException("Could not verify parcel payment update."))
+
+            val updates = mutableMapOf<String, Any?>()
+            updates["razorpayPayments/$paymentKey"] = mapOf(
+                "paymentId" to cleanPaymentId,
+                "orderId" to razorpayOrderId.trim(),
+                "gateway" to "RAZORPAY",
+                "purpose" to ServiceOrderKind.PARCEL.razorpayPurposeTag,
+                "referenceId" to orderId,
+                "serviceType" to "PARCEL",
+                "payerRole" to "USER",
+                "payerUid" to user.userId,
+                "payerName" to user.name.ifBlank { order.senderName },
+                "captainUid" to order.captainUid,
+                "captainName" to order.captainName,
+                "amountInr" to amountInr,
+                "verificationMode" to verificationMode,
+                "status" to "captured",
+                "createdAt" to ServerValue.TIMESTAMP
             )
+            if (order.captainUid.isNotBlank()) {
+                updates["pushNotifications/captains/${order.captainUid}/parcel_online_paid_$orderId"] = mapOf(
+                    "type" to "parcel_online_paid",
+                    "title" to "Parcel Paid Online (₹$amountInr)",
+                    "body" to "${user.name.ifBlank { "Sender" }} paid ₹$amountInr online via Razorpay. Do NOT collect cash — take Drop Photo at delivery to credit your wallet!",
+                    "channelId" to NOTIFICATION_CHANNEL_GENERAL,
+                    "rideId" to orderId,
+                    "read" to false,
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            }
+            rootRef.updateChildren(updates).await()
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -989,6 +1368,16 @@ class SawariExtensionRepository(
             captainName = str("captainName"),
             captainPhone = str("captainPhone"),
             captainVehicle = str("captainVehicle"),
+            paymentMethod = str("paymentMethod"),
+            onlinePaidAmount = lng("onlinePaidAmount", 0L).coerceAtLeast(0L),
+            onlinePaymentId = str("onlinePaymentId"),
+            onlinePaymentGateway = str("onlinePaymentGateway"),
+            captainEarningInr = lng("captainEarningInr", 0L).coerceAtLeast(0L),
+            captainOnlineCreditInr = lng("captainOnlineCreditInr", 0L).coerceAtLeast(0L),
+            captainCashDebitInr = lng("captainCashDebitInr", 0L).coerceAtLeast(0L),
+            captainWalletDeltaInr = lng("captainWalletDeltaInr", 0L),
+            sawariCommissionInr = lng("sawariCommissionInr", 0L).coerceAtLeast(0L),
+            walletSettledAt = lng("walletSettledAt", 0L).coerceAtLeast(0L),
             createdAt = lng("createdAt", 0L),
             updatedAt = lng("updatedAt", 0L)
         )
@@ -1094,6 +1483,442 @@ class SawariExtensionRepository(
         id = bookingId,
         newStatus = ServiceBookingStatus.COMPLETED.wireValue
     )
+
+    suspend fun captainCompleteRentalOutstationWithSettlement(
+        bookingId: String,
+        captainUid: String,
+        isOnlineQrPayment: Boolean = false
+    ): Result<ParcelDeliveryCompletionResult> {
+        return try {
+            require(bookingId.isNotBlank()) { "Rental / Outstation booking ID missing." }
+            require(captainUid.isNotBlank()) { "Captain ID missing." }
+
+            val liveOpsSettings = fetchLiveOperationsSettings()
+            val qrPaymentId = if (isOnlineQrPayment) "SAWARI_QR_RENTAL_${System.currentTimeMillis()}" else ""
+            val ref = rtdb.getReference("rental_outstation_bookings").child(bookingId)
+
+            val committedSnap: DataSnapshot = suspendCancellableCoroutine { cont ->
+                ref.runTransaction(object : Transaction.Handler {
+                    override fun doTransaction(currentData: MutableData): Transaction.Result {
+                        val currentStatus = currentData.child("status").getValue(String::class.java).orEmpty()
+                        val assignedCap = currentData.child("captainUid").getValue(String::class.java).orEmpty()
+                        val alreadySettledAt = (currentData.child("walletSettledAt").value as? Number)?.toLong() ?: 0L
+                        if (assignedCap.isBlank() || assignedCap != captainUid) return Transaction.abort()
+                        if (alreadySettledAt > 0L ||
+                            currentStatus == ServiceBookingStatus.COMPLETED.wireValue ||
+                            currentStatus == ServiceBookingStatus.CANCELLED.wireValue ||
+                            currentStatus == ServiceBookingStatus.OPEN.wireValue
+                        ) {
+                            return Transaction.abort()
+                        }
+
+                        val fare = ((currentData.child("fareInr").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        val existingOnline = ((currentData.child("onlinePaidAmount").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        val existingGateway = currentData.child("onlinePaymentGateway").getValue(String::class.java).orEmpty()
+                        val effectiveOnline = existingOnline > 0L || isOnlineQrPayment
+                        val resolvedGateway = when {
+                            existingGateway.isNotBlank() -> existingGateway
+                            isOnlineQrPayment -> "SAWARI_QR"
+                            else -> ""
+                        }
+                        val breakdown = calculateServiceOrderSettlement(
+                            fareInr = fare,
+                            isOnlinePayment = effectiveOnline,
+                            operationsSettings = liveOpsSettings,
+                            paymentGateway = resolvedGateway
+                        )
+
+                        currentData.child("status").value = ServiceBookingStatus.COMPLETED.wireValue
+                        currentData.child("paymentMethod").value = breakdown.paymentMethodWire
+                        if (effectiveOnline) {
+                            currentData.child("onlinePaidAmount").value = if (existingOnline > 0L) existingOnline else fare
+                            if (currentData.child("onlinePaymentId").getValue(String::class.java).isNullOrBlank() && qrPaymentId.isNotBlank()) {
+                                currentData.child("onlinePaymentId").value = qrPaymentId
+                            }
+                            currentData.child("onlinePaymentGateway").value = breakdown.paymentGateway
+                        }
+                        currentData.child("captainEarningInr").value = breakdown.captainNetEarningInr
+                        currentData.child("captainOnlineCreditInr").value = breakdown.captainOnlineCreditInr
+                        currentData.child("captainCashDebitInr").value = breakdown.captainCashDebitInr
+                        currentData.child("captainWalletDeltaInr").value = breakdown.captainWalletDeltaInr
+                        currentData.child("sawariCommissionInr").value = breakdown.sawariDeductionInr
+                        currentData.child("walletSettledAt").value = ServerValue.TIMESTAMP
+                        currentData.child("completedAt").value = ServerValue.TIMESTAMP
+                        currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                        return Transaction.success(currentData)
+                    }
+
+                    override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                        if (!cont.isActive) return
+                        when {
+                            error != null -> cont.resumeWithException(error.toException())
+                            !committed || snapshot == null -> cont.resumeWithException(
+                                IllegalStateException("Rental / Outstation trip already completed or no longer assigned to you.")
+                            )
+                            else -> cont.resume(snapshot)
+                        }
+                    }
+                })
+            }
+
+            val booking = committedSnap.toRentalOutstationBooking()
+                ?: return Result.failure(IllegalStateException("Could not verify completed rental/outstation trip."))
+
+            val outcome = applyCaptainServiceWalletSettlement(
+                serviceKind = ServiceOrderKind.RENTAL_OUTSTATION,
+                orderId = bookingId,
+                captainUid = captainUid,
+                captainName = booking.captainName,
+                customerUid = booking.passengerUid,
+                customerName = booking.passengerName,
+                totalFareInr = booking.fareInr,
+                isOnlinePayment = booking.isPaidOnline,
+                paymentGateway = booking.onlinePaymentGateway,
+                paymentId = booking.onlinePaymentId.ifBlank { qrPaymentId },
+                recordSawariQrLog = isOnlineQrPayment && booking.onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true),
+                liveOpsSettings = liveOpsSettings
+            )
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordRentalOnlineRazorpayPaymentAndComplete(
+        bookingId: String,
+        user: SawariUser,
+        amountInr: Long,
+        razorpayPaymentId: String,
+        razorpayOrderId: String,
+        verificationMode: String
+    ): Result<ParcelDeliveryCompletionResult> {
+        return try {
+            val cleanPaymentId = razorpayPaymentId.trim()
+            require(bookingId.isNotBlank() && cleanPaymentId.isNotBlank()) { "Booking & payment ID required." }
+            require(amountInr > 0L) { "Online payment amount must be positive." }
+
+            val paymentKey = SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
+            val existingPayment = rtdb.getReference("razorpayPayments").child(paymentKey).get().await()
+            if (existingPayment.exists()) {
+                return Result.failure(IllegalStateException("This Razorpay payment ($cleanPaymentId) was already processed."))
+            }
+
+            val liveOpsSettings = fetchLiveOperationsSettings()
+            val ref = rtdb.getReference("rental_outstation_bookings").child(bookingId)
+            val committedSnap: DataSnapshot = suspendCancellableCoroutine { cont ->
+                ref.runTransaction(object : Transaction.Handler {
+                    override fun doTransaction(currentData: MutableData): Transaction.Result {
+                        val currentStatus = currentData.child("status").getValue(String::class.java).orEmpty()
+                        val passengerUid = currentData.child("passengerUid").getValue(String::class.java).orEmpty()
+                        val assignedCap = currentData.child("captainUid").getValue(String::class.java).orEmpty()
+                        val alreadySettledAt = (currentData.child("walletSettledAt").value as? Number)?.toLong() ?: 0L
+                        if (passengerUid != user.userId || assignedCap.isBlank()) return Transaction.abort()
+                        if (alreadySettledAt > 0L || currentStatus != ServiceBookingStatus.ACCEPTED.wireValue) {
+                            return Transaction.abort()
+                        }
+
+                        val fare = ((currentData.child("fareInr").value as? Number)?.toLong() ?: amountInr).coerceAtLeast(amountInr)
+                        val breakdown = calculateServiceOrderSettlement(
+                            fareInr = fare,
+                            isOnlinePayment = true,
+                            operationsSettings = liveOpsSettings,
+                            paymentGateway = "RAZORPAY"
+                        )
+
+                        currentData.child("status").value = ServiceBookingStatus.COMPLETED.wireValue
+                        currentData.child("paymentMethod").value = "ONLINE_GATEWAY"
+                        currentData.child("onlinePaidAmount").value = amountInr
+                        currentData.child("onlinePaymentId").value = cleanPaymentId
+                        currentData.child("onlinePaymentGateway").value = "RAZORPAY"
+                        currentData.child("captainEarningInr").value = breakdown.captainNetEarningInr
+                        currentData.child("captainOnlineCreditInr").value = breakdown.captainOnlineCreditInr
+                        currentData.child("captainCashDebitInr").value = 0L
+                        currentData.child("captainWalletDeltaInr").value = breakdown.captainWalletDeltaInr
+                        currentData.child("sawariCommissionInr").value = breakdown.sawariDeductionInr
+                        currentData.child("walletSettledAt").value = ServerValue.TIMESTAMP
+                        currentData.child("completedAt").value = ServerValue.TIMESTAMP
+                        currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                        return Transaction.success(currentData)
+                    }
+
+                    override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                        if (!cont.isActive) return
+                        when {
+                            error != null -> cont.resumeWithException(error.toException())
+                            !committed || snapshot == null -> cont.resumeWithException(
+                                IllegalStateException("Rental / Outstation trip must be assigned to a Captain and not already settled.")
+                            )
+                            else -> cont.resume(snapshot)
+                        }
+                    }
+                })
+            }
+
+            val booking = committedSnap.toRentalOutstationBooking()
+                ?: return Result.failure(IllegalStateException("Could not verify rental/outstation booking."))
+
+            val outcome = applyCaptainServiceWalletSettlement(
+                serviceKind = ServiceOrderKind.RENTAL_OUTSTATION,
+                orderId = bookingId,
+                captainUid = booking.captainUid,
+                captainName = booking.captainName,
+                customerUid = user.userId,
+                customerName = user.name.ifBlank { booking.passengerName },
+                totalFareInr = booking.fareInr.coerceAtLeast(amountInr),
+                isOnlinePayment = true,
+                paymentGateway = "RAZORPAY",
+                paymentId = cleanPaymentId,
+                razorpayOrderId = razorpayOrderId.trim(),
+                verificationMode = verificationMode,
+                recordRazorpayGatewayLog = true,
+                notifyCaptainOnlineCredit = true,
+                liveOpsSettings = liveOpsSettings
+            )
+            Result.success(outcome)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    // ---- SHARED UNIFIED SERVICE ORDER WALLET SETTLEMENT ENGINE ----
+
+    private suspend fun fetchLiveOperationsSettings(): OperationsSettings {
+        val snap = runCatching {
+            rtdb.getReference("appConfig").child("operationsSettings").get().await()
+        }.getOrNull() ?: return OperationsSettings()
+
+        val rawPlatformFee = snap.lng("platformFeeInr", DEFAULT_PLATFORM_FEE_INR).coerceAtLeast(0L)
+        val rawMaxNeg = snap.lng("captainWalletMaxNegativeLimitInr", DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR)
+        val maxNeg = if (rawMaxNeg > 0L) -rawMaxNeg else rawMaxNeg
+
+        val cashMode = snap.str("cashWalletDebitMode", SETTLEMENT_MODE_FLAT)
+        val cashFlat = snap.lng("cashWalletDebitFlatInr", -1L)
+        val cashPct = snap.dbl("cashWalletDebitPercent", 0.0).coerceIn(0.0, 100.0)
+
+        val onlineMode = snap.str("onlineWalletCreditMode", SETTLEMENT_MODE_FLAT)
+        val onlineFlat = snap.lng("onlinePlatformDeductionFlatInr", -1L)
+        val hasDirectCreditPct = snap.hasChild("onlineCaptainCreditPercent")
+        val onlineCreditPct = if (hasDirectCreditPct) {
+            snap.dbl("onlineCaptainCreditPercent", 100.0).coerceIn(0.0, 100.0)
+        } else if (snap.hasChild("onlineCommissionPercent")) {
+            (100.0 - snap.dbl("onlineCommissionPercent", 0.0).coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
+        } else {
+            100.0
+        }
+
+        return OperationsSettings(
+            platformFeeInr = rawPlatformFee,
+            captainWalletMaxNegativeLimitInr = maxNeg,
+            cashWalletDebitMode = cashMode,
+            cashWalletDebitFlatInr = cashFlat,
+            cashWalletDebitPercent = cashPct,
+            onlineWalletCreditMode = onlineMode,
+            onlineCaptainCreditPercent = onlineCreditPct,
+            onlinePlatformDeductionFlatInr = onlineFlat
+        )
+    }
+
+    private suspend fun applyCaptainServiceWalletSettlement(
+        serviceKind: ServiceOrderKind,
+        orderId: String,
+        captainUid: String,
+        captainName: String,
+        customerUid: String,
+        customerName: String,
+        totalFareInr: Long,
+        isOnlinePayment: Boolean,
+        paymentGateway: String,
+        paymentId: String,
+        razorpayOrderId: String = "",
+        verificationMode: String = "CLIENT_CHECKOUT",
+        recordSawariQrLog: Boolean = false,
+        recordRazorpayGatewayLog: Boolean = false,
+        notifyCaptainOnlineCredit: Boolean = false,
+        liveOpsSettings: OperationsSettings
+    ): ParcelDeliveryCompletionResult {
+        val breakdown = calculateServiceOrderSettlement(
+            fareInr = totalFareInr,
+            isOnlinePayment = isOnlinePayment,
+            operationsSettings = liveOpsSettings,
+            paymentGateway = paymentGateway
+        )
+        val maxNegativeLimitInr = liveOpsSettings.effectiveMaxNegativeLimitInr
+
+        val capSnap = runCatching {
+            rtdb.getReference("captains").child(captainUid).get().await()
+        }.getOrNull()
+        val prevWalletBalance = capSnap?.lng("promoWalletBalance", 0L) ?: 0L
+        val wasOnline = capSnap?.bool("onlineActive", false) ?: false
+        val projectedBalance = prevWalletBalance + breakdown.captainWalletDeltaInr
+        var autoOffDutyTriggered = false
+
+        val updates = mutableMapOf<String, Any?>()
+        if (breakdown.captainWalletDeltaInr != 0L) {
+            updates["captains/$captainUid/promoWalletBalance"] =
+                ServerValue.increment(breakdown.captainWalletDeltaInr)
+            updates["captains/$captainUid/updatedAt"] = ServerValue.TIMESTAMP
+        }
+
+        val txPrefix = serviceKind.feeLogPrefix
+        if (isOnlinePayment) {
+            if (breakdown.captainOnlineCreditInr > 0L) {
+                val gwLabel = if (breakdown.paymentGateway.equals("SAWARI_QR", ignoreCase = true)) "Sawari QR" else "Razorpay"
+                updates["captains/$captainUid/promoTransactions/${txPrefix}_online_credit_$orderId"] = mapOf(
+                    "type" to "${txPrefix.uppercase()}_ONLINE_CREDIT",
+                    "direction" to "CREDIT",
+                    "amount" to breakdown.captainOnlineCreditInr,
+                    "description" to "${serviceKind.displayName} Online Credit ($gwLabel ₹${breakdown.totalFareInr} • Sawari Cut ₹${breakdown.sawariDeductionInr}) • #${orderId.takeLast(6)}",
+                    "referenceId" to orderId,
+                    "status" to "completed",
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            }
+            if (recordSawariQrLog) {
+                val qrKey = "sawari_qr_${txPrefix}_$orderId"
+                updates["razorpayPayments/$qrKey"] = mapOf(
+                    "paymentId" to paymentId.ifBlank { qrKey },
+                    "orderId" to "",
+                    "gateway" to "SAWARI_QR",
+                    "purpose" to serviceKind.razorpayPurposeTag,
+                    "referenceId" to orderId,
+                    "serviceType" to serviceKind.name,
+                    "payerRole" to "USER",
+                    "payerUid" to customerUid,
+                    "payerName" to customerName,
+                    "captainUid" to captainUid,
+                    "captainName" to captainName,
+                    "amountInr" to breakdown.totalFareInr,
+                    "captainOnlineCreditInr" to breakdown.captainOnlineCreditInr,
+                    "sawariCommissionInr" to breakdown.sawariDeductionInr,
+                    "verificationMode" to "CAPTAIN_QR_CONFIRMED",
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            } else if (recordRazorpayGatewayLog && paymentId.isNotBlank()) {
+                val payKey = SawariRazorpayHelper.sanitizePaymentKey(paymentId)
+                updates["razorpayPayments/$payKey"] = mapOf(
+                    "paymentId" to paymentId,
+                    "orderId" to razorpayOrderId,
+                    "gateway" to "RAZORPAY",
+                    "purpose" to serviceKind.razorpayPurposeTag,
+                    "referenceId" to orderId,
+                    "serviceType" to serviceKind.name,
+                    "payerRole" to "USER",
+                    "payerUid" to customerUid,
+                    "payerName" to customerName,
+                    "captainUid" to captainUid,
+                    "captainName" to captainName,
+                    "amountInr" to breakdown.totalFareInr,
+                    "captainOnlineCreditInr" to breakdown.captainOnlineCreditInr,
+                    "sawariCommissionInr" to breakdown.sawariDeductionInr,
+                    "verificationMode" to verificationMode,
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            }
+            if (notifyCaptainOnlineCredit) {
+                updates["pushNotifications/captains/$captainUid/${txPrefix}_online_paid_$orderId"] = mapOf(
+                    "type" to "${txPrefix}_online_paid",
+                    "title" to "${serviceKind.displayName} Paid Online (+₹${breakdown.captainOnlineCreditInr})",
+                    "body" to "${customerName.ifBlank { "Customer" }} paid ₹${breakdown.totalFareInr} via Razorpay. +₹${breakdown.captainOnlineCreditInr} credited to your Captain Wallet!",
+                    "channelId" to NOTIFICATION_CHANNEL_GENERAL,
+                    "rideId" to orderId,
+                    "read" to false,
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            }
+        } else {
+            if (breakdown.captainCashDebitInr > 0L) {
+                updates["captains/$captainUid/promoTransactions/${txPrefix}_cash_debit_$orderId"] = mapOf(
+                    "type" to "${txPrefix.uppercase()}_CASH_DEBIT",
+                    "direction" to "DEBIT",
+                    "amount" to breakdown.captainCashDebitInr,
+                    "description" to "${serviceKind.displayName} Commission Deducted (Cash ₹${breakdown.totalFareInr} • Rule ${breakdown.ruleSummary} • Net ₹${breakdown.captainNetEarningInr}) • #${orderId.takeLast(6)}",
+                    "referenceId" to orderId,
+                    "status" to "completed",
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            }
+            if (wasOnline && shouldAutoOffDutyAfterSettlement(projectedBalance, maxNegativeLimitInr)) {
+                autoOffDutyTriggered = true
+                updates["captains/$captainUid/onlineActive"] = false
+                updates["active_captains/$captainUid"] = null
+                updates["pushNotifications/captains/$captainUid/auto_offduty_${txPrefix}_$orderId"] = mapOf(
+                    "type" to "auto_off_duty",
+                    "title" to "Auto Off-Duty: Wallet Limit Reached",
+                    "body" to "Wallet balance (${formatSignedInr(projectedBalance)}) dropped below ${formatSignedInr(maxNegativeLimitInr)} after ${serviceKind.displayName} settlement. Top up to go On-Duty again.",
+                    "channelId" to NOTIFICATION_CHANNEL_GENERAL,
+                    "rideId" to orderId,
+                    "read" to false,
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            }
+        }
+
+        if (breakdown.sawariDeductionInr > 0L) {
+            updates["appStats/platformFeeStats/totalCollectedInr"] =
+                ServerValue.increment(breakdown.sawariDeductionInr)
+        }
+        val counterKey = when (serviceKind) {
+            ServiceOrderKind.PARCEL -> "totalParcelsCount"
+            ServiceOrderKind.SCHEDULED_RIDE -> "totalScheduledCount"
+            ServiceOrderKind.RENTAL_OUTSTATION -> "totalRentalsCount"
+        }
+        updates["appStats/platformFeeStats/$counterKey"] = ServerValue.increment(1L)
+        updates["appStats/platformFeeStats/updatedAt"] = ServerValue.TIMESTAMP
+
+        updates["platformFeeLogs/${txPrefix}_$orderId"] = mapOf(
+            "orderId" to orderId,
+            "rideId" to orderId,
+            "serviceType" to serviceKind.name,
+            "captainUid" to captainUid,
+            "captainName" to captainName,
+            "passengerUid" to customerUid,
+            "passengerName" to customerName,
+            "platformFeeInr" to breakdown.sawariDeductionInr,
+            "sawariCommissionInr" to breakdown.sawariDeductionInr,
+            "captainBaseEarningInr" to breakdown.captainNetEarningInr,
+            "captainOnlineCreditInr" to breakdown.captainOnlineCreditInr,
+            "captainCashDebitInr" to breakdown.captainCashDebitInr,
+            "totalFareInr" to breakdown.totalFareInr,
+            "paymentMethod" to breakdown.paymentMethodWire,
+            "paymentGateway" to breakdown.paymentGateway,
+            "settlementRule" to breakdown.ruleSummary,
+            "createdAt" to ServerValue.TIMESTAMP
+        )
+
+        if (updates.isNotEmpty()) {
+            rootRef.updateChildren(updates).await()
+        }
+
+        val methodLabel = when {
+            isOnlinePayment && breakdown.paymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Sawari QR)"
+            isOnlinePayment && breakdown.paymentGateway.equals("RAZORPAY", ignoreCase = true) -> "Online (Razorpay)"
+            isOnlinePayment -> "Online Paid"
+            else -> "Cash"
+        }
+
+        return ParcelDeliveryCompletionResult(
+            orderId = orderId,
+            cashCollectedInr = if (isOnlinePayment) 0L else breakdown.totalFareInr,
+            baseFareDeductedInr = breakdown.captainCashDebitInr,
+            captainNetEarningInr = breakdown.captainNetEarningInr,
+            autoOffDutyTriggered = autoOffDutyTriggered,
+            projectedCaptainWalletBalanceInr = projectedBalance,
+            maxNegativeLimitInr = maxNegativeLimitInr,
+            serviceTitle = serviceKind.displayName,
+            totalFareInr = breakdown.totalFareInr,
+            isOnlineSettled = isOnlinePayment,
+            onlinePaidInr = if (isOnlinePayment) breakdown.totalFareInr else 0L,
+            walletCreditedInr = breakdown.captainOnlineCreditInr,
+            sawariCommissionInr = breakdown.sawariDeductionInr,
+            paymentMethodLabel = methodLabel
+        )
+    }
 
     // ---- SHARED ATOMIC CLAIM & STATUS HELPERS ----
 

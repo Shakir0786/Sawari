@@ -847,6 +847,55 @@ fun validateCaptainTopUpSubmission(
     return null
 }
 
+const val MIN_USER_WALLET_TOPUP_INR = 50L
+const val MAX_USER_WALLET_TOPUP_INR = 10_000L
+
+@Keep
+@IgnoreExtraProperties
+data class UserWalletTopUpRequest(
+    val id: String = "",
+    val userUid: String = "",
+    val userName: String = "",
+    val userPhone: String = "",
+    val amount: Long = 0L,
+    val utrNumber: String = "",
+    val screenshotBase64: String = "",
+    val paymentGateway: String = "UPI",
+    val gatewayPaymentId: String = "",
+    val status: String = "pending", // pending, approved, rejected
+    val rejectionReason: String = "",
+    val createdAt: Long = 0L,
+    val updatedAt: Long = 0L
+)
+
+/**
+ * Pure validation helper shared between UI, repository, and tests for Passenger Wallet Add Money.
+ */
+fun validateUserWalletTopUpSubmission(
+    amount: Long,
+    utrNumber: String,
+    screenshotBase64: String,
+    hasPendingRequest: Boolean
+): String? {
+    if (hasPendingRequest) {
+        return "You already have a pending Add Money request awaiting verification."
+    }
+    if (amount < MIN_USER_WALLET_TOPUP_INR) {
+        return "Minimum Add Money amount is ₹$MIN_USER_WALLET_TOPUP_INR."
+    }
+    if (amount > MAX_USER_WALLET_TOPUP_INR) {
+        return "Maximum Add Money amount per transaction is ₹$MAX_USER_WALLET_TOPUP_INR."
+    }
+    val cleanUtr = utrNumber.filter { it.isDigit() }
+    if (cleanUtr.length != 12) {
+        return "Please enter a valid 12-digit UTR / Transaction ID."
+    }
+    if (screenshotBase64.isBlank()) {
+        return "Payment screenshot is mandatory."
+    }
+    return null
+}
+
 @Keep
 @IgnoreExtraProperties
 data class SawariRide(
@@ -879,8 +928,17 @@ data class SawariRide(
     val platformFeeInr: Long = 0L,
     val captainEarningInr: Long = 0L,
     val tipInr: Long = 0L,
+    val useWallet: Boolean = false,
     val walletPaidAmount: Long = 0L,
+    val onlinePaidAmount: Long = 0L,
+    val onlinePaymentId: String = "",
+    val onlinePaymentGateway: String = "",
     val cashToPay: Long = 0L,
+    val captainWalletDeltaInr: Long = 0L,
+    val captainOnlineCreditInr: Long = 0L,
+    val captainCashDebitInr: Long = 0L,
+    val sawariCommissionInr: Long = 0L,
+    val walletDeducted: Boolean = false,
     val walletRefunded: Boolean = false,
     val emergencyEnded: Boolean = false,
     val emergencyEndReason: String = "",
@@ -916,13 +974,54 @@ data class SawariRide(
     val effectiveCaptainTotalWithTipInr: Long
         get() = effectiveCaptainEarningInr + tipInr.coerceAtLeast(0L)
 
+    val totalOnlineOrWalletPaidInr: Long
+        get() = walletPaidAmount.coerceAtLeast(0L) + onlinePaidAmount.coerceAtLeast(0L)
+
     val effectiveCashToPayInr: Long
-        get() = if (walletPaidAmount > 0L) {
-            (fareInr - walletPaidAmount).coerceAtLeast(0L)
+        get() = if (totalOnlineOrWalletPaidInr > 0L) {
+            (fareInr - totalOnlineOrWalletPaidInr).coerceAtLeast(0L)
         } else if (cashToPay > 0L) {
             cashToPay
         } else {
             fareInr.coerceAtLeast(0L)
+        }
+
+    val isOnlinePaidRide: Boolean
+        get() = effectiveCashToPayInr == 0L && totalOnlineOrWalletPaidInr > 0L
+
+    val paymentMethodDisplayLabel: String
+        get() = when {
+            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) && effectiveCashToPayInr == 0L -> "Online (Sawari QR)"
+            onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) && effectiveCashToPayInr == 0L && walletPaidAmount > 0L -> "Online + Wallet"
+            onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) && effectiveCashToPayInr == 0L -> "Online (Razorpay)"
+            paymentMethod.equals("ONLINE_GATEWAY", ignoreCase = true) -> "Online Payment"
+            paymentMethod.equals("ONLINE_AND_WALLET", ignoreCase = true) -> "Online + Wallet"
+            paymentMethod.equals("WALLET", ignoreCase = true) || (effectiveCashToPayInr == 0L && walletPaidAmount > 0L) -> "Sawari Wallet"
+            paymentMethod.equals("HYBRID", ignoreCase = true) || (effectiveCashToPayInr > 0L && totalOnlineOrWalletPaidInr > 0L) -> "Online + Cash"
+            else -> "Cash"
+        }
+
+    /**
+     * Exact net amount the Captain earned from this ride (Cash kept minus Wallet deduction,
+     * OR Online/Wallet credit into Captain Wallet + Promo credit + Tip).
+     */
+    val netSettledCaptainEarningInr: Long
+        get() {
+            val tip = tipInr.coerceAtLeast(0L)
+            val hasSettledAuditFields = captainOnlineCreditInr > 0L ||
+                captainCashDebitInr > 0L ||
+                sawariCommissionInr > 0L ||
+                captainWalletDeltaInr != 0L
+            if (hasSettledAuditFields) {
+                val baseNet = when {
+                    isOnlinePaidRide -> (captainOnlineCreditInr + discountInr).coerceAtLeast(0L)
+                    totalOnlineOrWalletPaidInr > 0L && effectiveCashToPayInr > 0L ->
+                        (effectiveCashToPayInr + captainOnlineCreditInr + discountInr - captainCashDebitInr).coerceAtLeast(0L)
+                    else -> (effectiveCashToPayInr + discountInr - captainCashDebitInr).coerceAtLeast(0L)
+                }
+                return baseNet + tip
+            }
+            return effectiveCaptainTotalWithTipInr
         }
 
     /**
@@ -1018,8 +1117,10 @@ data class DispatchRequest(
     val platformFeeInr: Long = 0L,
     val captainEarningInr: Long = 0L,
     val dispatchRadiusKm: Double = DEFAULT_AUTO_DISPATCH_RADIUS_KM,
+    val useWallet: Boolean = false,
     val walletPaidAmount: Long = 0L,
     val cashToPay: Long = 0L,
+    val walletDeducted: Boolean = false,
     val walletRefunded: Boolean = false,
     val claimedBy: String = "",
     val rejectedBy: List<String> = emptyList(),
@@ -1235,10 +1336,26 @@ enum class SawariAppTheme(
     );
 
     companion object {
+        fun fromWireValueOrNull(raw: String?): SawariAppTheme? {
+            val cleaned = raw?.trim().orEmpty()
+            if (cleaned.isBlank()) return null
+            return entries.firstOrNull { it.wireValue.equals(cleaned, ignoreCase = true) }
+        }
+
         fun fromWireValue(raw: String?): SawariAppTheme =
-            entries.firstOrNull { it.wireValue.equals(raw?.trim(), ignoreCase = true) } ?: STANDARD_LIGHT
+            fromWireValueOrNull(raw) ?: STANDARD_LIGHT
     }
 }
+
+/**
+ * Resolves the effective theme for the current device only:
+ * - If the user/captain has selected a personal theme on this device, that theme takes precedence.
+ * - Otherwise, the device follows the Admin's live global theme automatically.
+ */
+fun resolveDeviceAppTheme(
+    adminDefaultTheme: SawariAppTheme,
+    localOverrideTheme: SawariAppTheme?
+): SawariAppTheme = localOverrideTheme ?: adminDefaultTheme
 
 @Keep
 @IgnoreExtraProperties
@@ -1359,6 +1476,7 @@ data class ReferralSettings(
     val welcomeBonusValidityHours: Long = 48L,
     val userReferralBonusInr: Long = passengerRewardAmount,
     val captainReferralRewardHours: Long = 24L,
+    val appDownloadUrl: String = "",
     val updatedAt: Long = 0L
 ) {
     val effectivePassengerRewardInr: Long
@@ -1456,25 +1574,53 @@ fun validateApplyReferralCode(
     return null
 }
 
+fun resolveReferralInviteUrl(
+    referralCode: String,
+    settings: ReferralSettings,
+    packageName: String = "Sawari.com"
+): String {
+    val configured = settings.appDownloadUrl.trim()
+    if (configured.isNotBlank()) {
+        return if (configured.startsWith("http://", ignoreCase = true) ||
+            configured.startsWith("https://", ignoreCase = true)
+        ) {
+            configured
+        } else {
+            "https://$configured"
+        }
+    }
+    val cleanPkg = packageName.trim().ifBlank { "Sawari.com" }
+    val cleanCode = normalizeReferralCode(referralCode)
+    return if (cleanCode.isNotBlank()) {
+        "https://play.google.com/store/apps/details?id=$cleanPkg&referrer=$cleanCode"
+    } else {
+        "https://play.google.com/store/apps/details?id=$cleanPkg"
+    }
+}
+
 fun buildPassengerReferralShareText(
     referrerName: String,
     referralCode: String,
     settings: ReferralSettings,
-    isHindi: Boolean
+    isHindi: Boolean,
+    packageName: String = "Sawari.com"
 ): String {
     val cleanCode = formatDisplayReferralCode(referralCode)
     val sender = referrerName.trim().ifBlank { if (isHindi) "आपका दोस्त" else "Your friend" }
     val passengerBonus = settings.effectivePassengerRewardInr
+    val inviteUrl = resolveReferralInviteUrl(cleanCode, settings, packageName)
     return if (isHindi) {
         "नमस्ते! $sender आपको Sawari (बिजनौर की लोकल राइड ऐप) पर आमंत्रित कर रहे हैं।\n\n" +
             "साइन अप करते समय मेरा रेफरल कोड डालें: $cleanCode\n" +
             "• आपको ₹${settings.welcomeBonusAmount} वेलकम बोनस मिलेगा (पहली सवारी के बाद अनलॉक) और रेफरर को ₹$passengerBonus वॉलेट बोनस!\n" +
-            "• बाइक, ई-रिक्शा, ऑटो और कार तुरंत बुक करें!"
+            "• बाइक, ई-रिक्शा, ऑटो और कार तुरंत बुक करें!\n\n" +
+            "Sawari ऐप डाउनलोड करें:\n$inviteUrl"
     } else {
         "Hey! $sender invited you to ride with Sawari (Bijnor's local ride app).\n\n" +
             "Use my Referral Code during Sign Up: $cleanCode\n" +
             "• Get ₹${settings.welcomeBonusAmount} Welcome Bonus (unlocks after your 1st ride) while your friend earns ₹$passengerBonus Wallet Cash!\n" +
-            "• Book Bike, E-Rickshaw, Auto & Car rides instantly!"
+            "• Book Bike, E-Rickshaw, Auto & Car rides instantly!\n\n" +
+            "Download Sawari App:\n$inviteUrl"
     }
 }
 
@@ -1482,21 +1628,25 @@ fun buildCaptainReferralShareText(
     captainName: String,
     referralCode: String,
     settings: ReferralSettings,
-    isHindi: Boolean
+    isHindi: Boolean,
+    packageName: String = "Sawari.com"
 ): String {
     val cleanCode = formatDisplayReferralCode(referralCode)
     val sender = captainName.trim().ifBlank { if (isHindi) "सवारी कैप्टन" else "A Sawari Captain" }
     val captainBonus = settings.effectiveCaptainRewardInr
+    val inviteUrl = resolveReferralInviteUrl(cleanCode, settings, packageName)
     return if (isHindi) {
         "नमस्ते! कैप्टन $sender आपको Sawari Captain (बिजनौर) से जुड़ने के लिए आमंत्रित कर रहे हैं।\n\n" +
             "कैप्टन साइन अप के समय मेरा रेफरल कोड डालें: $cleanCode\n" +
             "• KYC अप्रूव होते ही ₹$captainBonus कैप्टन रेफरल वॉलेट बोनस इनाम!\n" +
-            "• ज़ीरो कमीशन के साथ अपनी पूरी कमाई अपने पास रखें!"
+            "• ज़ीरो कमीशन के साथ अपनी पूरी कमाई अपने पास रखें!\n\n" +
+            "Sawari ऐप डाउनलोड करें:\n$inviteUrl"
     } else {
         "Hey! Captain $sender invited you to drive with Sawari Captain in Bijnor.\n\n" +
             "Enter my Referral Code during Captain Sign Up: $cleanCode\n" +
             "• Unlocks ₹$captainBonus Captain Wallet Referral Bonus once KYC is approved!\n" +
-            "• Keep 100% of your ride earnings with zero commission!"
+            "• Keep 100% of your ride earnings with zero commission!\n\n" +
+            "Download Sawari App:\n$inviteUrl"
     }
 }
 
@@ -1507,6 +1657,9 @@ const val DEFAULT_AUTO_DISPATCH_RADIUS_KM = 5.0
 const val MIN_AUTO_DISPATCH_RADIUS_KM = 1.0
 const val MAX_AUTO_DISPATCH_RADIUS_KM = 30.0
 const val MAX_PASSENGER_TIP_INR = 500L
+const val SETTLEMENT_MODE_FLAT = "FLAT"
+const val SETTLEMENT_MODE_PERCENT = "PERCENT"
+const val SETTLEMENT_MODE_FLAT_PLUS_PERCENT = "FLAT_PLUS_PERCENT"
 
 @Keep
 @IgnoreExtraProperties
@@ -1516,6 +1669,18 @@ data class OperationsSettings(
     val platformFeeInr: Long = DEFAULT_PLATFORM_FEE_INR,
     val captainWalletMaxNegativeLimitInr: Long = DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR,
     val autoDispatchRadiusKm: Double = DEFAULT_AUTO_DISPATCH_RADIUS_KM,
+    // Admin-configurable Cash ride wallet deduction (User pays Cash -> deducted from Captain Wallet)
+    val cashWalletDebitMode: String = SETTLEMENT_MODE_FLAT,
+    val cashWalletDebitFlatInr: Long = -1L,
+    val cashWalletDebitPercent: Double = 0.0,
+    // Admin-configurable Online ride wallet credit (User pays Online -> paid to Sawari, credited to Captain Wallet)
+    val onlineWalletCreditMode: String = SETTLEMENT_MODE_FLAT,
+    val onlinePlatformDeductionFlatInr: Long = -1L,
+    val onlineCaptainCreditPercent: Double = 100.0,
+    // Admin-configurable public Razorpay Checkout Key ID (rzp_test_... / rzp_live_... — NEVER key secret!)
+    val razorpayKeyId: String = "",
+    // Optional public HTTPS backend URL for Razorpay order creation & HMAC verification
+    val razorpayBackendUrl: String = "",
     val updatedAt: Long = 0L
 ) {
     val effectivePlatformFeeInr: Long
@@ -1531,6 +1696,114 @@ data class OperationsSettings(
 
     val effectiveDispatchRadiusKm: Double
         get() = autoDispatchRadiusKm.coerceIn(MIN_AUTO_DISPATCH_RADIUS_KM, MAX_AUTO_DISPATCH_RADIUS_KM)
+
+    val effectiveCashWalletDebitMode: String
+        get() = when {
+            cashWalletDebitMode.equals(SETTLEMENT_MODE_FLAT_PLUS_PERCENT, ignoreCase = true) -> SETTLEMENT_MODE_FLAT_PLUS_PERCENT
+            cashWalletDebitMode.equals(SETTLEMENT_MODE_PERCENT, ignoreCase = true) -> SETTLEMENT_MODE_PERCENT
+            else -> SETTLEMENT_MODE_FLAT
+        }
+
+    val effectiveOnlineWalletCreditMode: String
+        get() = when {
+            onlineWalletCreditMode.equals(SETTLEMENT_MODE_FLAT_PLUS_PERCENT, ignoreCase = true) -> SETTLEMENT_MODE_FLAT_PLUS_PERCENT
+            onlineWalletCreditMode.equals(SETTLEMENT_MODE_PERCENT, ignoreCase = true) -> SETTLEMENT_MODE_PERCENT
+            else -> SETTLEMENT_MODE_FLAT
+        }
+
+    val hasCustomSettlementRules: Boolean
+        get() = effectiveCashWalletDebitMode != SETTLEMENT_MODE_FLAT ||
+            cashWalletDebitFlatInr >= 0L ||
+            effectiveOnlineWalletCreditMode != SETTLEMENT_MODE_FLAT ||
+            onlinePlatformDeductionFlatInr >= 0L
+
+    /** Amount (in ₹) deducted from Captain's Wallet when the User pays Cash directly to the Captain. */
+    fun resolveCashRideWalletDebitInr(
+        cashAmountInr: Long,
+        fallbackPlatformFeeInr: Long = effectivePlatformFeeInr
+    ): Long {
+        val safeCash = cashAmountInr.coerceAtLeast(0L)
+        if (safeCash == 0L) return 0L
+        return when (effectiveCashWalletDebitMode) {
+            SETTLEMENT_MODE_FLAT_PLUS_PERCENT -> {
+                val flatDebit = (if (cashWalletDebitFlatInr >= 0L) cashWalletDebitFlatInr else fallbackPlatformFeeInr).coerceAtLeast(0L)
+                val percentDebit = kotlin.math.round(safeCash * cashWalletDebitPercent.coerceIn(0.0, 100.0) / 100.0)
+                    .toLong()
+                    .coerceAtLeast(0L)
+                (flatDebit + percentDebit).coerceIn(0L, safeCash)
+            }
+            SETTLEMENT_MODE_PERCENT -> {
+                kotlin.math.round(safeCash * cashWalletDebitPercent.coerceIn(0.0, 100.0) / 100.0)
+                    .toLong()
+                    .coerceIn(0L, safeCash)
+            }
+            else -> {
+                val flatDebit = if (cashWalletDebitFlatInr >= 0L) cashWalletDebitFlatInr else fallbackPlatformFeeInr
+                flatDebit.coerceAtLeast(0L)
+            }
+        }
+    }
+
+    /** Amount (in ₹) credited into Captain's Wallet when the User pays Online (QR / Razorpay / Sawari Wallet). */
+    fun resolveOnlineRideCaptainCreditInr(
+        onlinePaidAmountInr: Long,
+        fallbackPlatformFeeInr: Long = effectivePlatformFeeInr
+    ): Long {
+        val safeOnline = onlinePaidAmountInr.coerceAtLeast(0L)
+        if (safeOnline == 0L) return 0L
+        return when (effectiveOnlineWalletCreditMode) {
+            SETTLEMENT_MODE_FLAT_PLUS_PERCENT -> {
+                val flatCut = (if (onlinePlatformDeductionFlatInr >= 0L) onlinePlatformDeductionFlatInr else fallbackPlatformFeeInr).coerceAtLeast(0L)
+                val commissionPct = (100.0 - onlineCaptainCreditPercent.coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
+                val percentCut = kotlin.math.round(safeOnline * commissionPct / 100.0)
+                    .toLong()
+                    .coerceAtLeast(0L)
+                val totalSawariCut = (flatCut + percentCut).coerceIn(0L, safeOnline)
+                (safeOnline - totalSawariCut).coerceAtLeast(0L)
+            }
+            SETTLEMENT_MODE_PERCENT -> {
+                kotlin.math.round(safeOnline * onlineCaptainCreditPercent.coerceIn(0.0, 100.0) / 100.0)
+                    .toLong()
+                    .coerceIn(0L, safeOnline)
+            }
+            else -> {
+                val flatCut = if (onlinePlatformDeductionFlatInr >= 0L) onlinePlatformDeductionFlatInr else fallbackPlatformFeeInr
+                (safeOnline - flatCut.coerceAtLeast(0L)).coerceAtLeast(0L)
+            }
+        }
+    }
+
+    private fun formatPercentLabel(pct: Double): String {
+        val clamped = pct.coerceIn(0.0, 100.0)
+        return if (clamped % 1.0 == 0.0) "${clamped.toLong()}%" else "$clamped%"
+    }
+
+    fun cashDebitSummaryLabel(fallbackPlatformFeeInr: Long = effectivePlatformFeeInr): String =
+        when (effectiveCashWalletDebitMode) {
+            SETTLEMENT_MODE_FLAT_PLUS_PERCENT -> {
+                val flat = (if (cashWalletDebitFlatInr >= 0L) cashWalletDebitFlatInr else fallbackPlatformFeeInr).coerceAtLeast(0L)
+                "₹$flat + ${formatPercentLabel(cashWalletDebitPercent)}"
+            }
+            SETTLEMENT_MODE_PERCENT -> formatPercentLabel(cashWalletDebitPercent)
+            else -> {
+                val flat = if (cashWalletDebitFlatInr >= 0L) cashWalletDebitFlatInr else fallbackPlatformFeeInr
+                "₹${flat.coerceAtLeast(0L)}"
+            }
+        }
+
+    fun onlineCreditSummaryLabel(fallbackPlatformFeeInr: Long = effectivePlatformFeeInr): String =
+        when (effectiveOnlineWalletCreditMode) {
+            SETTLEMENT_MODE_FLAT_PLUS_PERCENT -> {
+                val flatCut = (if (onlinePlatformDeductionFlatInr >= 0L) onlinePlatformDeductionFlatInr else fallbackPlatformFeeInr).coerceAtLeast(0L)
+                val commissionPct = (100.0 - onlineCaptainCreditPercent.coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
+                "Fare - (₹$flatCut + ${formatPercentLabel(commissionPct)})"
+            }
+            SETTLEMENT_MODE_PERCENT -> "${formatPercentLabel(onlineCaptainCreditPercent)} of fare"
+            else -> {
+                val flatCut = if (onlinePlatformDeductionFlatInr >= 0L) onlinePlatformDeductionFlatInr else fallbackPlatformFeeInr
+                "Fare - ₹${flatCut.coerceAtLeast(0L)}"
+            }
+        }
 }
 
 @Keep
@@ -1542,14 +1815,12 @@ data class PlatformFeeStats(
 )
 
 /**
- * Pure settlement breakdown for a completed Sawari ride with Transparent Platform Fee:
- * - Captain always earns 100% of [captainBaseEarningInr] (+ waitingCharge collected directly in cash).
- * - Sawari always collects [platformFeeInr] (paid by the User on top of ride fare).
- * - On Cash rides: Captain collects full Cash (Base Fare + Platform Fee), and ONLY [platformFeeInr]
- *   is adjusted (debited) from Captain's wallet.
- * - On Online/User-Wallet rides: Full payable was deducted from User's wallet; Captain receives
- *   their full Base Fare directly into Captain Wallet while Platform Fee is logged as Sawari revenue.
- * - On Hybrid (Partial Wallet + Cash + optional Promo): net wallet delta = (discount + walletPaid) - platformFee.
+ * Pure settlement breakdown for a completed Sawari ride with Admin-configurable Cash & Online wallet rules:
+ * - On Cash rides: User pays Cash directly to Captain -> Admin-configured Cash deduction (FLAT ₹, %, or FLAT + %)
+ *   is debited from Captain's wallet.
+ * - On Online rides (QR / Razorpay / Sawari Wallet): Money goes directly to Sawari -> Admin-configured
+ *   Online credit (% of fare, Fare - FLAT ₹, or Fare - FLAT ₹ - %) is credited into Captain's wallet.
+ * - On Hybrid rides (Partial Wallet/Online + Cash + optional Promo): combines both rules atomically.
  */
 data class RideSettlementBreakdown(
     val captainBaseEarningInr: Long,
@@ -1562,7 +1833,10 @@ data class RideSettlementBreakdown(
     val walletEarningCreditInr: Long,
     val promoCreditInr: Long,
     val platformFeeDebitInr: Long,
-    val captainNetWalletDeltaInr: Long
+    val captainNetWalletDeltaInr: Long,
+    val onlinePaidInr: Long = 0L,
+    val sawariRetainedInr: Long = platformFeeInr,
+    val captainNetRideEarningInr: Long = captainBaseEarningInr
 )
 
 fun calculateRideSettlement(
@@ -1570,52 +1844,118 @@ fun calculateRideSettlement(
     platformFeeInr: Long,
     discountInr: Long,
     walletPaidInr: Long,
-    cashToCollectInr: Long
+    cashToCollectInr: Long,
+    onlinePaidInr: Long = 0L,
+    operationsSettings: OperationsSettings = OperationsSettings(platformFeeInr = platformFeeInr)
 ): RideSettlementBreakdown {
     val safeBase = baseFareInr.coerceAtLeast(0L)
     val safeFee = platformFeeInr.coerceAtLeast(0L)
     val safeDiscount = discountInr.coerceAtLeast(0L)
     val safeWalletPaid = walletPaidInr.coerceAtLeast(0L)
+    val safeOnlinePaid = onlinePaidInr.coerceAtLeast(0L)
+    val totalOnlineReceived = safeWalletPaid + safeOnlinePaid
     val safeCash = cashToCollectInr.coerceAtLeast(0L)
 
-    val isPureWallet = safeWalletPaid > 0L && safeCash == 0L
-    val isPureCash = safeWalletPaid == 0L && safeCash > 0L
+    val isPureOnline = totalOnlineReceived > 0L && safeCash == 0L
+    val isPureCash = totalOnlineReceived == 0L && safeCash > 0L
 
-    // Exact wallet delta so Captain ends up with (cashCollected + netWalletDelta) == safeBase
-    // Because cashCollected + walletPaid + discount == safeBase + safeFee
-    // => (walletPaid + discount) - safeFee == safeBase - cashCollected
-    val netDelta = (safeWalletPaid + safeDiscount) - safeFee
-
-    return if (isPureWallet && safeDiscount == 0L) {
-        // Pure Online/Wallet ride: credit Captain's full base fare directly (Platform Fee retained by Sawari)
-        val directBaseCredit = (safeWalletPaid - safeFee).coerceAtLeast(0L)
-        RideSettlementBreakdown(
-            captainBaseEarningInr = safeBase,
-            platformFeeInr = safeFee,
-            discountInr = 0L,
-            walletPaidInr = safeWalletPaid,
-            cashCollectedByCaptainInr = 0L,
-            isPureWalletRide = true,
-            isPureCashRide = false,
-            walletEarningCreditInr = directBaseCredit,
-            promoCreditInr = 0L,
-            platformFeeDebitInr = 0L,
-            captainNetWalletDeltaInr = directBaseCredit
-        )
-    } else {
-        RideSettlementBreakdown(
-            captainBaseEarningInr = safeBase,
-            platformFeeInr = safeFee,
-            discountInr = safeDiscount,
-            walletPaidInr = safeWalletPaid,
-            cashCollectedByCaptainInr = safeCash,
-            isPureWalletRide = isPureWallet,
-            isPureCashRide = isPureCash,
-            walletEarningCreditInr = safeWalletPaid,
-            promoCreditInr = safeDiscount,
-            platformFeeDebitInr = safeFee,
-            captainNetWalletDeltaInr = netDelta
-        )
+    return when {
+        isPureOnline -> {
+            // User paid Online / QR / Wallet directly to Sawari -> credit Captain Wallet per Admin Online rule
+            val captainCredit = operationsSettings.resolveOnlineRideCaptainCreditInr(
+                onlinePaidAmountInr = totalOnlineReceived,
+                fallbackPlatformFeeInr = safeFee
+            )
+            val sawariCut = (totalOnlineReceived - captainCredit).coerceAtLeast(0L)
+            RideSettlementBreakdown(
+                captainBaseEarningInr = safeBase,
+                platformFeeInr = sawariCut,
+                discountInr = safeDiscount,
+                walletPaidInr = totalOnlineReceived,
+                cashCollectedByCaptainInr = 0L,
+                isPureWalletRide = true,
+                isPureCashRide = false,
+                walletEarningCreditInr = captainCredit,
+                promoCreditInr = safeDiscount,
+                platformFeeDebitInr = 0L,
+                captainNetWalletDeltaInr = captainCredit + safeDiscount,
+                onlinePaidInr = safeOnlinePaid,
+                sawariRetainedInr = sawariCut,
+                captainNetRideEarningInr = (captainCredit + safeDiscount).coerceAtLeast(0L)
+            )
+        }
+        isPureCash -> {
+            // User paid Cash directly to Captain -> deduct Admin-configured Cash commission/fee from Captain Wallet
+            val cashDebit = operationsSettings.resolveCashRideWalletDebitInr(
+                cashAmountInr = safeCash,
+                fallbackPlatformFeeInr = safeFee
+            )
+            RideSettlementBreakdown(
+                captainBaseEarningInr = safeBase,
+                platformFeeInr = cashDebit,
+                discountInr = safeDiscount,
+                walletPaidInr = 0L,
+                cashCollectedByCaptainInr = safeCash,
+                isPureWalletRide = false,
+                isPureCashRide = true,
+                walletEarningCreditInr = 0L,
+                promoCreditInr = safeDiscount,
+                platformFeeDebitInr = cashDebit,
+                captainNetWalletDeltaInr = safeDiscount - cashDebit,
+                onlinePaidInr = 0L,
+                sawariRetainedInr = cashDebit,
+                captainNetRideEarningInr = (safeCash + safeDiscount - cashDebit).coerceAtLeast(0L)
+            )
+        }
+        !operationsSettings.hasCustomSettlementRules -> {
+            // Legacy Hybrid (Partial Wallet + Cash + optional Promo) with default platformFeeInr
+            val netDelta = (totalOnlineReceived + safeDiscount) - safeFee
+            RideSettlementBreakdown(
+                captainBaseEarningInr = safeBase,
+                platformFeeInr = safeFee,
+                discountInr = safeDiscount,
+                walletPaidInr = totalOnlineReceived,
+                cashCollectedByCaptainInr = safeCash,
+                isPureWalletRide = false,
+                isPureCashRide = false,
+                walletEarningCreditInr = totalOnlineReceived,
+                promoCreditInr = safeDiscount,
+                platformFeeDebitInr = safeFee,
+                captainNetWalletDeltaInr = netDelta,
+                onlinePaidInr = safeOnlinePaid,
+                sawariRetainedInr = safeFee,
+                captainNetRideEarningInr = (safeCash + totalOnlineReceived + safeDiscount - safeFee).coerceAtLeast(0L)
+            )
+        }
+        else -> {
+            // Custom Admin Rules Hybrid (Partial Online/Wallet + Partial Cash)
+            val onlinePartCredit = operationsSettings.resolveOnlineRideCaptainCreditInr(
+                onlinePaidAmountInr = totalOnlineReceived,
+                fallbackPlatformFeeInr = 0L
+            )
+            val onlineRetained = (totalOnlineReceived - onlinePartCredit).coerceAtLeast(0L)
+            val cashPartDebit = operationsSettings.resolveCashRideWalletDebitInr(
+                cashAmountInr = safeCash,
+                fallbackPlatformFeeInr = safeFee
+            )
+            val totalRetained = onlineRetained + cashPartDebit
+            RideSettlementBreakdown(
+                captainBaseEarningInr = safeBase,
+                platformFeeInr = totalRetained,
+                discountInr = safeDiscount,
+                walletPaidInr = totalOnlineReceived,
+                cashCollectedByCaptainInr = safeCash,
+                isPureWalletRide = false,
+                isPureCashRide = false,
+                walletEarningCreditInr = onlinePartCredit,
+                promoCreditInr = safeDiscount,
+                platformFeeDebitInr = cashPartDebit,
+                captainNetWalletDeltaInr = (onlinePartCredit + safeDiscount) - cashPartDebit,
+                onlinePaidInr = safeOnlinePaid,
+                sawariRetainedInr = totalRetained,
+                captainNetRideEarningInr = (safeCash + onlinePartCredit + safeDiscount - cashPartDebit).coerceAtLeast(0L)
+            )
+        }
     }
 }
 
@@ -1742,6 +2082,76 @@ fun calculateWalletPaymentSplit(
     return walletPaid to cashRemaining
 }
 
+data class OtpWalletDeductionPlan(
+    val shouldDeductNow: Boolean,
+    val walletPaidAmountInr: Long,
+    val cashToPayInr: Long,
+    val walletDeductedAfterOtp: Boolean
+)
+
+/**
+ * Pure helper invoked when Captain verifies the 4-digit ride start OTP.
+ * - New deferred-wallet rides (walletDeducted=false, useWallet=true or planned walletPaidAmount>0):
+ *   deducts min(liveUsableWalletBalanceInr, updatedFinalFareInr) right when OTP is verified.
+ * - Legacy pre-deducted rides (walletDeducted=true): never double-deducts; preserves already-paid wallet amount.
+ * - Cash-only rides: deducts ₹0 and keeps full updatedFinalFareInr as cashToPayInr.
+ */
+fun resolveOtpWalletDeduction(
+    updatedFinalFareInr: Long,
+    plannedWalletPaidAmountInr: Long,
+    useWallet: Boolean,
+    alreadyDeducted: Boolean,
+    liveUsableWalletBalanceInr: Long
+): OtpWalletDeductionPlan {
+    val safeFare = updatedFinalFareInr.coerceAtLeast(0L)
+    val safePlanned = plannedWalletPaidAmountInr.coerceAtLeast(0L)
+    if (alreadyDeducted) {
+        val cashRemaining = (safeFare - safePlanned).coerceAtLeast(0L)
+        return OtpWalletDeductionPlan(
+            shouldDeductNow = false,
+            walletPaidAmountInr = safePlanned,
+            cashToPayInr = cashRemaining,
+            walletDeductedAfterOtp = safePlanned > 0L
+        )
+    }
+    val wantsWallet = useWallet || safePlanned > 0L
+    if (!wantsWallet || safeFare <= 0L) {
+        return OtpWalletDeductionPlan(
+            shouldDeductNow = false,
+            walletPaidAmountInr = 0L,
+            cashToPayInr = safeFare,
+            walletDeductedAfterOtp = false
+        )
+    }
+    val (deductedNow, cashRemaining) = calculateWalletPaymentSplit(
+        payableFareInr = safeFare,
+        usableWalletBalanceInr = liveUsableWalletBalanceInr,
+        useWallet = true
+    )
+    return OtpWalletDeductionPlan(
+        shouldDeductNow = deductedNow > 0L,
+        walletPaidAmountInr = deductedNow,
+        cashToPayInr = cashRemaining,
+        walletDeductedAfterOtp = deductedNow > 0L
+    )
+}
+
+/**
+ * Returns the exact wallet refund amount on pre-OTP cancellation.
+ * Only legacy/already-deducted rides (walletDeducted=true && !walletRefunded) require a refund;
+ * deferred-wallet rides cancelled before OTP never deducted balance, so refund is strictly ₹0
+ * (avoiding unnecessary debit/refund entries in Wallet Transaction History).
+ */
+fun resolvePreOtpCancelWalletRefundInr(
+    walletPaidAmountInr: Long,
+    walletDeducted: Boolean,
+    walletRefunded: Boolean
+): Long = if (walletDeducted && !walletRefunded && walletPaidAmountInr > 0L) {
+    walletPaidAmountInr
+} else {
+    0L
+}
+
 @Keep
 @IgnoreExtraProperties
 data class RideChatMessage(
@@ -1825,7 +2235,11 @@ data class RideCompletionOutcome(
     val walletCreditedInr: Long = 0L,
     val cashToCollectInr: Long = ride.effectiveCashToPayInr,
     val platformFeeAdjustedInr: Long = ride.platformFeeInr,
+    val sawariRetainedInr: Long = platformFeeAdjustedInr,
     val captainEarningInr: Long = ride.effectiveCaptainEarningInr,
+    val captainNetRideEarningInr: Long = ride.netSettledCaptainEarningInr,
+    val isOnlineSettled: Boolean = ride.isOnlinePaidRide,
+    val paymentMethodLabel: String = ride.paymentMethodDisplayLabel,
     val autoOffDutyTriggered: Boolean = false,
     val newCaptainWalletBalance: Long = 0L,
     val maxNegativeLimitInr: Long = DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR,

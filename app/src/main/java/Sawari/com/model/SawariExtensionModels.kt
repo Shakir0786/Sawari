@@ -256,6 +256,44 @@ data class SawariFeatureConfig(
 
     val activeDemandHotspots: List<DemandHotspotConfig>
         get() = demandHotspots.filter { it.isActive }.ifEmpty { defaultBijnorDemandHotspots() }
+
+    /**
+     * Returns true if at least one of the "More Sawari Services" cards
+     * (`schedule_ride_enabled`, `parcel_booking_enabled`, or `rentals_enabled`) is enabled.
+     * When false, the UI collapses and hides both the parent layout container and section header.
+     */
+    val hasAnyMoreSawariServiceEnabled: Boolean
+        get() = scheduledRidesEnabled || parcelDeliveryEnabled || rentalsOutstationEnabled
+}
+
+/**
+ * Parses a Firebase RTDB node value (Boolean, Number, or String) into an optional Boolean flag.
+ */
+fun parseOptionalServiceFlagValue(raw: Any?): Boolean? = when (raw) {
+    is Boolean -> raw
+    is Number -> raw.toLong() != 0L
+    is String -> when (raw.trim().lowercase()) {
+        "true", "1", "yes", "on", "enabled" -> true
+        "false", "0", "no", "off", "disabled" -> false
+        else -> null
+    }
+    else -> null
+}
+
+/**
+ * Resolves a service visibility toggle from Firebase RTDB.
+ * Explicit snake_case keys (`schedule_ride_enabled`, `parcel_booking_enabled`, `rentals_enabled`)
+ * take priority over legacy/auto-seeded camelCase defaults so toggling any snake_case flag to `false`
+ * immediately hides that card in the UI.
+ */
+fun resolveServiceToggleFlag(
+    explicitSnakeCaseValues: List<Boolean?>,
+    legacyCamelCaseValues: List<Boolean?>,
+    default: Boolean = true
+): Boolean {
+    explicitSnakeCaseValues.firstOrNull { it != null }?.let { return it }
+    legacyCamelCaseValues.firstOrNull { it != null }?.let { return it }
+    return default
 }
 
 fun defaultRentalPackages(): List<RentalPackageConfig> = listOf(
@@ -526,9 +564,38 @@ data class ScheduledRideBooking(
     val assignedCaptainName: String = "",
     val assignedCaptainPhone: String = "",
     val assignedCaptainVehicle: String = "",
+    val paymentMethod: String = "",
+    val onlinePaidAmount: Long = 0L,
+    val onlinePaymentId: String = "",
+    val onlinePaymentGateway: String = "",
+    val captainEarningInr: Long = 0L,
+    val captainOnlineCreditInr: Long = 0L,
+    val captainCashDebitInr: Long = 0L,
+    val captainWalletDeltaInr: Long = 0L,
+    val sawariCommissionInr: Long = 0L,
+    val walletSettledAt: Long = 0L,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
-)
+) {
+    val isPaidOnline: Boolean
+        get() = onlinePaidAmount > 0L || paymentMethod.equals("ONLINE_GATEWAY", ignoreCase = true)
+
+    val paymentMethodDisplayLabel: String
+        get() = when {
+            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Sawari QR)"
+            onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) -> "Online (Razorpay)"
+            isPaidOnline -> "Online Paid"
+            else -> "Cash"
+        }
+
+    val netSettledCaptainEarningInr: Long
+        get() = when {
+            captainEarningInr > 0L -> captainEarningInr
+            captainOnlineCreditInr > 0L -> captainOnlineCreditInr
+            captainCashDebitInr > 0L -> (estimatedFareInr - captainCashDebitInr).coerceAtLeast(0L)
+            else -> estimatedFareInr.coerceAtLeast(0L)
+        }
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -561,17 +628,48 @@ data class ParcelDeliveryOrder(
     val baseFareDeductedInr: Long = 0L,
     val walletSettledAt: Long = 0L,
     val deliveryOtp: String = "",
+    val pickupParcelPhotoBase64: String = "",
+    val pickupParcelPhotoAt: Long = 0L,
+    val dropParcelPhotoBase64: String = "",
+    val dropParcelPhotoAt: Long = 0L,
     val status: String = ServiceBookingStatus.OPEN.wireValue,
     val captainUid: String = "",
     val captainName: String = "",
     val captainPhone: String = "",
     val captainVehicle: String = "",
     val rejectedBy: List<String> = emptyList(),
+    val paymentMethod: String = "",
+    val onlinePaidAmount: Long = 0L,
+    val onlinePaymentId: String = "",
+    val onlinePaymentGateway: String = "",
+    val captainOnlineCreditInr: Long = 0L,
+    val captainCashDebitInr: Long = 0L,
+    val captainWalletDeltaInr: Long = 0L,
+    val sawariCommissionInr: Long = 0L,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
     fun hasExactPickupPin(): Boolean = pickupLat != 0.0 && pickupLng != 0.0
     fun hasExactDropPin(): Boolean = dropLat != 0.0 && dropLng != 0.0
+
+    val isPaidOnline: Boolean
+        get() = onlinePaidAmount > 0L || paymentMethod.equals("ONLINE_GATEWAY", ignoreCase = true)
+
+    val paymentMethodDisplayLabel: String
+        get() = when {
+            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Sawari QR)"
+            onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) -> "Online (Razorpay)"
+            isPaidOnline -> "Online Paid"
+            else -> "Cash"
+        }
+
+    val netSettledCaptainEarningInr: Long
+        get() = when {
+            captainEarningInr > 0L -> captainEarningInr
+            captainOnlineCreditInr > 0L -> captainOnlineCreditInr
+            baseFareDeductedInr > 0L -> (fareInr - baseFareDeductedInr).coerceAtLeast(0L)
+            else -> fareInr.coerceAtLeast(0L)
+        }
 
     val effectiveWeightLabel: String
         get() = weightLabel.ifBlank {
@@ -633,6 +731,130 @@ fun calculateParcelCashSettlement(
     )
 }
 
+/**
+ * Validates that Captain has captured a live Pickup photo of the parcel
+ * and entered a 4-digit pickup OTP before marking the parcel picked up.
+ * Returns null if valid, or a clear user-facing error message.
+ */
+fun validateParcelPickupSubmission(
+    enteredOtp: String,
+    pickupPhotoBase64: String
+): String? {
+    if (pickupPhotoBase64.trim().isBlank()) {
+        return "Please capture a live Pickup photo of the parcel first."
+    }
+    val cleanOtp = enteredOtp.trim()
+    if (cleanOtp.length != 4 || !cleanOtp.all { it.isDigit() }) {
+        return "Please enter the valid 4-digit Pickup OTP."
+    }
+    return null
+}
+
+/**
+ * Validates that Captain has captured a live Drop / Delivery photo of the parcel
+ * before completing delivery and settling cash.
+ * Returns null if valid, or a clear user-facing error message.
+ */
+fun validateParcelDropSubmission(
+    dropPhotoBase64: String
+): String? {
+    if (dropPhotoBase64.trim().isBlank()) {
+        return "Please capture a live Drop / Delivery photo of the parcel before completing."
+    }
+    return null
+}
+
+enum class ServiceOrderKind(
+    val displayName: String,
+    val razorpayPurposeTag: String,
+    val rtdbNode: String,
+    val feeLogPrefix: String
+) {
+    PARCEL(
+        displayName = "Parcel Delivery",
+        razorpayPurposeTag = "PARCEL_ONLINE_PAYMENT",
+        rtdbNode = "parcel_deliveries",
+        feeLogPrefix = "parcel"
+    ),
+    SCHEDULED_RIDE(
+        displayName = "Scheduled Ride",
+        razorpayPurposeTag = "SCHEDULED_RIDE_ONLINE_PAYMENT",
+        rtdbNode = "scheduled_rides",
+        feeLogPrefix = "scheduled"
+    ),
+    RENTAL_OUTSTATION(
+        displayName = "Rental / Outstation",
+        razorpayPurposeTag = "RENTAL_ONLINE_PAYMENT",
+        rtdbNode = "rental_outstation_bookings",
+        feeLogPrefix = "rental"
+    )
+}
+
+/**
+ * Pure settlement breakdown for Parcel, Scheduled Ride, and Rental / Outstation orders
+ * following the Admin-configured `appConfig/operationsSettings` Cash & Online wallet rules
+ * (FLAT, PERCENT, or FLAT_PLUS_PERCENT — e.g. ₹2/₹3 platform fee + 10%/20% commission).
+ */
+data class ServiceOrderSettlementBreakdown(
+    val totalFareInr: Long,
+    val isOnlinePayment: Boolean,
+    val paymentMethodWire: String,
+    val paymentGateway: String,
+    val sawariDeductionInr: Long,
+    val captainNetEarningInr: Long,
+    val captainWalletDeltaInr: Long,
+    val captainOnlineCreditInr: Long,
+    val captainCashDebitInr: Long,
+    val ruleSummary: String
+)
+
+fun calculateServiceOrderSettlement(
+    fareInr: Long,
+    isOnlinePayment: Boolean,
+    operationsSettings: OperationsSettings = OperationsSettings(),
+    paymentGateway: String = if (isOnlinePayment) "SAWARI_QR" else "",
+    fallbackCashPlatformFeeInr: Long = operationsSettings.effectivePlatformFeeInr
+): ServiceOrderSettlementBreakdown {
+    val safeFare = fareInr.coerceAtLeast(0L)
+    return if (isOnlinePayment) {
+        val captainCredit = operationsSettings.resolveOnlineRideCaptainCreditInr(
+            onlinePaidAmountInr = safeFare,
+            fallbackPlatformFeeInr = operationsSettings.effectivePlatformFeeInr
+        )
+        val sawariCut = (safeFare - captainCredit).coerceAtLeast(0L)
+        ServiceOrderSettlementBreakdown(
+            totalFareInr = safeFare,
+            isOnlinePayment = true,
+            paymentMethodWire = "ONLINE_GATEWAY",
+            paymentGateway = paymentGateway.ifBlank { "SAWARI_QR" },
+            sawariDeductionInr = sawariCut,
+            captainNetEarningInr = captainCredit,
+            captainWalletDeltaInr = captainCredit,
+            captainOnlineCreditInr = captainCredit,
+            captainCashDebitInr = 0L,
+            ruleSummary = operationsSettings.onlineCreditSummaryLabel()
+        )
+    } else {
+        val cashDebit = operationsSettings.resolveCashRideWalletDebitInr(
+            cashAmountInr = safeFare,
+            fallbackPlatformFeeInr = fallbackCashPlatformFeeInr
+        )
+        val captainNet = (safeFare - cashDebit).coerceAtLeast(0L)
+        ServiceOrderSettlementBreakdown(
+            totalFareInr = safeFare,
+            isOnlinePayment = false,
+            paymentMethodWire = "CASH",
+            paymentGateway = "",
+            sawariDeductionInr = cashDebit,
+            captainNetEarningInr = captainNet,
+            captainWalletDeltaInr = -cashDebit,
+            captainOnlineCreditInr = 0L,
+            captainCashDebitInr = cashDebit,
+            ruleSummary = operationsSettings.cashDebitSummaryLabel(fallbackCashPlatformFeeInr)
+        )
+    }
+}
+
 data class ParcelDeliveryCompletionResult(
     val orderId: String,
     val cashCollectedInr: Long,
@@ -640,7 +862,14 @@ data class ParcelDeliveryCompletionResult(
     val captainNetEarningInr: Long,
     val autoOffDutyTriggered: Boolean = false,
     val projectedCaptainWalletBalanceInr: Long = 0L,
-    val maxNegativeLimitInr: Long = DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
+    val maxNegativeLimitInr: Long = DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR,
+    val serviceTitle: String = "Parcel Delivery",
+    val totalFareInr: Long = cashCollectedInr,
+    val isOnlineSettled: Boolean = false,
+    val onlinePaidInr: Long = 0L,
+    val walletCreditedInr: Long = 0L,
+    val sawariCommissionInr: Long = baseFareDeductedInr,
+    val paymentMethodLabel: String = "Cash"
 )
 
 /**
@@ -769,9 +998,38 @@ data class RentalOutstationBooking(
     val captainName: String = "",
     val captainPhone: String = "",
     val captainVehicle: String = "",
+    val paymentMethod: String = "",
+    val onlinePaidAmount: Long = 0L,
+    val onlinePaymentId: String = "",
+    val onlinePaymentGateway: String = "",
+    val captainEarningInr: Long = 0L,
+    val captainOnlineCreditInr: Long = 0L,
+    val captainCashDebitInr: Long = 0L,
+    val captainWalletDeltaInr: Long = 0L,
+    val sawariCommissionInr: Long = 0L,
+    val walletSettledAt: Long = 0L,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
-)
+) {
+    val isPaidOnline: Boolean
+        get() = onlinePaidAmount > 0L || paymentMethod.equals("ONLINE_GATEWAY", ignoreCase = true)
+
+    val paymentMethodDisplayLabel: String
+        get() = when {
+            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Sawari QR)"
+            onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) -> "Online (Razorpay)"
+            isPaidOnline -> "Online Paid"
+            else -> "Cash"
+        }
+
+    val netSettledCaptainEarningInr: Long
+        get() = when {
+            captainEarningInr > 0L -> captainEarningInr
+            captainOnlineCreditInr > 0L -> captainOnlineCreditInr
+            captainCashDebitInr > 0L -> (fareInr - captainCashDebitInr).coerceAtLeast(0L)
+            else -> fareInr.coerceAtLeast(0L)
+        }
+}
 
 data class CaptainDailyGoalProgress(
     val todayEarningsInr: Long,

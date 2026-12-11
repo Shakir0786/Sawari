@@ -7,6 +7,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -74,7 +75,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -85,6 +90,7 @@ import Sawari.com.geo.BijnorGeoFence
 import Sawari.com.geo.BijnorGeocodingService
 import Sawari.com.geo.BijnorRoutingService
 import Sawari.com.geo.GeoPoint
+import Sawari.com.geo.MercatorMapProjection
 import Sawari.com.geo.fetchFreshBijnorLocation
 import Sawari.com.geo.hasLocationPermission
 import Sawari.com.model.BijnorLocation
@@ -118,6 +124,7 @@ import Sawari.com.ui.theme.SawariEmeraldBright
 import Sawari.com.ui.theme.SawariEmeraldSurface
 import Sawari.com.ui.theme.SubtleDivider
 import Sawari.com.ui.theme.TextPrimary
+import Sawari.com.util.ImageCompressor
 import Sawari.com.ui.theme.TextSecondary
 import Sawari.com.ui.theme.sawariTextFieldColors
 import Sawari.com.viewmodel.PinSelectionMode
@@ -176,6 +183,7 @@ fun UserParcelDeliveryScreen(
         fareInr: Long,
         onDone: () -> Unit
     ) -> Unit,
+    onPayParcelOnline: (ParcelDeliveryOrder) -> Unit = {},
     onCancelParcelOrder: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -252,8 +260,9 @@ fun UserParcelDeliveryScreen(
 
     var instructions by remember { mutableStateOf("") }
     var hasAutoRequestedLocation by rememberSaveable { mutableStateOf(false) }
+    val dropFocusRequester = remember { FocusRequester() }
 
-    fun focusParcelMap(point: GeoPoint, zoom: Double = 15.6) {
+    fun focusParcelMap(point: GeoPoint, zoom: Double = MercatorMapProjection.DETAIL_PIN_ZOOM) {
         if (!BijnorGeoFence.isInsideBijnorBounds(point.latitude, point.longitude)) return
         focusTarget = point
         focusZoom = zoom
@@ -269,7 +278,7 @@ fun UserParcelDeliveryScreen(
         pickupPoint = gp
         pickupSuggestions = emptyList()
         onSetGpsLocation(lat, lng)
-        focusParcelMap(gp, zoom = 16.0)
+        focusParcelMap(gp, zoom = MercatorMapProjection.DETAIL_PIN_ZOOM)
 
         val provisional = BijnorGeoFence.resolveNearestAreaName(lat, lng, isPickup = true)
         suppressPickupSearchText = provisional
@@ -348,12 +357,20 @@ fun UserParcelDeliveryScreen(
             pickupSuggestions = emptyList()
             suppressPickupSearchText = tempLabel
             pickupAddress = tempLabel
+            parcelPinMode = PinSelectionMode.DROP
+            if (!isFullMapMode) {
+                scope.launch {
+                    delay(80L)
+                    runCatching { dropFocusRequester.requestFocus() }
+                }
+            }
         } else {
             dropPoint = tapped
             dropSuggestions = emptyList()
             suppressDropSearchText = tempLabel
             dropAddress = tempLabel
         }
+        focusParcelMap(tapped, zoom = MercatorMapProjection.DETAIL_PIN_ZOOM)
         scope.launch {
             val resolvedRaw = geocodingService.reverseGeocodeInsideBijnor(tapped.latitude, tapped.longitude)
             val resolved = BijnorGeoFence.sanitizeLocationLabel(
@@ -829,8 +846,14 @@ fun UserParcelDeliveryScreen(
                                                 suppressPickupSearchText = place.displayName
                                                 pickupAddress = place.displayName
                                                 pickupSuggestions = emptyList()
-                                                parcelPinMode = PinSelectionMode.PICKUP
-                                                focusParcelMap(gp, zoom = 16.2)
+                                                parcelPinMode = PinSelectionMode.DROP
+                                                focusParcelMap(gp, zoom = MercatorMapProjection.DETAIL_PIN_ZOOM)
+                                                if (!isFullMapMode) {
+                                                    scope.launch {
+                                                        delay(80L)
+                                                        runCatching { dropFocusRequester.requestFocus() }
+                                                    }
+                                                }
                                             }
                                         )
                                     }
@@ -888,10 +911,11 @@ fun UserParcelDeliveryScreen(
                                         colors = sawariTextFieldColors(focusedBorderColor = SawariAmberDark),
                                         modifier = Modifier
                                             .fillMaxWidth()
+                                            .focusRequester(dropFocusRequester)
                                             .onFocusChanged { state ->
                                                 if (state.isFocused) {
                                                     parcelPinMode = PinSelectionMode.DROP
-                                                    dropPoint?.let { focusParcelMap(it, 15.8) }
+                                                    dropPoint?.let { focusParcelMap(it, MercatorMapProjection.DETAIL_PIN_ZOOM) }
                                                 }
                                             }
                                             .testTag("parcel_drop_input")
@@ -910,7 +934,7 @@ fun UserParcelDeliveryScreen(
                                                 dropAddress = place.displayName
                                                 dropSuggestions = emptyList()
                                                 parcelPinMode = PinSelectionMode.DROP
-                                                focusParcelMap(gp, zoom = 16.2)
+                                                focusParcelMap(gp, zoom = MercatorMapProjection.DETAIL_PIN_ZOOM)
                                             }
                                         )
                                     }
@@ -1665,6 +1689,77 @@ fun UserParcelDeliveryScreen(
                                         }
                                     }
 
+                                    if (parcel.pickupParcelPhotoBase64.isNotBlank() || parcel.dropParcelPhotoBase64.isNotBlank()) {
+                                        val pickupBmp = remember(parcel.pickupParcelPhotoBase64) {
+                                            if (parcel.pickupParcelPhotoBase64.isNotBlank()) {
+                                                ImageCompressor.decodeBase64ToBitmap(parcel.pickupParcelPhotoBase64)
+                                            } else null
+                                        }
+                                        val dropBmp = remember(parcel.dropParcelPhotoBase64) {
+                                            if (parcel.dropParcelPhotoBase64.isNotBlank()) {
+                                                ImageCompressor.decodeBase64ToBitmap(parcel.dropParcelPhotoBase64)
+                                            } else null
+                                        }
+                                        if (pickupBmp != null || dropBmp != null) {
+                                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                                Text(
+                                                    text = "Parcel Proof Photos (auto-deleted after 24h • bill stays saved)",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = TextSecondary
+                                                )
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                ) {
+                                                    if (pickupBmp != null) {
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "Pickup Photo",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = SawariEmeraldBright,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            Image(
+                                                                bitmap = pickupBmp.asImageBitmap(),
+                                                                contentDescription = "Parcel Pickup Photo",
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(92.dp)
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                            )
+                                                        }
+                                                    }
+                                                    if (dropBmp != null) {
+                                                        Column(
+                                                            modifier = Modifier.weight(1f),
+                                                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                        ) {
+                                                            Text(
+                                                                text = "Drop Photo",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = SawariBlue,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            Image(
+                                                                bitmap = dropBmp.asImageBitmap(),
+                                                                contentDescription = "Parcel Drop Photo",
+                                                                contentScale = ContentScale.Crop,
+                                                                modifier = Modifier
+                                                                    .fillMaxWidth()
+                                                                    .height(92.dp)
+                                                                    .clip(RoundedCornerShape(10.dp))
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+
                                     if (parcel.captainName.isNotBlank()) {
                                         HorizontalDivider(color = GlassBorder)
                                         Row(
@@ -1704,8 +1799,45 @@ fun UserParcelDeliveryScreen(
                                         }
                                     }
 
+                                    if (parcel.isPaidOnline) {
+                                        Surface(
+                                            shape = RoundedCornerShape(10.dp),
+                                            color = SawariEmeraldSurface,
+                                            border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            Text(
+                                                text = "✓ Paid Online ₹${parcel.onlinePaidAmount.coerceAtLeast(parcel.fareInr)} (${parcel.paymentMethodDisplayLabel}) • Cash payment not required",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.Bold,
+                                                color = SawariEmeraldBright,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    } else if ((parcel.status == ServiceBookingStatus.ACCEPTED.wireValue ||
+                                            parcel.status == ServiceBookingStatus.PICKED_UP.wireValue) &&
+                                        parcel.captainUid.isNotBlank() &&
+                                        parcel.fareInr > 0L
+                                    ) {
+                                        Button(
+                                            onClick = { onPayParcelOnline(parcel) },
+                                            enabled = !isBusy,
+                                            colors = ButtonDefaults.buttonColors(containerColor = SawariEmerald),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("pay_parcel_online_${parcel.id}")
+                                        ) {
+                                            Text(
+                                                text = "Pay ₹${parcel.fareInr} Online (Razorpay / UPI)",
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+
                                     if (parcel.status == ServiceBookingStatus.OPEN.wireValue ||
-                                        parcel.status == ServiceBookingStatus.ACCEPTED.wireValue
+                                        (parcel.status == ServiceBookingStatus.ACCEPTED.wireValue && !parcel.isPaidOnline)
                                     ) {
                                         OutlinedButton(
                                             onClick = { onCancelParcelOrder(parcel.id) },

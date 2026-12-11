@@ -134,7 +134,7 @@ fun CaptainRideHistoryTabScreen(
         historyRides.filter { it.status == RideStatus.CANCELLED.wireValue }
     }
     val totalEarnedInr = remember(completedRides) {
-        completedRides.sumOf { it.effectiveCaptainTotalWithTipInr }
+        completedRides.sumOf { it.netSettledCaptainEarningInr }
     }
     val totalTipsInr = remember(completedRides) {
         completedRides.sumOf { it.tipInr.coerceAtLeast(0L) }
@@ -490,11 +490,21 @@ fun CaptainRideHistoryTabScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    CaptainHistoryBadge("Cash ₹${parcel.fareInr}", SawariBlue)
-                                    if (baseFare > 0L) {
-                                        CaptainHistoryBadge("Base Fee -₹$baseFare", SawariCoral)
+                                    if (parcel.isPaidOnline) {
+                                        CaptainHistoryBadge("${parcel.paymentMethodDisplayLabel} ₹${parcel.fareInr}", SawariBlue)
+                                        val cut = parcel.sawariCommissionInr.coerceAtLeast(0L)
+                                        if (cut > 0L) {
+                                            CaptainHistoryBadge("Sawari -₹$cut", SawariCoral)
+                                        }
+                                        val credit = parcel.captainOnlineCreditInr.takeIf { it > 0L } ?: netEarning
+                                        CaptainHistoryBadge("Wallet +₹$credit", SawariEmerald)
+                                    } else {
+                                        CaptainHistoryBadge("Cash ₹${parcel.fareInr}", SawariBlue)
+                                        if (baseFare > 0L) {
+                                            CaptainHistoryBadge("Wallet -₹$baseFare", SawariCoral)
+                                        }
+                                        CaptainHistoryBadge("Net +₹$netEarning", SawariEmerald)
                                     }
-                                    CaptainHistoryBadge("Net +₹$netEarning", SawariEmerald)
                                 }
                             }
 
@@ -768,7 +778,7 @@ fun CaptainRideHistoryTabScreen(
                                     text = if (isCancelled) {
                                         strings.cancelledStatus
                                     } else {
-                                        "+₹${ride.effectiveCaptainTotalWithTipInr} • ${strings.completedStatus}"
+                                        "+₹${ride.netSettledCaptainEarningInr} • ${strings.completedStatus}"
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = statusAccent,
@@ -820,19 +830,41 @@ fun CaptainRideHistoryTabScreen(
                             }
                         }
 
-                        // Earning Breakdown Strip
+                        // Earning & Settlement Breakdown Strip (Cash OR Online)
                         if (!isCancelled) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                CaptainHistoryBadge("Earning ₹${ride.effectiveCaptainEarningInr}", SawariEmerald)
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    CaptainHistoryBadge(
+                                        text = ride.paymentMethodDisplayLabel,
+                                        color = if (ride.isOnlinePaidRide) SawariBlue else SawariAmberDark
+                                    )
+                                    CaptainHistoryBadge(
+                                        text = "Net ₹${ride.netSettledCaptainEarningInr}",
+                                        color = SawariEmerald
+                                    )
+                                    if (ride.captainOnlineCreditInr > 0L) {
+                                        CaptainHistoryBadge(
+                                            text = "Wallet +₹${ride.captainOnlineCreditInr}",
+                                            color = SawariEmerald
+                                        )
+                                    } else if (ride.captainCashDebitInr > 0L) {
+                                        CaptainHistoryBadge(
+                                            text = "Wallet -₹${ride.captainCashDebitInr}",
+                                            color = SawariCoral
+                                        )
+                                    } else if (ride.platformFeeInr > 0L) {
+                                        CaptainHistoryBadge(
+                                            text = "Fee ₹${ride.platformFeeInr}",
+                                            color = SawariAmberDark
+                                        )
+                                    }
+                                }
                                 if (ride.tipInr > 0L) {
                                     CaptainHistoryBadge("Tip +₹${ride.tipInr}", SawariBlue)
-                                }
-                                if (ride.platformFeeInr > 0L) {
-                                    CaptainHistoryBadge("Platform ₹${ride.platformFeeInr}", SawariAmberDark)
                                 }
                             }
                         } else if (ride.cancellationReason.isNotBlank()) {

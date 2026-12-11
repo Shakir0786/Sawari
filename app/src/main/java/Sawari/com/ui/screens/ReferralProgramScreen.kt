@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
@@ -140,14 +141,16 @@ fun ReferralProgramScreen(
                 captainName = accountName,
                 referralCode = referralCode,
                 settings = referralSettings,
-                isHindi = isHindi
+                isHindi = isHindi,
+                packageName = context.packageName
             )
         } else {
             buildPassengerReferralShareText(
                 referrerName = accountName,
                 referralCode = referralCode,
                 settings = referralSettings,
-                isHindi = isHindi
+                isHindi = isHindi,
+                packageName = context.packageName
             )
         }
         val intent = Intent(Intent.ACTION_SEND).apply {
@@ -408,17 +411,45 @@ fun ReferralProgramScreen(
                         }
                     }
 
-                    Row(
+                    Column(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        Button(
+                            onClick = shareInvite,
+                            shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isCaptain) SawariEmerald else SawariAmber,
+                                contentColor = if (isCaptain) MaterialTheme.colorScheme.onSecondary else OnAmberText
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 50.dp)
+                                .testTag("referral_share_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Share,
+                                contentDescription = strings.shareInviteAction,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(8.dp))
+                            Text(
+                                text = strings.shareInviteAction,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+
                         OutlinedButton(
                             onClick = copyCode,
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
                             border = BorderStroke(1.5.dp, accentColor),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("referral_copy_code_button")
                         ) {
@@ -427,38 +458,12 @@ fun ReferralProgramScreen(
                                 contentDescription = strings.copyCodeAction,
                                 modifier = Modifier.size(18.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = strings.copyCodeAction,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-
-                        Button(
-                            onClick = shareInvite,
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isCaptain) SawariEmerald else SawariAmber,
-                                contentColor = if (isCaptain) MaterialTheme.colorScheme.onSecondary else OnAmberText
-                            ),
-                            modifier = Modifier
-                                .weight(1.25f)
-                                .defaultMinSize(minHeight = 48.dp)
-                                .testTag("referral_share_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = strings.shareInviteAction,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            Text(
-                                text = strings.shareInviteAction,
-                                fontWeight = FontWeight.ExtraBold,
-                                maxLines = 1,
-                                softWrap = false
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }

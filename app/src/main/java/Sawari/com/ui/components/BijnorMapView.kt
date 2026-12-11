@@ -43,6 +43,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
@@ -98,7 +99,7 @@ fun BijnorDistrictMapView(
     activeCaptainVehicleType: String? = null,
     activeCaptainLabel: String = "",
     cameraFocusTarget: GeoPoint? = null,
-    cameraFocusZoom: Double = 15.6,
+    cameraFocusZoom: Double = MercatorMapProjection.DETAIL_PIN_ZOOM,
     cameraFocusSeq: Int = 0
 ) {
     val density = LocalDensity.current
@@ -133,7 +134,7 @@ fun BijnorDistrictMapView(
         )
     }
 
-    // Immediate jump/focus to GPS, typed area, or selected search place
+    // Immediate zoom/focus to GPS, typed village/area, or selected search place
     LaunchedEffect(cameraFocusSeq, cameraFocusTarget, cameraFocusZoom) {
         if (cameraFocusSeq > 0 && cameraFocusSeq != lastHandledFocusSeq && cameraFocusTarget != null) {
             lastHandledFocusSeq = cameraFocusSeq
@@ -146,23 +147,30 @@ fun BijnorDistrictMapView(
                 centerLng = clamped.longitude,
                 zoom = cameraFocusZoom.coerceIn(MercatorMapProjection.MIN_ZOOM, MercatorMapProjection.MAX_ZOOM)
             )
-            // Keep focus zoom when user is interactively picking/adjusting pins
+            // Keep crisp house/street zoom when user is interactively picking/adjusting pins
             if (interactivePins) {
                 suppressNextAutoFit = true
+                if (pickupLatLng != null && dropLatLng != null) {
+                    lastFittedPairKey = "${"%.4f".format(pickupLatLng.latitude)},${"%.4f".format(pickupLatLng.longitude)}|" +
+                        "${"%.4f".format(dropLatLng.latitude)},${"%.4f".format(dropLatLng.longitude)}"
+                }
             }
         }
     }
 
-    // Fit camera bounds automatically on route tracking, or when user taps "Fit Route"
+    // Fit camera bounds automatically on live ride tracking, or when user explicitly taps "Route"
     LaunchedEffect(pickupLatLng, dropLatLng, routePoints, viewportSize, fitRouteSeq) {
         if (pickupLatLng != null && dropLatLng != null && viewportSize.width > 0 && viewportSize.height > 0) {
             val pairKey = "${"%.4f".format(pickupLatLng.latitude)},${"%.4f".format(pickupLatLng.longitude)}|" +
                 "${"%.4f".format(dropLatLng.latitude)},${"%.4f".format(dropLatLng.longitude)}"
             val explicitFit = fitRouteSeq > 0
-            if (interactivePins && suppressNextAutoFit && !explicitFit) {
-                suppressNextAutoFit = false
-                lastFittedPairKey = pairKey
-                return@LaunchedEffect
+            // While interactively picking pins, preserve the zoomed-in house/street focus unless user taps "Route"
+            if (interactivePins && !explicitFit) {
+                if (suppressNextAutoFit || cameraFocusSeq > 0) {
+                    suppressNextAutoFit = false
+                    lastFittedPairKey = pairKey
+                    return@LaunchedEffect
+                }
             }
             if (pairKey != lastFittedPairKey || explicitFit) {
                 lastFittedPairKey = pairKey
@@ -190,7 +198,7 @@ fun BijnorDistrictMapView(
         }
     }
 
-    // Explicit GPS recenter trigger
+    // Explicit GPS recenter trigger (zooms directly to crisp house/road level)
     LaunchedEffect(recenterSeq) {
         if (recenterSeq > 0) {
             val target = pickupLatLng ?: BijnorGeoFence.DISTRICT_CENTER
@@ -198,8 +206,11 @@ fun BijnorDistrictMapView(
             camera = CameraPosition(
                 centerLat = clamped.latitude,
                 centerLng = clamped.longitude,
-                zoom = if (pickupLatLng != null) 15.8 else MercatorMapProjection.DEFAULT_ZOOM
+                zoom = if (pickupLatLng != null) MercatorMapProjection.DETAIL_PIN_ZOOM else MercatorMapProjection.DEFAULT_ZOOM
             )
+            if (interactivePins) {
+                suppressNextAutoFit = true
+            }
         }
     }
 
@@ -336,8 +347,8 @@ fun BijnorDistrictMapView(
                 gy += gridStep
             }
 
-            // 2. Live Street / Satellite Map Tiles (with parent-tile quadrant fallback)
-            val tileZ = floor(cam.zoom).toInt().coerceIn(9, 18)
+            // 2. Live HD Street / Hybrid Satellite Map Tiles (up to zoom 20 with 3-level ancestor fallback)
+            val tileZ = floor(cam.zoom).toInt().coerceIn(9, MercatorMapProjection.MAX_TILE_Z)
             val maxIdx = (1 shl tileZ) - 1
             val renderedTilePx = tileSizePx * 2.0.pow(cam.zoom - tileZ)
             val minTx = floor(topLeftWorldX / renderedTilePx).toInt().coerceIn(0, maxIdx)
@@ -362,25 +373,38 @@ fun BijnorDistrictMapView(
                         drawImage(
                             image = tileBitmap,
                             dstOffset = dstOffset,
-                            dstSize = dstSize
+                            dstSize = dstSize,
+                            filterQuality = FilterQuality.High
                         )
-                    } else if (tileZ > 9) {
-                        // Draw parent tile quadrant if available for seamless zooming
-                        val parentBitmap = MapTileCache.getCached(isSatellite, tileZ - 1, tx / 2, ty / 2)
-                        if (parentBitmap != null) {
-                            val halfW = parentBitmap.width / 2
-                            val halfH = parentBitmap.height / 2
-                            val srcOffset = IntOffset(
-                                x = if (tx % 2 == 0) 0 else halfW,
-                                y = if (ty % 2 == 0) 0 else halfH
-                            )
-                            drawImage(
-                                image = parentBitmap,
-                                srcOffset = srcOffset,
-                                srcSize = IntSize(halfW.coerceAtLeast(1), halfH.coerceAtLeast(1)),
-                                dstOffset = dstOffset,
-                                dstSize = dstSize
-                            )
+                    } else {
+                        // Draw nearest cached ancestor tile (up to 3 zoom levels up) for zero-blank smooth zooming
+                        var drawnFallback = false
+                        for (dz in 1..3) {
+                            val parentZ = tileZ - dz
+                            if (parentZ < 9) break
+                            val shift = 1 shl dz
+                            val parentTx = tx shr dz
+                            val parentTy = ty shr dz
+                            val parentBitmap = MapTileCache.getCached(isSatellite, parentZ, parentTx, parentTy)
+                            if (parentBitmap != null) {
+                                val subW = (parentBitmap.width / shift).coerceAtLeast(1)
+                                val subH = (parentBitmap.height / shift).coerceAtLeast(1)
+                                val subX = (tx and (shift - 1)) * subW
+                                val subY = (ty and (shift - 1)) * subH
+                                drawImage(
+                                    image = parentBitmap,
+                                    srcOffset = IntOffset(subX, subY),
+                                    srcSize = IntSize(subW, subH),
+                                    dstOffset = dstOffset,
+                                    dstSize = dstSize,
+                                    filterQuality = FilterQuality.High
+                                )
+                                drawnFallback = true
+                                break
+                            }
+                        }
+                        if (!drawnFallback && tileZ < MercatorMapProjection.MAX_TILE_Z) {
+                            // Subtle zoom-out fallback check (nothing else to draw while loading)
                         }
                     }
                 }
@@ -531,27 +555,63 @@ fun BijnorDistrictMapView(
                 }
             }
 
-            // 7b. Center Crosshair Reticle when interactively zooming/panning to pin exact location
+            // 7b. Precision Floating Center Pin & Crosshair when panning map to pinpoint exact house/road
             if (interactivePins && pinMode != PinSelectionMode.NONE) {
                 val cx = w / 2f
                 val cy = h / 2f
-                val reticleColor = if (pinMode == PinSelectionMode.PICKUP) Color(0xFF10B981) else Color(0xFFF59E0B)
-                val reticleRadius = 11.dp.toPx()
-                val armLen = 6.dp.toPx()
+                val isPickupPin = pinMode == PinSelectionMode.PICKUP
+                val reticleColor = if (isPickupPin) Color(0xFF10B981) else Color(0xFFF59E0B)
+                val pinHeadRadius = 12.dp.toPx()
+                val pinStemHeight = 14.dp.toPx()
+                val pinHeadCenterY = cy - pinStemHeight - pinHeadRadius
+
+                // Ground target dot & crosshair at exact center coordinate
                 drawCircle(
-                    color = Color(0xFF0F172A).copy(alpha = 0.55f),
-                    radius = reticleRadius + 1.5.dp.toPx(),
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 3.dp.toPx())
+                    color = Color.Black.copy(alpha = 0.35f),
+                    radius = 5.dp.toPx(),
+                    center = Offset(cx, cy)
                 )
                 drawCircle(
                     color = reticleColor,
-                    radius = reticleRadius,
-                    center = Offset(cx, cy),
-                    style = Stroke(width = 2.dp.toPx())
+                    radius = 3.dp.toPx(),
+                    center = Offset(cx, cy)
                 )
-                drawLine(reticleColor, Offset(cx - armLen, cy), Offset(cx + armLen, cy), strokeWidth = 2.dp.toPx())
-                drawLine(reticleColor, Offset(cx, cy - armLen), Offset(cx, cy + armLen), strokeWidth = 2.dp.toPx())
+                val armLen = 7.dp.toPx()
+                drawLine(Color.White.copy(alpha = 0.85f), Offset(cx - armLen, cy), Offset(cx + armLen, cy), strokeWidth = 2.6.dp.toPx())
+                drawLine(Color.White.copy(alpha = 0.85f), Offset(cx, cy - armLen), Offset(cx, cy + armLen), strokeWidth = 2.6.dp.toPx())
+                drawLine(reticleColor, Offset(cx - armLen, cy), Offset(cx + armLen, cy), strokeWidth = 1.6.dp.toPx())
+                drawLine(reticleColor, Offset(cx, cy - armLen), Offset(cx, cy + armLen), strokeWidth = 1.6.dp.toPx())
+
+                // Vertical pin stem pointing straight to exact (cx, cy)
+                drawLine(
+                    color = Color(0xFF0F172A),
+                    start = Offset(cx, pinHeadCenterY + pinHeadRadius - 1.dp.toPx()),
+                    end = Offset(cx, cy - 2.dp.toPx()),
+                    strokeWidth = 3.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                // Pin head badge ("P" / "D")
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.28f),
+                    radius = pinHeadRadius + 1.5.dp.toPx(),
+                    center = Offset(cx, pinHeadCenterY + 2.dp.toPx())
+                )
+                drawCircle(
+                    color = reticleColor,
+                    radius = pinHeadRadius,
+                    center = Offset(cx, pinHeadCenterY)
+                )
+                drawCircle(
+                    color = Color.White,
+                    radius = pinHeadRadius,
+                    center = Offset(cx, pinHeadCenterY),
+                    style = Stroke(width = 2.4.dp.toPx())
+                )
+                drawIntoCanvas { canvas ->
+                    pinTextPaint.color = if (isPickupPin) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#111827")
+                    val baseline = pinHeadCenterY - (pinTextPaint.descent() + pinTextPaint.ascent()) / 2f
+                    canvas.nativeCanvas.drawText(if (isPickupPin) "P" else "D", cx, baseline, pinTextPaint)
+                }
             }
 
             // 8. Active Assigned Captain Live GPS Marker
@@ -653,7 +713,7 @@ fun BijnorDistrictMapView(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = if (isSatellite) "Satellite" else "Street",
+                        text = if (isSatellite) "Hybrid" else "Street",
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isSatellite) SawariAmber else TextPrimary
                     )
@@ -747,7 +807,7 @@ fun BijnorDistrictMapView(
             color = CharcoalSurface.copy(alpha = 0.82f)
         ) {
             Text(
-                text = if (isSatellite) "© Esri Imagery" else "© OpenStreetMap",
+                text = if (isSatellite) "HD Hybrid Map" else "HD Street Map",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
                 modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)

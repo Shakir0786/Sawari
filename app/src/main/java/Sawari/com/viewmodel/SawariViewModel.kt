@@ -15,7 +15,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.CreationExtras
+import Sawari.com.data.AUTO_CLEANUP_THROTTLE_MS
 import Sawari.com.data.SafetyRadarRepository
+import Sawari.com.data.SawariDataRetentionCleaner
 import Sawari.com.data.SawariExtensionRepository
 import Sawari.com.data.SawariGrowthRepository
 import Sawari.com.data.SawariRepository
@@ -26,6 +28,8 @@ import Sawari.com.geo.BijnorRoutingService
 import Sawari.com.geo.GeoPoint
 import Sawari.com.geo.MapFocusEvent
 import Sawari.com.geo.OsrmRouteResult
+import Sawari.com.payment.RazorpayCheckoutPurpose
+import Sawari.com.payment.SawariRazorpayHelper
 import Sawari.com.safety.SAFETY_STATUS_ACTIVE
 import Sawari.com.safety.SafetyAlert
 import Sawari.com.model.ActiveCaptain
@@ -47,6 +51,7 @@ import Sawari.com.model.DirectLoginLookupResult
 import Sawari.com.model.DispatchRequest
 import Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS
 import Sawari.com.model.resolveCaptainActiveOrderLock
+import Sawari.com.model.resolveDeviceAppTheme
 import Sawari.com.model.DutyPassPlan
 import Sawari.com.model.DutyPassRequest
 import Sawari.com.model.FAV_TAG_OTHER
@@ -74,6 +79,7 @@ import Sawari.com.model.SawariRide
 import Sawari.com.model.SawariUser
 import Sawari.com.model.ScheduledRideBooking
 import Sawari.com.model.ServiceBookingStatus
+import Sawari.com.model.ServiceOrderKind
 import Sawari.com.model.SpinDeductionOutcome
 import Sawari.com.model.SpinWheelSegment
 import Sawari.com.model.SupportChatMessage
@@ -275,7 +281,8 @@ class SawariViewModel(
     private val firebaseAuth: FirebaseAuth = FirebaseAuth.getInstance(),
     private val appContext: Context? = null,
     private val safetyRadarRepository: SafetyRadarRepository = SafetyRadarRepository(),
-    private val extensionRepository: SawariExtensionRepository = SawariExtensionRepository()
+    private val extensionRepository: SawariExtensionRepository = SawariExtensionRepository(),
+    private val retentionCleaner: SawariDataRetentionCleaner = SawariDataRetentionCleaner()
 ) : ViewModel() {
 
     private val _activeUserPhone = MutableStateFlow<String?>(null)
@@ -384,7 +391,7 @@ class SawariViewModel(
     private var mapFocusSeq = 0
     private var placeSearchJob: Job? = null
 
-    fun focusMapOn(lat: Double, lng: Double, zoom: Double = 15.6) {
+    fun focusMapOn(lat: Double, lng: Double, zoom: Double = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM) {
         if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) return
         mapFocusSeq += 1
         _mapFocusEvent.value = MapFocusEvent(
@@ -693,19 +700,72 @@ class SawariViewModel(
         )
     }.stateIn(viewModelScope, SharingStarted.Eagerly, 0)
 
-    private val _cachedAppTheme = MutableStateFlow(
+    private val _adminDefaultTheme = MutableStateFlow(
         SawariAppTheme.fromWireValue(sessionPrefs?.getString(PREF_APP_THEME, null))
     )
-    val activeAppTheme: StateFlow<SawariAppTheme> = _cachedAppTheme.asStateFlow()
+    val adminDefaultTheme: StateFlow<SawariAppTheme> = _adminDefaultTheme.asStateFlow()
+
+    private val _localThemeOverride = MutableStateFlow(
+        SawariAppTheme.fromWireValueOrNull(sessionPrefs?.getString(PREF_LOCAL_THEME_OVERRIDE, null))
+    )
+    val localThemeOverride: StateFlow<SawariAppTheme?> = _localThemeOverride.asStateFlow()
+
+    val activeAppTheme: StateFlow<SawariAppTheme> = combine(
+        _adminDefaultTheme,
+        _localThemeOverride
+    ) { adminTheme, localOverride ->
+        resolveDeviceAppTheme(
+            adminDefaultTheme = adminTheme,
+            localOverrideTheme = localOverride
+        )
+    }.stateIn(
+        viewModelScope,
+        SharingStarted.Eagerly,
+        resolveDeviceAppTheme(
+            adminDefaultTheme = _adminDefaultTheme.value,
+            localOverrideTheme = _localThemeOverride.value
+        )
+    )
+
+    /**
+     * Applies a theme strictly on THIS phone only (persisted in local SharedPreferences).
+     * Never writes to Firebase, so no other user or captain is affected.
+     */
+    fun setLocalDeviceTheme(theme: SawariAppTheme) {
+        _localThemeOverride.value = theme
+        sessionPrefs?.edit()?.putString(PREF_LOCAL_THEME_OVERRIDE, theme.wireValue)?.apply()
+        val isHindi = _appLanguage.value == SawariLanguage.HINDI
+        val themeName = if (isHindi) theme.hindiDisplayName else theme.displayName
+        showMessage(
+            if (isHindi) "$themeName थीम लागू हो गई (सिर्फ आपके फोन पर)।"
+            else "$themeName theme applied on your phone only."
+        )
+    }
+
+    /**
+     * Clears the per-device theme override so this phone automatically follows
+     * whatever live theme Admin runs globally.
+     */
+    fun resetLocalDeviceThemeToAdminDefault() {
+        _localThemeOverride.value = null
+        sessionPrefs?.edit()?.remove(PREF_LOCAL_THEME_OVERRIDE)?.apply()
+        val adminTheme = _adminDefaultTheme.value
+        val isHindi = _appLanguage.value == SawariLanguage.HINDI
+        val themeName = if (isHindi) adminTheme.hindiDisplayName else adminTheme.displayName
+        showMessage(
+            if (isHindi) "एडमिन डिफ़ॉल्ट थीम ($themeName) चालू हो गई।"
+            else "Admin default theme active ($themeName)."
+        )
+    }
 
     val appSettings: StateFlow<AppSettings> = growthRepository.observeAppSettings()
         .onEach { settings ->
             val resolved = settings.resolvedAppTheme
-            _cachedAppTheme.value = resolved
+            _adminDefaultTheme.value = resolved
             sessionPrefs?.edit()?.putString(PREF_APP_THEME, resolved.wireValue)?.apply()
         }
-        .catch { emit(AppSettings(appTheme = _cachedAppTheme.value.wireValue)) }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings(appTheme = _cachedAppTheme.value.wireValue))
+        .catch { emit(AppSettings(appTheme = _adminDefaultTheme.value.wireValue)) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AppSettings(appTheme = _adminDefaultTheme.value.wireValue))
 
     val fareSettings: StateFlow<FareSettings> = growthRepository.observeFareSettings()
         .catch { emit(FareSettings()) }
@@ -868,6 +928,14 @@ class SawariViewModel(
         if (phone.isNullOrBlank()) flowOf(emptyList())
         else repository.observeUserWalletTransactions(phone).catch { err ->
             handleStreamError<List<UserWalletTransaction>>(err, "Failed to load wallet history")
+            emit(emptyList())
+        }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userWalletTopUpRequests: StateFlow<List<Sawari.com.model.UserWalletTopUpRequest>> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(emptyList())
+        else growthRepository.observeUserWalletTopUpRequests(phone).catch {
             emit(emptyList())
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
@@ -1070,6 +1138,16 @@ class SawariViewModel(
         // Seed default central Firebase remote config at appConfig/featureSettings if not present yet
         viewModelScope.launch {
             extensionRepository.ensureDefaultFeatureConfigInFirebase()
+        }
+
+        // Automatic 24-Hour Data Retention Sweeper:
+        // Runs silently in background (throttled to once/hour per device) whenever a User/Captain session is active.
+        viewModelScope.launch {
+            combine(_activeUserPhone, _activeCaptainPhone) { u, c -> u to c }.collect { (userUid, capUid) ->
+                if (!userUid.isNullOrBlank() || !capUid.isNullOrBlank()) {
+                    triggerAuto24HourRetentionCleanupIfDue(userUid = userUid, captainUid = capUid)
+                }
+            }
         }
 
         // Auto-Logout Listener #1: Directly watches users/{uid} for the active session.
@@ -1983,10 +2061,10 @@ class SawariViewModel(
         _pinMode.value = mode
         if (mode == PinSelectionMode.PICKUP) {
             val p = _pickupLocation.value
-            focusMapOn(p.lat, p.lng, zoom = 15.6)
+            focusMapOn(p.lat, p.lng, zoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
         } else if (mode == PinSelectionMode.DROP) {
             _dropLocation.value?.let { d ->
-                focusMapOn(d.lat, d.lng, zoom = 15.6)
+                focusMapOn(d.lat, d.lng, zoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
             }
         }
     }
@@ -2352,12 +2430,39 @@ class SawariViewModel(
     }
 
     fun captainCompleteScheduledRide(bookingId: String) {
+        val uid = _activeCaptainPhone.value ?: _verifiedCaptain.value?.userId
+        if (!uid.isNullOrBlank()) {
+            captainCompleteScheduledRideWithSettlement(bookingId, uid, isOnlineQrPayment = false)
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val res = extensionRepository.captainCompleteScheduledRide(bookingId)
             _isBusy.value = false
             res.onSuccess { showMessage("Scheduled ride marked completed.") }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not complete scheduled ride.") }
+        }
+    }
+
+    fun captainCompleteScheduledRideWithSettlement(
+        bookingId: String,
+        captainUid: String,
+        isOnlineQrPayment: Boolean = false
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainCompleteScheduledRideWithSettlement(
+                bookingId = bookingId,
+                captainUid = captainUid,
+                isOnlineQrPayment = isOnlineQrPayment
+            )
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                _completedParcelSettlement.value = outcome
+                showMessage(formatServiceCompletionToast(outcome))
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not complete scheduled ride.")
+            }
         }
     }
 
@@ -2395,14 +2500,19 @@ class SawariViewModel(
     fun verifyParcelPickupOtpAndStart(
         orderId: String,
         enteredOtp: String,
+        pickupPhotoBase64: String,
         onResult: (Result<Unit>) -> Unit = {}
     ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = extensionRepository.captainVerifyParcelOtpAndMarkPickedUp(orderId, enteredOtp)
+            val res = extensionRepository.captainVerifyParcelOtpAndMarkPickedUp(
+                orderId = orderId,
+                enteredOtp = enteredOtp,
+                pickupPhotoBase64 = pickupPhotoBase64
+            )
             _isBusy.value = false
             res.onSuccess {
-                showMessage("OTP verified! Parcel picked up — now In Progress.")
+                showMessage("Pickup photo & OTP verified! Parcel picked up — now In Progress.")
             }.onFailure { err ->
                 showMessage(err.localizedMessage?.takeIf { it.isNotBlank() } ?: "Invalid OTP")
             }
@@ -2412,45 +2522,80 @@ class SawariViewModel(
 
     fun captainUpdateParcelStatus(orderId: String, newStatus: ServiceBookingStatus) {
         if (newStatus == ServiceBookingStatus.DELIVERED || newStatus == ServiceBookingStatus.COMPLETED) {
-            val captainUid = _activeCaptainPhone.value ?: _verifiedCaptain.value?.userId.orEmpty()
-            if (captainUid.isNotBlank()) {
-                captainCompleteParcelDeliveryWithCash(orderId, captainUid)
-                return
-            }
+            showMessage("Please capture the parcel Drop photo before completing delivery.")
+            return
         }
         viewModelScope.launch {
             _isBusy.value = true
             val res = extensionRepository.captainUpdateParcelStatus(orderId, newStatus)
             _isBusy.value = false
             res.onSuccess {
-                val label = if (newStatus == ServiceBookingStatus.DELIVERED) "Parcel marked delivered!" else "Parcel marked picked up!"
-                showMessage(label)
+                showMessage("Parcel status updated!")
             }.onFailure { showMessage(it.localizedMessage ?: "Could not update parcel status.") }
         }
     }
 
-    fun captainCompleteParcelDeliveryWithCash(orderId: String, captainUid: String) {
+    fun captainCompleteParcelDeliveryWithCash(
+        orderId: String,
+        captainUid: String,
+        dropPhotoBase64: String
+    ) {
+        captainCompleteParcelDelivery(
+            orderId = orderId,
+            captainUid = captainUid,
+            dropPhotoBase64 = dropPhotoBase64,
+            isOnlineQrPayment = false
+        )
+    }
+
+    fun captainCompleteParcelDeliveryWithQrOnline(
+        orderId: String,
+        captainUid: String,
+        dropPhotoBase64: String
+    ) {
+        captainCompleteParcelDelivery(
+            orderId = orderId,
+            captainUid = captainUid,
+            dropPhotoBase64 = dropPhotoBase64,
+            isOnlineQrPayment = true
+        )
+    }
+
+    private fun captainCompleteParcelDelivery(
+        orderId: String,
+        captainUid: String,
+        dropPhotoBase64: String,
+        isOnlineQrPayment: Boolean
+    ) {
         viewModelScope.launch {
             _isBusy.value = true
-            val res = extensionRepository.captainCompleteParcelDeliveryWithCash(
+            val res = extensionRepository.captainCompleteParcelDelivery(
                 orderId = orderId,
                 captainUid = captainUid,
+                dropPhotoBase64 = dropPhotoBase64,
+                isOnlineQrPayment = isOnlineQrPayment,
                 parcelSettings = featureConfig.value.parcelSettings
             )
             _isBusy.value = false
             res.onSuccess { outcome ->
                 _completedParcelSettlement.value = outcome
-                val offDutyNote = if (outcome.autoOffDutyTriggered) {
-                    " Auto Off-Duty triggered (Wallet ${formatSignedInr(outcome.projectedCaptainWalletBalanceInr)} below ${formatSignedInr(outcome.maxNegativeLimitInr)})."
-                } else {
-                    ""
-                }
-                showMessage(
-                    "Parcel delivered! Cash ₹${outcome.cashCollectedInr} collected • Base fare -₹${outcome.baseFareDeductedInr} wallet debit • Congratulations! Net earning ₹${outcome.captainNetEarningInr}.$offDutyNote"
-                )
+                showMessage(formatServiceCompletionToast(outcome))
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "Could not complete parcel delivery.")
             }
+        }
+    }
+
+    private fun formatServiceCompletionToast(outcome: ParcelDeliveryCompletionResult): String {
+        val offDutyNote = if (outcome.autoOffDutyTriggered) {
+            " Auto Off-Duty triggered (Wallet ${formatSignedInr(outcome.projectedCaptainWalletBalanceInr)} below ${formatSignedInr(outcome.maxNegativeLimitInr)})."
+        } else {
+            ""
+        }
+        return if (outcome.isOnlineSettled) {
+            "${outcome.serviceTitle} completed (${outcome.paymentMethodLabel} ₹${outcome.onlinePaidInr})! +₹${outcome.walletCreditedInr} credited to your Captain Wallet (Net earning ₹${outcome.captainNetEarningInr})."
+        } else {
+            "${outcome.serviceTitle} completed! Cash ₹${outcome.cashCollectedInr} collected • Wallet debit -₹${outcome.baseFareDeductedInr} • Net earning ₹${outcome.captainNetEarningInr}.$offDutyNote"
         }
     }
 
@@ -2475,12 +2620,39 @@ class SawariViewModel(
     }
 
     fun captainCompleteRentalOutstation(bookingId: String) {
+        val uid = _activeCaptainPhone.value ?: _verifiedCaptain.value?.userId
+        if (!uid.isNullOrBlank()) {
+            captainCompleteRentalOutstationWithSettlement(bookingId, uid, isOnlineQrPayment = false)
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val res = extensionRepository.captainCompleteRentalOutstation(bookingId)
             _isBusy.value = false
             res.onSuccess { showMessage("Trip marked completed!") }
                 .onFailure { showMessage(it.localizedMessage ?: "Could not complete trip.") }
+        }
+    }
+
+    fun captainCompleteRentalOutstationWithSettlement(
+        bookingId: String,
+        captainUid: String,
+        isOnlineQrPayment: Boolean = false
+    ) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = extensionRepository.captainCompleteRentalOutstationWithSettlement(
+                bookingId = bookingId,
+                captainUid = captainUid,
+                isOnlineQrPayment = isOnlineQrPayment
+            )
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                _completedParcelSettlement.value = outcome
+                showMessage(formatServiceCompletionToast(outcome))
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not complete trip.")
+            }
         }
     }
 
@@ -3056,19 +3228,19 @@ class SawariViewModel(
             _isSearchingPlaces.value = false
             return
         }
-        // Immediately pan the map to any known Bijnor town/locality while live geocoding runs
+        // Immediately pan & zoom the map to any known Bijnor town/locality while live geocoding runs
         BijnorGeoFence.resolveKnownLocationPoint(trimmed)?.let { known ->
-            focusMapOn(known.latitude, known.longitude, zoom = 14.6)
+            focusMapOn(known.latitude, known.longitude, zoom = 15.8)
         }
         placeSearchJob = viewModelScope.launch {
-            delay(280L)
+            delay(260L)
             _isSearchingPlaces.value = true
             val res = geocodingService.searchInsideBijnor(trimmed)
             _isSearchingPlaces.value = false
             res.onSuccess { list ->
                 _searchResults.value = list
                 list.firstOrNull()?.let { top ->
-                    focusMapOn(top.lat, top.lng, zoom = 15.0)
+                    focusMapOn(top.lat, top.lng, zoom = 16.8)
                 }
             }.onFailure { err ->
                 _searchResults.value = emptyList()
@@ -3088,16 +3260,23 @@ class SawariViewModel(
             showMessage("Booking restricted strictly to Bijnor District boundary.")
             return
         }
-        if (_pinMode.value == PinSelectionMode.DROP) {
-            _dropLocation.value = location
-        } else {
+        val wasPickup = _pinMode.value != PinSelectionMode.DROP
+        if (wasPickup) {
             _pickupLocation.value = location
+            // Automatically move to Drop selection so Drop box gets focused right away
+            _pinMode.value = PinSelectionMode.DROP
+        } else {
+            _dropLocation.value = location
         }
-        focusMapOn(location.lat, location.lng, zoom = 16.2)
+        focusMapOn(location.lat, location.lng, zoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
         _searchResults.value = emptyList()
     }
 
-    fun onMapPinMoved(latLng: GeoPoint, targetMode: PinSelectionMode = _pinMode.value) {
+    fun onMapPinMoved(
+        latLng: GeoPoint,
+        targetMode: PinSelectionMode = _pinMode.value,
+        autoAdvanceToDrop: Boolean = true
+    ) {
         if (!BijnorGeoFence.isInsideBijnorBounds(latLng.latitude, latLng.longitude)) {
             showMessage("Outside Bijnor District! Select locations strictly within Bijnor boundary.")
             return
@@ -3108,9 +3287,13 @@ class SawariViewModel(
         val initialLoc = BijnorLocation(tempLabel, latLng.latitude, latLng.longitude)
         if (isPickup) {
             _pickupLocation.value = initialLoc
+            if (autoAdvanceToDrop) {
+                _pinMode.value = PinSelectionMode.DROP
+            }
         } else {
             _dropLocation.value = initialLoc
         }
+        focusMapOn(latLng.latitude, latLng.longitude, zoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
         viewModelScope.launch {
             val resolvedRaw = geocodingService.reverseGeocodeInsideBijnor(latLng.latitude, latLng.longitude)
             val resolved = BijnorGeoFence.sanitizeLocationLabel(
@@ -3140,8 +3323,8 @@ class SawariViewModel(
                 repository.updateCaptainLocation(captain, lat, lng)
             }
         } else {
-            onMapPinMoved(GeoPoint(lat, lng), PinSelectionMode.PICKUP)
-            focusMapOn(lat, lng, zoom = 16.0)
+            onMapPinMoved(GeoPoint(lat, lng), PinSelectionMode.PICKUP, autoAdvanceToDrop = false)
+            focusMapOn(lat, lng, zoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
         }
     }
 
@@ -3249,7 +3432,7 @@ class SawariViewModel(
             res.onSuccess {
                 _selectedUserPromo.value = null
                 _useWalletForBooking.value = false
-                val walletMsg = if (expectedWalletPaid > 0L) " (₹$expectedWalletPaid deducted from Wallet)" else ""
+                val walletMsg = if (expectedWalletPaid > 0L) " (₹$expectedWalletPaid will be deducted from Wallet on OTP verification)" else ""
                 val seatNote = if (selectedCategory.isSharing) " ($effectiveSeats ${if (effectiveSeats == 1) "Seat" else "Seats"})" else ""
                 showMessage("Searching nearby ${selectedCategory.displayName}$seatNote captains in Bijnor...$walletMsg")
             }.onFailure { err ->
@@ -3289,6 +3472,11 @@ class SawariViewModel(
             )
             _isBusy.value = false
             res.onSuccess { reassignedId ->
+                if (reassignedId.isNullOrBlank()) {
+                    viewModelScope.launch {
+                        retentionCleaner.cleanupFinishedRideTracking(rideId)
+                    }
+                }
                 if (isCaptain) {
                     val suffix = if (!reassignedId.isNullOrBlank()) " Passenger auto-reassigned to nearby Captains." else ""
                     showMessage("Ride cancelled ($reason).$suffix")
@@ -3642,13 +3830,14 @@ class SawariViewModel(
                 waitingChargePerMin = if (ride.arrivedAtPickupAt > 0L) ride.waitingChargeRatePerMin else settings.waitingChargePerMinuteInr
             )
             _isBusy.value = false
-            res.onSuccess { waitingCharge ->
-                val waitingNote = if (waitingCharge > 0L) " (+₹$waitingCharge waiting fee added)" else ""
-                showMessage("OTP verified! Ride started toward Drop location.$waitingNote")
+            res.onSuccess { outcome ->
+                val walletNote = if (outcome.walletDeductedInr > 0L) " (₹${outcome.walletDeductedInr} paid via Wallet)" else ""
+                val waitingNote = if (outcome.waitingChargeInr > 0L) " (+₹${outcome.waitingChargeInr} waiting fee added)" else ""
+                showMessage("OTP verified! Ride started toward Drop location.$walletNote$waitingNote")
             }.onFailure { err ->
                 showMessage(err.localizedMessage?.takeIf { it.isNotBlank() } ?: "Invalid OTP")
             }
-            onResult(res)
+            onResult(res.map { it.waitingChargeInr })
         }
     }
 
@@ -3685,15 +3874,18 @@ class SawariViewModel(
             _isBusy.value = false
             res.onSuccess { outcome ->
                 _lastCompletedRideBill.value = outcome
-                val parts = mutableListOf("Amount collected! Your Earning: ₹${outcome.captainEarningInr}.")
+                viewModelScope.launch {
+                    retentionCleaner.cleanupFinishedRideTracking(rideId)
+                }
+                val parts = mutableListOf("Ride settled!")
                 if (outcome.walletCreditedInr > 0L) {
-                    parts.add("₹${outcome.walletCreditedInr} Added to Your Wallet!")
+                    parts.add("₹${outcome.walletCreditedInr} credited to your wallet.")
                 }
                 if (outcome.promoCreditedInr > 0L) {
-                    parts.add("₹${outcome.promoCreditedInr} Promo Bonus credited!")
+                    parts.add("₹${outcome.promoCreditedInr} Promo Bonus credited.")
                 }
                 if (outcome.platformFeeAdjustedInr > 0L && outcome.cashToCollectInr > 0L) {
-                    parts.add("₹${outcome.platformFeeAdjustedInr} Platform Fee adjusted from wallet.")
+                    parts.add("₹${outcome.platformFeeAdjustedInr} deducted from your wallet (Cash ride).")
                 }
                 if (outcome.autoOffDutyTriggered) {
                     parts.add("Auto Off-Duty: Wallet (${formatSignedInr(outcome.newCaptainWalletBalance)}) crossed limit (${formatSignedInr(outcome.maxNegativeLimitInr)}). Top up to go On-Duty again.")
@@ -3706,6 +3898,72 @@ class SawariViewModel(
                 showMessage(err.localizedMessage ?: "Failed to confirm payment collection")
             }
         }
+    }
+
+    fun confirmQrOnlinePaymentAndCompleteRide(rideId: String, amountInr: Long) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.confirmCaptainQrOnlinePaymentAndComplete(rideId, amountInr)
+            _isBusy.value = false
+            res.onSuccess { outcome ->
+                _lastCompletedRideBill.value = outcome
+                viewModelScope.launch {
+                    retentionCleaner.cleanupFinishedRideTracking(rideId)
+                }
+                val parts = mutableListOf("Online QR payment of ₹$amountInr settled!")
+                if (outcome.walletCreditedInr > 0L) {
+                    parts.add("₹${outcome.walletCreditedInr} credited to your wallet.")
+                }
+                if (outcome.promoCreditedInr > 0L) {
+                    parts.add("₹${outcome.promoCreditedInr} Promo Bonus credited.")
+                }
+                if (outcome.challengeRewardGranted) {
+                    parts.add("Ride Challenge Met — 24h Free Duty Pass unlocked!")
+                }
+                showMessage(parts.joinToString(" "))
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to confirm online QR payment")
+            }
+        }
+    }
+
+    /**
+     * Shows the Captain's Completed Ride Earnings Popup automatically when the passenger
+     * completes online payment (e.g. Razorpay) from their phone while Captain is waiting.
+     */
+    fun presentCompletedRideBillFromSyncedRide(ride: SawariRide, captain: SawariCaptain) {
+        if (_lastCompletedRideBill.value?.ride?.id == ride.id) return
+        val ops = operationsSettings.value
+        val onlineCredited = ride.captainOnlineCreditInr.takeIf { it > 0L }
+            ?: if (ride.isOnlinePaidRide) {
+                ops.resolveOnlineRideCaptainCreditInr(ride.totalOnlineOrWalletPaidInr, ride.platformFeeInr)
+            } else 0L
+        val cashDebited = ride.captainCashDebitInr.takeIf { it > 0L }
+            ?: if (!ride.isOnlinePaidRide && ride.effectiveCashToPayInr > 0L) {
+                ops.resolveCashRideWalletDebitInr(ride.effectiveCashToPayInr, ride.platformFeeInr)
+            } else 0L
+        val sawariRetained = ride.sawariCommissionInr.takeIf { it > 0L }
+            ?: if (ride.isOnlinePaidRide) {
+                (ride.totalOnlineOrWalletPaidInr - onlineCredited).coerceAtLeast(0L)
+            } else {
+                cashDebited
+            }
+        val netEarning = ride.netSettledCaptainEarningInr
+        _lastCompletedRideBill.value = RideCompletionOutcome(
+            ride = ride,
+            promoCreditedInr = ride.discountInr,
+            walletCreditedInr = onlineCredited,
+            cashToCollectInr = ride.effectiveCashToPayInr,
+            platformFeeAdjustedInr = cashDebited,
+            sawariRetainedInr = sawariRetained,
+            captainEarningInr = ride.effectiveCaptainEarningInr,
+            captainNetRideEarningInr = netEarning,
+            isOnlineSettled = ride.isOnlinePaidRide,
+            paymentMethodLabel = ride.paymentMethodDisplayLabel,
+            newCaptainWalletBalance = captain.promoWalletBalance,
+            maxNegativeLimitInr = ops.effectiveMaxNegativeLimitInr,
+            emergencyEnded = ride.emergencyEnded
+        )
     }
 
     fun emergencyEndActiveRide(rideId: String, reason: String) {
@@ -3724,6 +3982,9 @@ class SawariViewModel(
             _isBusy.value = false
             res.onSuccess { outcome ->
                 _lastCompletedRideBill.value = outcome
+                viewModelScope.launch {
+                    retentionCleaner.cleanupFinishedRideTracking(rideId)
+                }
                 val walletNote = if (outcome.walletCreditedInr > 0L) " ₹${outcome.walletCreditedInr} added to your Wallet." else ""
                 val offDutyNote = if (outcome.autoOffDutyTriggered) {
                     " Switched Off-Duty (wallet ${formatSignedInr(outcome.newCaptainWalletBalance)} below ${formatSignedInr(outcome.maxNegativeLimitInr)})."
@@ -3731,6 +3992,31 @@ class SawariViewModel(
                 showMessage("Trip ended early ($cleanReason). Logged for Admin review.$walletNote$offDutyNote")
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "Failed to end trip early")
+            }
+        }
+    }
+
+    private fun triggerAuto24HourRetentionCleanupIfDue(
+        userUid: String?,
+        captainUid: String?
+    ) {
+        val nowMillis = System.currentTimeMillis()
+        val lastRunMillis = sessionPrefs?.getLong("sawari_auto_24h_cleanup_last_run", 0L) ?: 0L
+        if (lastRunMillis > 0L && (nowMillis - lastRunMillis) < AUTO_CLEANUP_THROTTLE_MS) {
+            return
+        }
+        sessionPrefs?.edit()?.putLong("sawari_auto_24h_cleanup_last_run", nowMillis)?.apply()
+        viewModelScope.launch {
+            retentionCleaner.run24HourCleanupSweep(
+                activeUserUid = userUid,
+                activeCaptainUid = captainUid,
+                nowMillis = nowMillis
+            ).onSuccess { summary ->
+                if (summary.totalActions > 0) {
+                    Log.d("SawariRetention", "24h auto-cleanup completed: $summary")
+                }
+            }.onFailure { err ->
+                Log.w("SawariRetention", "24h auto-cleanup skipped/failed", err)
             }
         }
     }
@@ -4004,24 +4290,364 @@ class SawariViewModel(
         }
     }
 
-    fun captainSubmitWalletTopUp(
+    // ---- RAZORPAY AUTOMATED PAYMENT GATEWAY (Captain Wallet, User Wallet, User Ride Online) ----
+
+    private var activeRazorpayPurpose: RazorpayCheckoutPurpose? = null
+    private var activeRazorpayOrderId: String? = null
+    private var activeRazorpayOnSuccess: (() -> Unit)? = null
+
+    fun startCaptainRazorpayTopUp(
+        activity: Activity,
         captain: SawariCaptain,
-        amount: Long,
-        utrNumber: String,
-        screenshotBase64: String,
-        onSubmitted: () -> Unit = {}
+        amountInr: Long,
+        onSuccess: () -> Unit = {}
     ) {
+        launchRazorpayPurpose(
+            activity = activity,
+            purpose = RazorpayCheckoutPurpose.CaptainWalletTopUp(captain = captain, amountInr = amountInr),
+            onSuccess = onSuccess
+        )
+    }
+
+    fun startUserRazorpayTopUp(
+        activity: Activity,
+        user: SawariUser,
+        amountInr: Long,
+        onSuccess: () -> Unit = {}
+    ) {
+        launchRazorpayPurpose(
+            activity = activity,
+            purpose = RazorpayCheckoutPurpose.UserWalletTopUp(user = user, amountInr = amountInr),
+            onSuccess = onSuccess
+        )
+    }
+
+    fun startUserRideRazorpayPayment(
+        activity: Activity,
+        ride: SawariRide,
+        user: SawariUser,
+        amountInr: Long,
+        onSuccess: () -> Unit = {}
+    ) {
+        launchRazorpayPurpose(
+            activity = activity,
+            purpose = RazorpayCheckoutPurpose.UserRideOnlinePayment(ride = ride, user = user, amountInr = amountInr),
+            onSuccess = onSuccess
+        )
+    }
+
+    fun startUserParcelRazorpayPayment(
+        activity: Activity,
+        parcel: ParcelDeliveryOrder,
+        user: SawariUser,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (parcel.captainUid.isBlank()) {
+            showMessage("Wait for a Captain to accept your parcel before paying online.")
+            return
+        }
+        if (parcel.isPaidOnline) {
+            showMessage("This parcel is already paid online.")
+            return
+        }
+        launchRazorpayPurpose(
+            activity = activity,
+            purpose = RazorpayCheckoutPurpose.UserServiceOrderOnlinePayment(
+                serviceKind = ServiceOrderKind.PARCEL,
+                orderId = parcel.id,
+                captainUid = parcel.captainUid,
+                user = user,
+                amountInr = parcel.fareInr,
+                titleLabel = "Parcel (${parcel.itemCategory})"
+            ),
+            onSuccess = onSuccess
+        )
+    }
+
+    fun startUserScheduledRideRazorpayPayment(
+        activity: Activity,
+        booking: ScheduledRideBooking,
+        user: SawariUser,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (booking.assignedCaptainUid.isBlank()) {
+            showMessage("Wait for a Captain to accept your scheduled ride before paying online.")
+            return
+        }
+        if (booking.isPaidOnline) {
+            showMessage("This scheduled ride is already paid online.")
+            return
+        }
+        launchRazorpayPurpose(
+            activity = activity,
+            purpose = RazorpayCheckoutPurpose.UserServiceOrderOnlinePayment(
+                serviceKind = ServiceOrderKind.SCHEDULED_RIDE,
+                orderId = booking.id,
+                captainUid = booking.assignedCaptainUid,
+                user = user,
+                amountInr = booking.estimatedFareInr,
+                titleLabel = "Scheduled Ride"
+            ),
+            onSuccess = onSuccess
+        )
+    }
+
+    fun startUserRentalRazorpayPayment(
+        activity: Activity,
+        booking: RentalOutstationBooking,
+        user: SawariUser,
+        onSuccess: () -> Unit = {}
+    ) {
+        if (booking.captainUid.isBlank()) {
+            showMessage("Wait for a Captain to accept your booking before paying online.")
+            return
+        }
+        if (booking.isPaidOnline) {
+            showMessage("This booking is already paid online.")
+            return
+        }
+        launchRazorpayPurpose(
+            activity = activity,
+            purpose = RazorpayCheckoutPurpose.UserServiceOrderOnlinePayment(
+                serviceKind = ServiceOrderKind.RENTAL_OUTSTATION,
+                orderId = booking.id,
+                captainUid = booking.captainUid,
+                user = user,
+                amountInr = booking.fareInr,
+                titleLabel = booking.packageTitle.ifBlank { "Rental / Outstation" }
+            ),
+            onSuccess = onSuccess
+        )
+    }
+
+    private var activeRazorpayBackendUrl: String? = null
+
+    private fun launchRazorpayPurpose(
+        activity: Activity,
+        purpose: RazorpayCheckoutPurpose,
+        onSuccess: () -> Unit
+    ) {
+        val amountError = SawariRazorpayHelper.validatePurposeAmount(purpose)
+        if (amountError != null) {
+            showMessage(amountError)
+            return
+        }
+        val ops = operationsSettings.value
+        val keyId = SawariRazorpayHelper.resolveEffectiveKeyId(ops.razorpayKeyId)
+        if (!SawariRazorpayHelper.isValidRazorpayKeyId(keyId)) {
+            showMessage("Razorpay Key ID is not configured yet. Please add a valid Key ID (rzp_test_... or rzp_live_...) in Admin Panel.")
+            return
+        }
+        val backendUrlOverride = ops.razorpayBackendUrl
+
         viewModelScope.launch {
             _isBusy.value = true
-            val res = growthRepository.submitCaptainWalletTopUpRequest(captain, amount, utrNumber, screenshotBase64)
+            val orderRes = SawariRazorpayHelper.createBackendOrderIfConfigured(
+                purpose = purpose,
+                backendUrlOverride = backendUrlOverride
+            )
             _isBusy.value = false
-            res.onSuccess {
-                onSubmitted()
-                showMessage("Top-Up Request of ₹$amount submitted! Pending Admin verification.")
-            }.onFailure {
-                showMessage(it.localizedMessage ?: "Could not submit wallet top-up proof")
+
+            orderRes.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not initialize Razorpay payment order.")
+                return@launch
+            }
+
+            val orderInit = orderRes.getOrNull() ?: return@launch
+            val options = runCatching {
+                SawariRazorpayHelper.buildCheckoutOptions(
+                    purpose = purpose,
+                    orderId = orderInit.orderId
+                )
+            }.getOrElse { err ->
+                showMessage(err.localizedMessage ?: "Invalid Razorpay payment options.")
+                return@launch
+            }
+
+            activeRazorpayPurpose = purpose
+            activeRazorpayOrderId = orderInit.orderId
+            activeRazorpayOnSuccess = onSuccess
+            activeRazorpayBackendUrl = backendUrlOverride
+
+            val launchRes = SawariRazorpayHelper.launchCheckout(
+                activity = activity,
+                keyId = keyId,
+                options = options
+            )
+            launchRes.onFailure { err ->
+                activeRazorpayPurpose = null
+                activeRazorpayOrderId = null
+                activeRazorpayOnSuccess = null
+                activeRazorpayBackendUrl = null
+                showMessage(err.localizedMessage ?: "Could not open Razorpay Checkout.")
             }
         }
+    }
+
+    fun handleRazorpayPaymentSuccess(
+        razorpayPaymentId: String?,
+        orderId: String?,
+        signature: String?
+    ) {
+        val purpose = activeRazorpayPurpose
+        val expectedOrderId = orderId?.takeIf { it.isNotBlank() } ?: activeRazorpayOrderId.orEmpty()
+        val onSuccessCallback = activeRazorpayOnSuccess
+        val backendUrlOverride = activeRazorpayBackendUrl
+        activeRazorpayPurpose = null
+        activeRazorpayOrderId = null
+        activeRazorpayOnSuccess = null
+        activeRazorpayBackendUrl = null
+
+        val cleanPaymentId = razorpayPaymentId?.trim().orEmpty()
+        if (purpose == null || cleanPaymentId.isBlank()) {
+            showMessage("Razorpay payment received without active checkout session.")
+            return
+        }
+
+        viewModelScope.launch {
+            _isBusy.value = true
+            val verifyRes = SawariRazorpayHelper.verifyPaymentWithBackendIfConfigured(
+                purpose = purpose,
+                razorpayPaymentId = cleanPaymentId,
+                razorpayOrderId = expectedOrderId,
+                razorpaySignature = signature.orEmpty(),
+                backendUrlOverride = backendUrlOverride
+            )
+            if (verifyRes.isFailure) {
+                _isBusy.value = false
+                showMessage(verifyRes.exceptionOrNull()?.localizedMessage ?: "Razorpay payment verification failed.")
+                return@launch
+            }
+            val verificationMode = verifyRes.getOrDefault("CLIENT_CHECKOUT")
+
+            when (purpose) {
+                is RazorpayCheckoutPurpose.CaptainWalletTopUp -> {
+                    val creditRes = growthRepository.creditCaptainWalletFromRazorpay(
+                        captain = purpose.captain,
+                        amountInr = purpose.amountInr,
+                        razorpayPaymentId = cleanPaymentId,
+                        razorpayOrderId = expectedOrderId,
+                        verificationMode = verificationMode
+                    )
+                    _isBusy.value = false
+                    creditRes.onSuccess {
+                        onSuccessCallback?.invoke()
+                        showMessage("₹${purpose.amountInr} added instantly to your Captain Wallet via Razorpay! (ID: $cleanPaymentId)")
+                    }.onFailure { err ->
+                        showMessage(err.localizedMessage ?: "Payment captured ($cleanPaymentId), but wallet credit failed.")
+                    }
+                }
+
+                is RazorpayCheckoutPurpose.UserWalletTopUp -> {
+                    val creditRes = growthRepository.creditUserWalletFromRazorpay(
+                        user = purpose.user,
+                        amountInr = purpose.amountInr,
+                        razorpayPaymentId = cleanPaymentId,
+                        razorpayOrderId = expectedOrderId,
+                        verificationMode = verificationMode
+                    )
+                    _isBusy.value = false
+                    creditRes.onSuccess {
+                        onSuccessCallback?.invoke()
+                        showMessage("₹${purpose.amountInr} added instantly to your Sawari Wallet via Razorpay! (ID: $cleanPaymentId)")
+                    }.onFailure { err ->
+                        showMessage(err.localizedMessage ?: "Payment captured ($cleanPaymentId), but wallet credit failed.")
+                    }
+                }
+
+                is RazorpayCheckoutPurpose.UserRideOnlinePayment -> {
+                    val settleRes = repository.recordRideOnlineRazorpayPaymentAndComplete(
+                        rideId = purpose.ride.id,
+                        user = purpose.user,
+                        amountInr = purpose.amountInr,
+                        razorpayPaymentId = cleanPaymentId,
+                        razorpayOrderId = expectedOrderId,
+                        verificationMode = verificationMode
+                    )
+                    _isBusy.value = false
+                    settleRes.onSuccess {
+                        onSuccessCallback?.invoke()
+                        viewModelScope.launch {
+                            retentionCleaner.cleanupFinishedRideTracking(purpose.ride.id)
+                        }
+                        showMessage("₹${purpose.amountInr} paid online via Razorpay! Ride completed & Captain wallet settled automatically.")
+                    }.onFailure { err ->
+                        showMessage(err.localizedMessage ?: "Online payment captured ($cleanPaymentId), but ride settlement failed.")
+                    }
+                }
+
+                is RazorpayCheckoutPurpose.UserServiceOrderOnlinePayment -> {
+                    when (purpose.serviceKind) {
+                        ServiceOrderKind.PARCEL -> {
+                            val payRes = extensionRepository.recordParcelOnlineRazorpayPayment(
+                                orderId = purpose.orderId,
+                                user = purpose.user,
+                                amountInr = purpose.amountInr,
+                                razorpayPaymentId = cleanPaymentId,
+                                razorpayOrderId = expectedOrderId,
+                                verificationMode = verificationMode
+                            )
+                            _isBusy.value = false
+                            payRes.onSuccess {
+                                onSuccessCallback?.invoke()
+                                showMessage("₹${purpose.amountInr} paid online via Razorpay! Captain ko cash mat dein — Drop Photo ke baad unke wallet mein auto credit ho jayega.")
+                            }.onFailure { err ->
+                                showMessage(err.localizedMessage ?: "Online payment captured ($cleanPaymentId), but parcel update failed.")
+                            }
+                        }
+
+                        ServiceOrderKind.SCHEDULED_RIDE -> {
+                            val settleRes = extensionRepository.recordScheduledRideOnlineRazorpayPaymentAndComplete(
+                                bookingId = purpose.orderId,
+                                user = purpose.user,
+                                amountInr = purpose.amountInr,
+                                razorpayPaymentId = cleanPaymentId,
+                                razorpayOrderId = expectedOrderId,
+                                verificationMode = verificationMode
+                            )
+                            _isBusy.value = false
+                            settleRes.onSuccess {
+                                onSuccessCallback?.invoke()
+                                showMessage("₹${purpose.amountInr} paid online via Razorpay! Scheduled Ride completed & Captain wallet settled automatically.")
+                            }.onFailure { err ->
+                                showMessage(err.localizedMessage ?: "Online payment captured ($cleanPaymentId), but scheduled ride settlement failed.")
+                            }
+                        }
+
+                        ServiceOrderKind.RENTAL_OUTSTATION -> {
+                            val settleRes = extensionRepository.recordRentalOnlineRazorpayPaymentAndComplete(
+                                bookingId = purpose.orderId,
+                                user = purpose.user,
+                                amountInr = purpose.amountInr,
+                                razorpayPaymentId = cleanPaymentId,
+                                razorpayOrderId = expectedOrderId,
+                                verificationMode = verificationMode
+                            )
+                            _isBusy.value = false
+                            settleRes.onSuccess {
+                                onSuccessCallback?.invoke()
+                                showMessage("₹${purpose.amountInr} paid online via Razorpay! Rental/Outstation trip completed & Captain wallet settled automatically.")
+                            }.onFailure { err ->
+                                showMessage(err.localizedMessage ?: "Online payment captured ($cleanPaymentId), but rental settlement failed.")
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fun handleRazorpayPaymentError(code: Int, description: String?) {
+        activeRazorpayPurpose = null
+        activeRazorpayOrderId = null
+        activeRazorpayOnSuccess = null
+        val cleaned = description?.trim().orEmpty()
+        val msg = when {
+            cleaned.contains("cancel", ignoreCase = true) || code == 2 -> "Razorpay payment cancelled."
+            cleaned.isNotBlank() && !cleaned.startsWith("{") -> "Payment failed: $cleaned"
+            else -> "Razorpay payment was not completed (code $code). Please try again."
+        }
+        showMessage(msg)
     }
 
     fun captainRequestPromoPayout(
@@ -4108,13 +4734,14 @@ class SawariViewModel(
     }
 
     companion object {
-        private const val SESSION_PREFS_NAME = "sawari_session_prefs"
+        internal const val SESSION_PREFS_NAME = "sawari_session_prefs"
         private const val PREF_ACTIVE_USER_UID = "active_user_uid"
         private const val PREF_ACTIVE_CAPTAIN_UID = "active_captain_uid"
         private const val PREF_LAST_ACTIVE_ROLE = "last_active_role"
         private const val PREF_IS_DIRECT_LOGIN_SESSION = "is_direct_login_session"
         private const val PREF_SEEN_CHALLENGE_TS_PREFIX = "seen_challenge_ts_"
-        private const val PREF_APP_THEME = "cached_app_theme"
+        internal const val PREF_APP_THEME = "cached_app_theme"
+        internal const val PREF_LOCAL_THEME_OVERRIDE = "local_device_theme_override"
 
         val Factory: ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {

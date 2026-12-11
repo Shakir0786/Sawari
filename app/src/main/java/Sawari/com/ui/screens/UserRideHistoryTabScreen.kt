@@ -47,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.ads.nativead.NativeAd
@@ -66,6 +67,7 @@ import Sawari.com.ui.theme.GlassBorder
 import Sawari.com.ui.theme.ObsidianBg
 import Sawari.com.ui.theme.OnAmberText
 import Sawari.com.ui.theme.SawariAmber
+import Sawari.com.ui.theme.SawariAmberBright
 import Sawari.com.ui.theme.SawariAmberDark
 import Sawari.com.ui.theme.SawariAmberSurface
 import Sawari.com.ui.theme.SawariBlue
@@ -75,6 +77,7 @@ import Sawari.com.ui.theme.SawariCoralSurface
 import Sawari.com.ui.theme.SawariEmerald
 import Sawari.com.ui.theme.SawariEmeraldBright
 import Sawari.com.ui.theme.SawariEmeraldSurface
+import Sawari.com.ui.theme.SubtleDivider
 import Sawari.com.ui.theme.TextPrimary
 import Sawari.com.ui.theme.TextSecondary
 import Sawari.com.util.generateAndShareRideReceiptPdf
@@ -144,7 +147,6 @@ fun UserRideHistoryTabScreen(
     val cancelledRides = remember(historyRides) {
         historyRides.filter { it.status == RideStatus.CANCELLED.wireValue }
     }
-    val totalSpentInr = remember(completedRides) { completedRides.sumOf { it.fareInr } }
     val totalSavedInr = remember(completedRides) { completedRides.sumOf { it.discountInr } }
 
     val visibleRides = remember(historyRides, completedRides, cancelledRides, selectedFilter) {
@@ -171,9 +173,6 @@ fun UserRideHistoryTabScreen(
     val cancelledParcels = remember(userParcels) {
         userParcels.filter { it.status == ServiceBookingStatus.CANCELLED.wireValue }
     }
-    val totalParcelSpentInr = remember(deliveredParcels) {
-        deliveredParcels.sumOf { it.fareInr.coerceAtLeast(0L) }
-    }
     val visibleParcels = remember(userParcels, deliveredParcels, activeParcels, cancelledParcels, selectedParcelFilter) {
         when (selectedParcelFilter) {
             UserParcelHistoryFilter.ALL -> userParcels
@@ -191,52 +190,83 @@ fun UserRideHistoryTabScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Rides | Parcels Switcher
+        // Rides | Parcels Segmented Pill Switcher
         item(key = "user_history_category_tabs") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = ElevatedCard,
+                border = BorderStroke(1.dp, GlassBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                FilterChip(
-                    selected = selectedCategory == UserHistoryCategory.RIDES,
-                    onClick = { selectedCategory = UserHistoryCategory.RIDES },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.DirectionsCar,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text("Rides (${historyRides.size})", fontWeight = FontWeight.ExtraBold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SawariAmberSurface,
-                        selectedLabelColor = SawariAmberDark,
-                        selectedLeadingIconColor = SawariAmberDark
-                    ),
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("user_history_mode_rides")
-                )
-                FilterChip(
-                    selected = selectedCategory == UserHistoryCategory.PARCELS,
-                    onClick = { selectedCategory = UserHistoryCategory.PARCELS },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.LocalShipping,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text("Parcels (${userParcels.size})", fontWeight = FontWeight.ExtraBold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SawariEmeraldSurface,
-                        selectedLabelColor = SawariEmeraldBright,
-                        selectedLeadingIconColor = SawariEmeraldBright
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("user_history_mode_parcels")
-                )
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    val ridesSelected = selectedCategory == UserHistoryCategory.RIDES
+                    Surface(
+                        onClick = { selectedCategory = UserHistoryCategory.RIDES },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (ridesSelected) SawariAmber else Color.Transparent,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .testTag("user_history_mode_rides")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DirectionsCar,
+                                contentDescription = null,
+                                tint = if (ridesSelected) OnAmberText else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Rides (${historyRides.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (ridesSelected) OnAmberText else TextSecondary,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+
+                    val parcelsSelected = selectedCategory == UserHistoryCategory.PARCELS
+                    Surface(
+                        onClick = { selectedCategory = UserHistoryCategory.PARCELS },
+                        shape = RoundedCornerShape(12.dp),
+                        color = if (parcelsSelected) SawariEmeraldSurface else Color.Transparent,
+                        border = if (parcelsSelected) BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.6f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(46.dp)
+                            .testTag("user_history_mode_parcels")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalShipping,
+                                contentDescription = null,
+                                tint = if (parcelsSelected) SawariEmeraldBright else TextSecondary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Parcels (${userParcels.size})",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = if (parcelsSelected) SawariEmeraldBright else TextSecondary,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -281,12 +311,6 @@ fun UserRideHistoryTabScreen(
                                 modifier = Modifier.weight(1f)
                             )
                             RideHistoryKpiTile(
-                                label = "Total Paid",
-                                value = "₹$totalParcelSpentInr",
-                                accent = SawariAmberDark,
-                                modifier = Modifier.weight(1f)
-                            )
-                            RideHistoryKpiTile(
                                 label = "Active",
                                 value = "${activeParcels.size}",
                                 accent = SawariBlue,
@@ -308,7 +332,7 @@ fun UserRideHistoryTabScreen(
                         label = { Text("All (${userParcels.size})", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = SawariAmberSurface,
-                            selectedLabelColor = SawariAmberDark
+                            selectedLabelColor = SawariAmberBright
                         ),
                         modifier = Modifier.testTag("user_parcel_history_filter_all")
                     )
@@ -443,20 +467,25 @@ fun UserRideHistoryTabScreen(
                                 }
                             }
 
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 2.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(9.dp)
+                                            .size(10.dp)
                                             .clip(CircleShape)
                                             .background(SawariEmerald)
                                     )
                                     Text(
                                         text = parcel.pickupAddress,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Medium,
                                         maxLines = 1,
@@ -465,17 +494,17 @@ fun UserRideHistoryTabScreen(
                                 }
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Box(
                                         modifier = Modifier
-                                            .size(9.dp)
+                                            .size(10.dp)
                                             .clip(CircleShape)
                                             .background(SawariCoral)
                                     )
                                     Text(
                                         text = parcel.dropAddress,
-                                        style = MaterialTheme.typography.bodySmall,
+                                        style = MaterialTheme.typography.bodyMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
@@ -484,7 +513,7 @@ fun UserRideHistoryTabScreen(
                                 }
                             }
 
-                            HorizontalDivider(color = GlassBorder)
+                            HorizontalDivider(color = SubtleDivider)
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -529,17 +558,25 @@ fun UserRideHistoryTabScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.History,
-                            contentDescription = null,
-                            tint = SawariAmberDark,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SawariAmberSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = null,
+                                tint = SawariAmberBright,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                         Text(
                             text = strings.pastRidesTitle,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -547,18 +584,12 @@ fun UserRideHistoryTabScreen(
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         RideHistoryKpiTile(
                             label = "Completed",
                             value = "${completedRides.size}",
-                            accent = SawariEmerald,
-                            modifier = Modifier.weight(1f)
-                        )
-                        RideHistoryKpiTile(
-                            label = "Total Spent",
-                            value = "₹$totalSpentInr",
-                            accent = SawariAmberDark,
+                            accent = SawariEmeraldBright,
                             modifier = Modifier.weight(1f)
                         )
                         RideHistoryKpiTile(
@@ -584,7 +615,7 @@ fun UserRideHistoryTabScreen(
                     label = { Text("All (${historyRides.size})", fontWeight = FontWeight.Bold) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = SawariAmberSurface,
-                        selectedLabelColor = SawariAmberDark
+                        selectedLabelColor = SawariAmberBright
                     ),
                     modifier = Modifier.testTag("ride_history_filter_all")
                 )
@@ -614,7 +645,7 @@ fun UserRideHistoryTabScreen(
         if (visibleRides.isEmpty()) {
             item(key = "ride_history_empty") {
                 Surface(
-                    shape = RoundedCornerShape(18.dp),
+                    shape = RoundedCornerShape(20.dp),
                     color = CharcoalSurface,
                     border = BorderStroke(1.dp, GlassBorder),
                     modifier = Modifier
@@ -624,27 +655,38 @@ fun UserRideHistoryTabScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(24.dp),
+                            .padding(horizontal = 24.dp, vertical = 28.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DirectionsCar,
-                            contentDescription = null,
-                            tint = SawariAmberDark,
-                            modifier = Modifier.size(36.dp)
-                        )
+                        Box(
+                            modifier = Modifier
+                                .size(60.dp)
+                                .clip(CircleShape)
+                                .background(SawariAmberSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DirectionsCar,
+                                contentDescription = null,
+                                tint = SawariAmberBright,
+                                modifier = Modifier.size(30.dp)
+                            )
+                        }
                         Text(
                             text = strings.rideHistoryEmptyTitle,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
                         )
                         Text(
                             text = strings.rideHistoryEmptyBody,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
                         )
+                        Spacer(Modifier.height(2.dp))
                         Button(
                             onClick = onBookNewRide,
                             colors = ButtonDefaults.buttonColors(
@@ -652,11 +694,16 @@ fun UserRideHistoryTabScreen(
                                 contentColor = OnAmberText
                             ),
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 0.dp),
                             modifier = Modifier
-                                .height(48.dp)
+                                .height(50.dp)
                                 .testTag("ride_history_book_now_button")
                         ) {
-                            Text(strings.bookARideTitle, fontWeight = FontWeight.ExtraBold)
+                            Text(
+                                text = strings.bookARideTitle,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold
+                            )
                         }
                     }
                 }
@@ -953,25 +1000,25 @@ private fun RideHistoryKpiTile(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(12.dp),
+        shape = RoundedCornerShape(14.dp),
         color = ElevatedCard,
         border = BorderStroke(1.dp, GlassBorder),
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp)
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = TextSecondary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleMedium,
+                style = MaterialTheme.typography.titleLarge,
                 color = accent,
                 fontWeight = FontWeight.ExtraBold
             )

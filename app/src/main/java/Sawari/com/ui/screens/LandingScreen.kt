@@ -105,8 +105,8 @@ fun LandingScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(38.dp)
-                            .clip(RoundedCornerShape(12.dp))
+                            .size(42.dp)
+                            .clip(RoundedCornerShape(13.dp))
                             .background(SawariAmber),
                         contentAlignment = Alignment.Center
                     ) {
@@ -114,22 +114,22 @@ fun LandingScreen(
                             imageVector = Icons.Rounded.TwoWheeler,
                             contentDescription = "Sawari Logo",
                             tint = OnAmberText,
-                            modifier = Modifier.size(22.dp)
+                            modifier = Modifier.size(24.dp)
                         )
                     }
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = "Sawari",
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.headlineSmall,
                             color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
+                            fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         Text(
                             text = strings.appTagline,
-                            style = MaterialTheme.typography.labelSmall,
+                            style = MaterialTheme.typography.labelMedium,
                             color = SawariEmerald,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -249,8 +249,8 @@ fun LandingScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -258,10 +258,10 @@ fun LandingScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(56.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
-                                    Brush.linearGradient(listOf(SawariAmber, SawariAmberDark))
+                                    Brush.linearGradient(listOf(SawariAmber, SawariAmber.copy(alpha = 0.8f)))
                                 ),
                             contentAlignment = Alignment.Center
                         ) {
@@ -278,9 +278,9 @@ fun LandingScreen(
                                 text = strings.passengerUserTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = TextPrimary,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 text = strings.passengerUserSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -297,7 +297,7 @@ fun LandingScreen(
                             onClick = onUserSignUp,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(52.dp)
                                 .testTag("user_signup_button"),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -305,7 +305,13 @@ fun LandingScreen(
                                 contentColor = OnAmberText
                             )
                         ) {
-                            Text(strings.signUp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text(
+                                text = strings.signUp,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                         Surface(
                             onClick = onUserLogin,
@@ -314,7 +320,7 @@ fun LandingScreen(
                             border = BorderStroke(1.5.dp, SawariAmber),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(52.dp)
                                 .testTag("user_login_button")
                         ) {
                             Row(
@@ -322,13 +328,20 @@ fun LandingScreen(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(strings.login, color = SawariAmberBright, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = strings.login,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = SawariAmberBright,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Spacer(Modifier.width(5.dp))
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                                     contentDescription = null,
                                     tint = SawariAmberBright,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }
@@ -348,8 +361,8 @@ fun LandingScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(18.dp),
-                    verticalArrangement = Arrangement.spacedBy(14.dp)
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -357,7 +370,7 @@ fun LandingScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(54.dp)
+                                .size(56.dp)
                                 .clip(RoundedCornerShape(16.dp))
                                 .background(
                                     Brush.linearGradient(listOf(SawariEmerald, SawariEmerald.copy(alpha = 0.82f)))
@@ -377,9 +390,9 @@ fun LandingScreen(
                                 text = strings.captainPartnerTitle,
                                 style = MaterialTheme.typography.titleLarge,
                                 color = TextPrimary,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.ExtraBold
                             )
-                            Spacer(Modifier.height(2.dp))
+                            Spacer(Modifier.height(3.dp))
                             Text(
                                 text = strings.captainPartnerSubtitle,
                                 style = MaterialTheme.typography.bodyMedium,
@@ -396,7 +409,7 @@ fun LandingScreen(
                             onClick = onCaptainSignUp,
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(52.dp)
                                 .testTag("captain_signup_button"),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -404,7 +417,13 @@ fun LandingScreen(
                                 contentColor = onEmeraldText
                             )
                         ) {
-                            Text(strings.signUp, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
+                            Text(
+                                text = strings.signUp,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
                         }
                         Surface(
                             onClick = onCaptainLogin,
@@ -413,7 +432,7 @@ fun LandingScreen(
                             border = BorderStroke(1.5.dp, SawariEmerald),
                             modifier = Modifier
                                 .weight(1f)
-                                .height(48.dp)
+                                .height(52.dp)
                                 .testTag("captain_login_button")
                         ) {
                             Row(
@@ -421,13 +440,20 @@ fun LandingScreen(
                                 horizontalArrangement = Arrangement.Center,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(strings.login, color = SawariEmerald, fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
-                                Spacer(Modifier.width(4.dp))
+                                Text(
+                                    text = strings.login,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = SawariEmerald,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                                Spacer(Modifier.width(5.dp))
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                                     contentDescription = null,
                                     tint = SawariEmerald,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                         }

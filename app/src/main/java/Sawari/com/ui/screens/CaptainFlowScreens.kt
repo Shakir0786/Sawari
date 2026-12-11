@@ -15,6 +15,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -62,11 +63,13 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Navigation
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PhotoLibrary
 import androidx.compose.material.icons.rounded.Policy
+import androidx.compose.material.icons.rounded.QrCode2
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Star
@@ -121,6 +124,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -154,6 +159,8 @@ import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariFeatureConfig
 import Sawari.com.model.SawariRide
+import Sawari.com.model.calculateRideSettlement
+import Sawari.com.util.SawariPaymentQrGenerator
 import Sawari.com.model.ServiceBookingStatus
 import Sawari.com.model.UiState
 import Sawari.com.model.UserNotificationItem
@@ -178,8 +185,10 @@ import androidx.compose.material.icons.rounded.Shield
 import Sawari.com.safety.SAFETY_ALERT_SOS
 import Sawari.com.safety.SAFETY_TRIGGER_CAPTAIN
 import Sawari.com.ui.components.ActiveRideSafetyRadarMonitor
+import Sawari.com.ui.components.NotificationBellTopButton
 import Sawari.com.ui.components.SafetyShieldSosMenuDialog
 import Sawari.com.ui.components.SosEmergencyDialog
+import Sawari.com.ui.components.UserNotificationSidebarOverlay
 import Sawari.com.ui.components.Vehicle3DAvatar
 import Sawari.com.verification.FaceVerificationResult
 import Sawari.com.ui.theme.CharcoalSurface
@@ -1459,6 +1468,11 @@ fun CaptainDashboardScreen(
     joinedChallengesCount: Int = 0,
     language: Sawari.com.ui.i18n.SawariLanguage = Sawari.com.ui.i18n.SawariLanguage.ENGLISH,
     onToggleLanguage: () -> Unit = {},
+    activeAppTheme: Sawari.com.model.SawariAppTheme = Sawari.com.model.SawariAppTheme.STANDARD_LIGHT,
+    adminDefaultTheme: Sawari.com.model.SawariAppTheme = Sawari.com.model.SawariAppTheme.STANDARD_LIGHT,
+    localThemeOverride: Sawari.com.model.SawariAppTheme? = null,
+    onSelectLocalTheme: (Sawari.com.model.SawariAppTheme) -> Unit = {},
+    onResetThemeToAdminDefault: () -> Unit = {},
     isSatellite: Boolean,
     isBusy: Boolean,
     onToggleSatellite: () -> Unit,
@@ -1473,6 +1487,7 @@ fun CaptainDashboardScreen(
     onReachedDropLocation: (String) -> Unit,
     onProceedToPayment: (String) -> Unit,
     onCollectAmount: (String) -> Unit,
+    onConfirmQrOnlinePayment: (String, Long) -> Unit = { _, _ -> },
     onSubmitPassengerRating: (String, Long, Boolean) -> Unit,
     onEmergencyEndRide: (String, String) -> Unit = { _, _ -> },
     onDismissCompletedRideBill: () -> Unit,
@@ -1493,7 +1508,7 @@ fun CaptainDashboardScreen(
     captainTopUpRequests: List<WalletTopUpRequest> = emptyList(),
     captainNotifications: List<UserNotificationItem> = emptyList(),
     onCompressUri: (Context, Uri, (String) -> Unit) -> Unit = { _, _, _ -> },
-    onSubmitWalletTopUp: (Long, String, String, () -> Unit) -> Unit = { _, _, _, _ -> },
+    onPayWalletTopUpWithRazorpay: (Long, () -> Unit) -> Unit = { _, _ -> },
     onBuyDutyPassFromWallet: (DutyPassPlan) -> Unit = {},
     onRequestPayout: (String, Long, () -> Unit) -> Unit = { _, _, _ -> },
     onShowMessage: (String) -> Unit = {},
@@ -1519,14 +1534,35 @@ fun CaptainDashboardScreen(
     onSaveDailyGoal: (Long) -> Unit = {},
     onOpenServiceOrders: () -> Unit = {},
     onOpenParcelOrders: () -> Unit = onOpenServiceOrders,
+    allRideChallenges: List<RideChallenge> = emptyList(),
+    joinedChallenges: List<Sawari.com.model.CaptainChallengeProgress> = emptyList(),
+    onAcceptChallenge: (RideChallenge) -> Unit = {},
     onLogout: () -> Unit,
     onBack: () -> Unit
 ) {
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
+    var showNotificationSidebar by remember { mutableStateOf(false) }
+    var showThemeStudioDialog by remember { mutableStateOf(false) }
+    var locallyReadNotifIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val unreadNotificationCount = remember(captainNotifications, locallyReadNotifIds) {
+        captainNotifications.count { !it.isRead && it.id !in locallyReadNotifIds }
+    }
+
+    LaunchedEffect(showNotificationSidebar, captainNotifications) {
+        if (showNotificationSidebar) {
+            val unreadItems = captainNotifications.filter { !it.isRead && it.id !in locallyReadNotifIds }
+            if (unreadItems.isNotEmpty()) {
+                locallyReadNotifIds = locallyReadNotifIds + unreadItems.map { it.id }
+                unreadItems.forEach { onMarkNotificationRead(it.id) }
+            }
+        }
+    }
 
     BackHandler {
-        if (captainRides.any { it.isRideInProgress() } || activeOrderLock != null) {
+        if (showNotificationSidebar) {
+            showNotificationSidebar = false
+        } else if (captainRides.any { it.isRideInProgress() } || activeOrderLock != null) {
             onShowMessage("Please complete your active order first.")
         } else if (drawerState.isOpen) {
             drawerScope.launch { drawerState.close() }
@@ -1655,6 +1691,7 @@ fun CaptainDashboardScreen(
     var showNegativeWalletDialog by remember { mutableStateOf(false) }
     var showOnDutySelfieDialog by remember { mutableStateOf(false) }
     var showReachedDropConfirmDialog by remember { mutableStateOf(false) }
+    var pendingQrOnlineConfirmRide by remember { mutableStateOf<Pair<SawariRide, Long>?>(null) }
     var pendingPassengerRatingRide by remember { mutableStateOf<SawariRide?>(null) }
     var passengerRatingStars by remember(pendingPassengerRatingRide?.id) { mutableIntStateOf(5) }
     val captainPastRides = remember(captainRides) {
@@ -1953,6 +1990,46 @@ fun CaptainDashboardScreen(
                         modifier = Modifier.testTag("captain_drawer_language_toggle")
                     )
 
+                    // Per-device App Theme Studio inside Captain Drawer
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            drawerScope.launch { drawerState.close() }
+                            showThemeStudioDialog = true
+                        },
+                        icon = { Icon(Icons.Rounded.Palette, contentDescription = null, tint = SawariAmberDark) },
+                        label = {
+                            Text(
+                                text = if (language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "ऐप थीम" else "App Theme",
+                                fontWeight = FontWeight.ExtraBold,
+                                color = TextPrimary
+                            )
+                        },
+                        badge = {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (localThemeOverride == null) SawariEmeraldSurface else SawariAmberSurface
+                            ) {
+                                Text(
+                                    text = if (localThemeOverride == null) {
+                                        if (language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "डिफ़ॉल्ट" else "DEFAULT"
+                                    } else {
+                                        activeAppTheme.badgeLabel
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (localThemeOverride == null) SawariEmeraldBright else SawariAmberDark,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = ElevatedCard
+                        ),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("captain_drawer_theme_studio")
+                    )
+
                     // Dedicated Challenges Sections inside Captain Drawer
                     NavigationDrawerItem(
                         selected = false,
@@ -2232,37 +2309,19 @@ fun CaptainDashboardScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
-                            Box {
-                                IconButton(
-                                    onClick = onOpenAllChallenges,
-                                    modifier = Modifier.testTag("captain_notification_bell_button")
-                                ) {
-                                    Icon(
-                                        imageVector = if (unseenChallengesCount > 0) Icons.Rounded.NotificationsActive else Icons.Rounded.Notifications,
-                                        contentDescription = "Challenge Notifications",
-                                        tint = if (unseenChallengesCount > 0) SawariAmberDark else TextPrimary,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                                if (unseenChallengesCount > 0) {
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = SawariCoral,
-                                        modifier = Modifier
-                                            .align(Alignment.TopEnd)
-                                            .padding(top = 4.dp, end = 4.dp)
-                                            .testTag("captain_notification_bell_badge")
-                                    ) {
-                                        Text(
-                                            text = if (unseenChallengesCount > 9) "9+" else unseenChallengesCount.toString(),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
-                                        )
+                            NotificationBellTopButton(
+                                unreadCount = unreadNotificationCount,
+                                onClick = {
+                                    val unreadItems = captainNotifications.filter { !it.isRead && it.id !in locallyReadNotifIds }
+                                    if (unreadItems.isNotEmpty()) {
+                                        locallyReadNotifIds = locallyReadNotifIds + unreadItems.map { it.id }
+                                        unreadItems.forEach { onMarkNotificationRead(it.id) }
                                     }
-                                }
-                            }
+                                    showNotificationSidebar = true
+                                },
+                                buttonTestTag = "captain_notification_bell_button",
+                                badgeTestTag = "captain_notification_bell_badge"
+                            )
 
                             Text(
                                 text = if (captain.onlineActive) capStrings.dutyOnShort else capStrings.dutyOffShort,
@@ -2427,6 +2486,10 @@ fun CaptainDashboardScreen(
                                 openRentalCount = openRentalCount,
                                 onSaveDailyGoal = onSaveDailyGoal,
                                 onOpenServiceOrders = onOpenServiceOrders,
+                                allRideChallenges = allRideChallenges,
+                                joinedChallenges = joinedChallenges,
+                                nowMillis = nowMillis,
+                                onAcceptChallenge = onAcceptChallenge,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -2579,8 +2642,7 @@ fun CaptainDashboardScreen(
                                 topUpRequests = captainTopUpRequests,
                                 operationsSettings = operationsSettings,
                                 isBusy = isBusy,
-                                onCompressUri = onCompressUri,
-                                onSubmitWalletTopUp = onSubmitWalletTopUp,
+                                onPayTopUpWithRazorpay = onPayWalletTopUpWithRazorpay,
                                 onBuyDutyPassFromWallet = onBuyDutyPassFromWallet,
                                 onRequestPayout = onRequestPayout,
                                 onShowMessage = onShowMessage,
@@ -2607,8 +2669,8 @@ fun CaptainDashboardScreen(
                 }
 
                 // 3. Persistent 4-Tab Material 3 Bottom Navigation Bar (Home, Search Ride, Wallet, Ride History)
-                val unreadHomeAlerts = remember(captainNotifications, unreadSupportCount, unseenChallengesCount) {
-                    captainNotifications.count { !it.isRead } + unreadSupportCount + unseenChallengesCount
+                val unreadHomeAlerts = remember(unreadNotificationCount, unreadSupportCount, unseenChallengesCount) {
+                    unreadNotificationCount + unreadSupportCount + unseenChallengesCount
                 }
                 HorizontalDivider(color = GlassBorder)
                 NavigationBar(
@@ -3317,78 +3379,305 @@ fun CaptainDashboardScreen(
                         }
                     } else if (isAwaitingPayment) {
                         val cashDue = activeRide.effectiveCashToPayInr
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = SawariEmerald.copy(alpha = 0.10f),
-                            border = BorderStroke(1.5.dp, SawariEmerald),
+                        val cashPreview = remember(
+                            activeRide.id,
+                            activeRide.fareInr,
+                            activeRide.walletPaidAmount,
+                            activeRide.onlinePaidAmount,
+                            cashDue,
+                            operationsSettings
+                        ) {
+                            calculateRideSettlement(
+                                baseFareInr = activeRide.effectiveCaptainEarningInr,
+                                platformFeeInr = activeRide.platformFeeInr,
+                                discountInr = activeRide.discountInr,
+                                walletPaidInr = activeRide.walletPaidAmount,
+                                cashToCollectInr = cashDue,
+                                onlinePaidInr = activeRide.onlinePaidAmount,
+                                operationsSettings = operationsSettings
+                            )
+                        }
+                        val onlinePreview = remember(
+                            activeRide.id,
+                            activeRide.fareInr,
+                            activeRide.walletPaidAmount,
+                            activeRide.onlinePaidAmount,
+                            cashDue,
+                            operationsSettings
+                        ) {
+                            calculateRideSettlement(
+                                baseFareInr = activeRide.effectiveCaptainEarningInr,
+                                platformFeeInr = activeRide.platformFeeInr,
+                                discountInr = activeRide.discountInr,
+                                walletPaidInr = activeRide.walletPaidAmount,
+                                cashToCollectInr = 0L,
+                                onlinePaidInr = activeRide.onlinePaidAmount + cashDue,
+                                operationsSettings = operationsSettings
+                            )
+                        }
+                        val qrBitmap = remember(activeRide.id, cashDue) {
+                            if (cashDue > 0L) {
+                                val payload = SawariPaymentQrGenerator.buildRidePaymentQrPayload(
+                                    rideId = activeRide.id,
+                                    amountInr = cashDue
+                                )
+                                SawariPaymentQrGenerator.generateQrBitmap(payload, sizePx = 440)
+                            } else {
+                                null
+                            }
+                        }
+
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .testTag("captain_payment_summary_card")
+                                .heightIn(max = 390.dp)
+                                .verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            // 1. Bill Summary Card
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = SawariEmerald.copy(alpha = 0.10f),
+                                border = BorderStroke(1.5.dp, SawariEmerald),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("captain_payment_summary_card")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
-                                    Icon(Icons.Rounded.Payments, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(20.dp))
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Icon(Icons.Rounded.Payments, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(20.dp))
+                                            Text(
+                                                text = capStrings.syncPaymentSummary,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = SawariEmerald.copy(alpha = 0.18f)
+                                        ) {
+                                            Text(
+                                                text = if (cashDue > 0L) "Bill ₹$cashDue" else "Paid Online",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = SawariEmerald,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                            )
+                                        }
+                                    }
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Total Ride Bill", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                        Text("₹${activeRide.fareInr}", style = MaterialTheme.typography.bodyMedium, color = TextPrimary, fontWeight = FontWeight.ExtraBold)
+                                    }
+                                    if (activeRide.discountInr > 0L) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(capStrings.promoDiscountLabel, style = MaterialTheme.typography.bodySmall, color = SawariAmberBright)
+                                            Text("-₹${activeRide.discountInr}", style = MaterialTheme.typography.bodySmall, color = SawariAmberBright, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (activeRide.walletPaidAmount > 0L) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(capStrings.paidViaWalletLabel, style = MaterialTheme.typography.bodySmall, color = SawariBlue)
+                                            Text("-₹${activeRide.walletPaidAmount}", style = MaterialTheme.typography.bodySmall, color = SawariBlue, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    if (activeRide.onlinePaidAmount > 0L) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Paid Online", style = MaterialTheme.typography.bodySmall, color = SawariBlue)
+                                            Text("-₹${activeRide.onlinePaidAmount}", style = MaterialTheme.typography.bodySmall, color = SawariBlue, fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    HorizontalDivider(color = SawariEmerald.copy(alpha = 0.30f))
                                     Text(
-                                        text = capStrings.syncPaymentSummary,
+                                        text = if (cashDue > 0L) {
+                                            "Collect ₹$cashDue (Cash OR Online QR)"
+                                        } else {
+                                            "${capStrings.totalToCollectLabel}: ₹0 (${capStrings.walletPaidTag})"
+                                        },
                                         style = MaterialTheme.typography.titleSmall,
-                                        color = TextPrimary,
+                                        color = SawariEmerald,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text(capStrings.yourEarningLabel, style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                    Text("₹${activeRide.effectiveCaptainEarningInr}", style = MaterialTheme.typography.bodyMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
-                                }
-                                if (activeRide.platformFeeInr > 0L) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(capStrings.platformFeeUserPaid, style = MaterialTheme.typography.bodySmall, color = SawariBlue, fontWeight = FontWeight.SemiBold)
-                                        Text("+ ₹${activeRide.platformFeeInr}", style = MaterialTheme.typography.bodySmall, color = SawariBlue, fontWeight = FontWeight.ExtraBold)
+                            }
+
+                            // 2. Automatic Exact-Amount Payment QR Code Card (when cashDue > 0)
+                            if (cashDue > 0L && qrBitmap != null) {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = CharcoalSurface,
+                                    border = BorderStroke(1.2.dp, SawariBlue.copy(alpha = 0.55f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("captain_ride_payment_qr_card")
+                                ) {
+                                    Column(
+                                        modifier = Modifier.padding(12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = SawariBlue, modifier = Modifier.size(20.dp))
+                                                Text(
+                                                    text = "Auto QR Code • ₹$cashDue",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = TextPrimary,
+                                                    fontWeight = FontWeight.ExtraBold
+                                                )
+                                            }
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = SawariBlue.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = "Sawari Online",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = SawariBlue,
+                                                    fontWeight = FontWeight.Bold,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                                )
+                                            }
+                                        }
+                                        Surface(
+                                            shape = RoundedCornerShape(14.dp),
+                                            color = Color.White,
+                                            border = BorderStroke(1.dp, GlassBorder),
+                                            modifier = Modifier.size(164.dp)
+                                        ) {
+                                            Image(
+                                                bitmap = qrBitmap.asImageBitmap(),
+                                                contentDescription = "Scan QR code to pay ₹$cashDue online to Sawari",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .padding(8.dp)
+                                            )
+                                        }
+                                        Text(
+                                            text = "User ₹$cashDue ka QR scan karke Online (GPay/PhonePe/Paytm/Razorpay) pay kar sakta hai ya Cash de sakta hai.",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary,
+                                            textAlign = TextAlign.Center
+                                        )
                                     }
                                 }
-                                if (activeRide.discountInr > 0L) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(capStrings.promoDiscountLabel, style = MaterialTheme.typography.bodySmall, color = SawariAmberBright)
-                                        Text("-₹${activeRide.discountInr}", style = MaterialTheme.typography.bodySmall, color = SawariAmberBright, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                if (activeRide.walletPaidAmount > 0L) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text(capStrings.paidViaWalletLabel, style = MaterialTheme.typography.bodySmall, color = SawariBlue)
-                                        Text("-₹${activeRide.walletPaidAmount}", style = MaterialTheme.typography.bodySmall, color = SawariBlue, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                HorizontalDivider(color = SawariEmerald.copy(alpha = 0.35f))
-                                Text(
-                                    text = if (cashDue > 0L) {
-                                        "${capStrings.totalToCollectLabel}: ₹$cashDue"
-                                    } else {
-                                        "${capStrings.totalToCollectLabel}: ₹0 (${capStrings.walletPaidTag})"
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = SawariEmerald,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                                if (activeRide.platformFeeInr > 0L && cashDue > 0L) {
+                            }
+
+                            // 3. Captain's Transparent Per-Ride Earning Breakdown (Cash vs Online)
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = ElevatedCard,
+                                border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.45f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("captain_expected_earning_card")
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
                                     Text(
-                                        text = "₹${activeRide.platformFeeInr} ${capStrings.platformFeeLabel}",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextSecondary
+                                        text = "Is Ride Par Aapko Kitna Milega (Your Earning)",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = SawariAmberBright,
+                                        fontWeight = FontWeight.ExtraBold
                                     )
+                                    if (cashDue > 0L) {
+                                        val onlineNetCredit = onlinePreview.walletEarningCreditInr + onlinePreview.promoCreditInr
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(
+                                                text = "Online (QR/App) -> Wallet Credit",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "+₹$onlineNetCredit",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = SawariEmerald,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                        Text(
+                                            text = "Platform fee + commission: ₹${onlinePreview.sawariRetainedInr} (${operationsSettings.onlineCreditSummaryLabel(activeRide.platformFeeInr)})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                        HorizontalDivider(color = GlassBorder)
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(
+                                                text = "Cash -> Net Earning (Wallet -₹${cashPreview.platformFeeDebitInr})",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "₹${cashPreview.captainNetRideEarningInr}",
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = SawariEmerald,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                        Text(
+                                            text = "Keep ₹$cashDue Cash • Wallet deduction: ₹${cashPreview.platformFeeDebitInr} (${operationsSettings.cashDebitSummaryLabel(activeRide.platformFeeInr)})",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = TextSecondary
+                                        )
+                                    } else {
+                                        val onlineNetCredit = onlinePreview.walletEarningCreditInr + onlinePreview.promoCreditInr
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text(
+                                                text = "Credited to Your Wallet",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = TextPrimary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                            Text(
+                                                text = "+₹$onlineNetCredit",
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = SawariEmerald,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                        if (onlinePreview.sawariRetainedInr > 0L) {
+                                            Text(
+                                                text = "After ₹${onlinePreview.sawariRetainedInr} platform fee & commission.",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
+
+                        // 4. Dual Settlement Actions: Collect Cash OR Confirm Online QR Payment
                         Button(
                             onClick = { onCollectAmount(activeRide.id) },
                             enabled = !isBusy,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(54.dp)
+                                .height(52.dp)
                                 .testTag("captain_collect_amount_button"),
                             shape = RoundedCornerShape(14.dp),
                             colors = ButtonDefaults.buttonColors(
@@ -3399,16 +3688,86 @@ fun CaptainDashboardScreen(
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null)
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (cashDue > 0L) "${capStrings.collectAmountCta} (₹$cashDue)" else capStrings.collectAmountFinishCta,
+                                text = if (cashDue > 0L) "Collect ₹$cashDue Cash & Complete" else capStrings.collectAmountFinishCta,
                                 fontWeight = FontWeight.ExtraBold
                             )
+                        }
+                        if (cashDue > 0L) {
+                            OutlinedButton(
+                                onClick = { pendingQrOnlineConfirmRide = activeRide to cashDue },
+                                enabled = !isBusy,
+                                border = BorderStroke(1.5.dp, SawariBlue),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(50.dp)
+                                    .testTag("captain_confirm_qr_online_button")
+                            ) {
+                                Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = SawariBlue, modifier = Modifier.size(18.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Online QR Paid (₹$cashDue) • Credit +₹${onlinePreview.walletEarningCreditInr + onlinePreview.promoCreditInr}",
+                                    color = SawariBlue,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
             }
             } // End Active Ride Column
         }
+
+        // Right-side sliding Captain Notification Sidebar with per-card Remove option
+        UserNotificationSidebarOverlay(
+            visible = showNotificationSidebar,
+            notifications = captainNotifications,
+            unreadSupportCount = unreadSupportCount,
+            onDismissSidebar = { showNotificationSidebar = false },
+            onRemoveNotification = onDismissNotification,
+            onNotificationClick = { notif ->
+                if (!notif.isRead) {
+                    locallyReadNotifIds = locallyReadNotifIds + notif.id
+                    onMarkNotificationRead(notif.id)
+                }
+                showNotificationSidebar = false
+                when {
+                    notif.type.contains("wallet", ignoreCase = true) ||
+                        notif.type.contains("payout", ignoreCase = true) ||
+                        notif.type.contains("bonus", ignoreCase = true) ||
+                        notif.type.contains("spin", ignoreCase = true) ||
+                        notif.type.contains("referral", ignoreCase = true) -> {
+                        onSelectTab(CaptainMainTab.WALLET)
+                    }
+                    notif.type.contains("challenge", ignoreCase = true) -> {
+                        onOpenAllChallenges()
+                    }
+                    notif.rideId.isNotBlank() || notif.type.contains("ride", ignoreCase = true) -> {
+                        onSelectTab(CaptainMainTab.SEARCH_RIDE)
+                    }
+                }
+            },
+            onOpenSupport = { onOpenSupport(null) },
+            subtitle = "Your latest Captain updates",
+            emptyBody = "You're all caught up! Admin updates, bonus alerts, and ride notices will appear here.",
+            sidebarTestTag = "captain_notification_sidebar",
+            unseenChallengesCount = unseenChallengesCount,
+            onOpenChallenges = onOpenAllChallenges
+        )
     }
+    }
+
+    if (showThemeStudioDialog) {
+        Sawari.com.ui.components.SawariThemeStudioDialog(
+            activeAppTheme = activeAppTheme,
+            adminDefaultTheme = adminDefaultTheme,
+            localThemeOverride = localThemeOverride,
+            onSelectLocalTheme = onSelectLocalTheme,
+            onResetToAdminDefault = onResetThemeToAdminDefault,
+            onDismiss = { showThemeStudioDialog = false }
+        )
     }
 
     // Incoming Dispatch Request Alert Popup with 30-second countdown (clean horizontal pill, zero raw coordinates)
@@ -3943,11 +4302,60 @@ fun CaptainDashboardScreen(
         )
     }
 
-    // Green Tick Congratulations Popup after Captain taps "Collect Amount"
+    // Confirm Online QR Payment dialog so Captain verifies passenger's QR payment before settling
+    val qrConfirmPair = pendingQrOnlineConfirmRide
+    if (qrConfirmPair != null) {
+        val (qrRide, qrAmount) = qrConfirmPair
+        val expectedCredit = operationsSettings.resolveOnlineRideCaptainCreditInr(
+            onlinePaidAmountInr = qrRide.walletPaidAmount + qrRide.onlinePaidAmount + qrAmount,
+            fallbackPlatformFeeInr = qrRide.platformFeeInr
+        )
+        AlertDialog(
+            onDismissRequest = { pendingQrOnlineConfirmRide = null },
+            containerColor = CharcoalSurface,
+            title = {
+                Text(
+                    text = "Confirm Online QR Payment",
+                    color = TextPrimary,
+                    fontWeight = FontWeight.ExtraBold
+                )
+            },
+            text = {
+                Text(
+                    text = "Kya passenger ne ₹$qrAmount Sawari QR par Online pay kar diya hai?\n\nConfirm karne par ₹$expectedCredit aapke Captain Wallet mein credit ho jayega (Platform fee + % katne ke baad).",
+                    color = TextSecondary,
+                    style = MaterialTheme.typography.bodyMedium
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        pendingQrOnlineConfirmRide = null
+                        onConfirmQrOnlinePayment(qrRide.id, qrAmount)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = SawariBlue, contentColor = Color.White),
+                    modifier = Modifier.testTag("confirm_qr_online_yes_button")
+                ) {
+                    Text("Yes, Paid Online", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                OutlinedButton(
+                    onClick = { pendingQrOnlineConfirmRide = null },
+                    modifier = Modifier.testTag("confirm_qr_online_cancel_button")
+                ) {
+                    Text(capStrings.cancel, color = TextSecondary)
+                }
+            }
+        )
+    }
+
+    // Green Tick Congratulations Popup after ride payment settles (Cash OR Online QR / Razorpay)
     if (completedRideBill != null) {
         val ride = completedRideBill.ride
         val cleanBillPickup = BijnorGeoFence.sanitizeLocationLabel(ride.pickupAddress, ride.pickupLat, ride.pickupLng, true)
         val cleanBillDrop = BijnorGeoFence.sanitizeLocationLabel(ride.dropAddress, ride.dropLat, ride.dropLng, false)
+        val totalWalletCredited = completedRideBill.walletCreditedInr + completedRideBill.promoCreditedInr
         AlertDialog(
             onDismissRequest = {
                 pendingPassengerRatingRide = ride
@@ -3962,7 +4370,7 @@ fun CaptainDashboardScreen(
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(64.dp)
+                            .size(60.dp)
                             .clip(CircleShape)
                             .background(SawariEmerald.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
@@ -3971,7 +4379,7 @@ fun CaptainDashboardScreen(
                             imageVector = Icons.Rounded.CheckCircle,
                             contentDescription = capStrings.collectedCta,
                             tint = SawariEmerald,
-                            modifier = Modifier.size(46.dp)
+                            modifier = Modifier.size(42.dp)
                         )
                     }
                     Text(
@@ -3990,7 +4398,101 @@ fun CaptainDashboardScreen(
                 }
             },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    // Prominent Per-Ride Captain Earnings Card (Cash OR Online)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = SawariEmerald.copy(alpha = 0.14f),
+                        border = BorderStroke(1.5.dp, SawariEmerald),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("captain_completed_ride_net_earning_card")
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Is Ride Par Aapko Mila",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (completedRideBill.isOnlineSettled) SawariBlue.copy(alpha = 0.20f) else SawariAmber.copy(alpha = 0.20f)
+                                ) {
+                                    Text(
+                                        text = completedRideBill.paymentMethodLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (completedRideBill.isOnlineSettled) SawariBlue else SawariAmberBright,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                            Text(
+                                text = "₹${completedRideBill.captainNetRideEarningInr}",
+                                style = MaterialTheme.typography.headlineMedium,
+                                color = SawariEmerald,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                            HorizontalDivider(color = SawariEmerald.copy(alpha = 0.30f))
+                            if (completedRideBill.isOnlineSettled) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("User Paid Online", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text("₹${ride.totalOnlineOrWalletPaidInr}", style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                }
+                                if (completedRideBill.sawariRetainedInr > 0L) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Platform Fee + Commission", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                        Text("-₹${completedRideBill.sawariRetainedInr}", style = MaterialTheme.typography.labelSmall, color = SawariAmberBright, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Credited to Your Wallet", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
+                                    Text("+₹$totalWalletCredited", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
+                                }
+                            } else {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Cash Collected", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text("₹${completedRideBill.cashToCollectInr}", style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                }
+                                if (completedRideBill.platformFeeAdjustedInr > 0L) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Deducted from Wallet (Fee + %)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                        Text("-₹${completedRideBill.platformFeeAdjustedInr}", style = MaterialTheme.typography.labelSmall, color = SawariCoral, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                if (completedRideBill.walletCreditedInr > 0L) {
+                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                        Text("Online/Wallet Share Credited", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                        Text("+₹${completedRideBill.walletCreditedInr}", style = MaterialTheme.typography.labelSmall, color = SawariEmerald, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                    Text("Net Ride Earning", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
+                                    Text("₹${completedRideBill.captainNetRideEarningInr}", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
+                                }
+                            }
+                            Text(
+                                text = "Updated Captain Wallet Balance: ${formatSignedInr(completedRideBill.newCaptainWalletBalance)}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariBlue,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
                     Text(
                         text = "Passenger: ${ride.passengerName}",
                         style = MaterialTheme.typography.bodyMedium,
@@ -4008,7 +4510,7 @@ fun CaptainDashboardScreen(
                         platformFeeInr = ride.platformFeeInr,
                         promoDiscount = ride.discountInr,
                         promoCode = ride.promoCode,
-                        walletPaidAmount = ride.walletPaidAmount,
+                        walletPaidAmount = ride.totalOnlineOrWalletPaidInr,
                         collectFromUser = ride.effectiveCashToPayInr,
                         distanceKm = ride.distanceKm,
                         waitingChargeInr = ride.waitingChargeInr
@@ -4045,7 +4547,7 @@ fun CaptainDashboardScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Platform Fee Adjustment (User Paid): ₹${completedRideBill.platformFeeAdjustedInr} adjusted from your wallet. Current Balance: ${formatSignedInr(completedRideBill.newCaptainWalletBalance)}.",
+                                text = "Cash Ride Settlement: ₹${completedRideBill.platformFeeAdjustedInr} deducted from your wallet. Current Balance: ${formatSignedInr(completedRideBill.newCaptainWalletBalance)}.",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariBlue,
                                 fontWeight = FontWeight.SemiBold,

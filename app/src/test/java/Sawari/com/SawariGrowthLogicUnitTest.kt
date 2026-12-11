@@ -18,6 +18,8 @@ import Sawari.com.model.MIN_CAPTAIN_WALLET_TOPUP_INR
 import Sawari.com.model.OperationsSettings
 import Sawari.com.model.RideChallenge
 import Sawari.com.model.RideStatus
+import Sawari.com.model.SETTLEMENT_MODE_FLAT
+import Sawari.com.model.SETTLEMENT_MODE_PERCENT
 import Sawari.com.model.SawariAppTheme
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariRide
@@ -31,11 +33,23 @@ import Sawari.com.model.calculateRideSettlement
 import Sawari.com.model.calculateWalletPaymentSplit
 import Sawari.com.model.countUnseenActiveChallenges
 import Sawari.com.model.filterActiveBannerAdsForScreen
+import Sawari.com.data.DATA_RETENTION_24H_MS
+import Sawari.com.data.DATA_RETENTION_30D_MS
+import Sawari.com.data.DATA_RETENTION_48H_MS
+import Sawari.com.data.DATA_RETENTION_72H_MS
+import Sawari.com.data.DATA_RETENTION_7D_MS
+import Sawari.com.data.DATA_RETENTION_90D_MS
+import Sawari.com.data.SawariRetentionRules
 import Sawari.com.model.formatSignedInr
+import Sawari.com.model.resolveOtpWalletDeduction
+import Sawari.com.model.resolvePreOtpCancelWalletRefundInr
 import Sawari.com.model.resolveSafeBannerActionUri
 import Sawari.com.model.shouldAutoOffDutyAfterSettlement
 import Sawari.com.model.validateCaptainKycSubmission
 import Sawari.com.model.validateCaptainTopUpSubmission
+import Sawari.com.model.validateParcelDropSubmission
+import Sawari.com.model.validateParcelPickupSubmission
+import Sawari.com.model.validateUserWalletTopUpSubmission
 import Sawari.com.model.AnalyticsPeriod
 import Sawari.com.model.FAV_TAG_HOME
 import Sawari.com.model.FAV_TAG_OTHER
@@ -72,6 +86,8 @@ import Sawari.com.viewmodel.resolvePersistentSessionTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -1583,12 +1599,19 @@ class SawariGrowthLogicUnitTest {
         val enUserShare = buildPassengerReferralShareText("Aarav", "9876543210", settings, isHindi = false)
         val hiUserShare = buildPassengerReferralShareText("Aarav", "9876543210", settings, isHindi = true)
         assertTrue(enUserShare.contains("9876543210") && enUserShare.contains("₹50") && enUserShare.contains("₹30"))
+        assertTrue(enUserShare.contains("https://play.google.com/store/apps/details?id=Sawari.com&referrer=9876543210"))
         assertTrue(hiUserShare.contains("9876543210") && hiUserShare.contains("₹50") && hiUserShare.contains("₹30"))
+        assertTrue(hiUserShare.contains("https://play.google.com/store/apps/details?id=Sawari.com&referrer=9876543210"))
 
         val enCapShare = buildCaptainReferralShareText("Vikram", "9988776655", settings, isHindi = false)
         val hiCapShare = buildCaptainReferralShareText("Vikram", "9988776655", settings, isHindi = true)
         assertTrue(enCapShare.contains("9988776655") && enCapShare.contains("₹75"))
+        assertTrue(enCapShare.contains("https://play.google.com/store/apps/details?id=Sawari.com&referrer=9988776655"))
         assertTrue(hiCapShare.contains("9988776655") && hiCapShare.contains("₹75"))
+
+        val customUrlSettings = settings.copy(appDownloadUrl = "https://sawariapp.in/download")
+        val customShare = buildPassengerReferralShareText("Aarav", "9876543210", customUrlSettings, isHindi = false)
+        assertTrue(customShare.contains("https://sawariapp.in/download"))
     }
 
     @Test
@@ -3138,6 +3161,784 @@ class SawariGrowthLogicUnitTest {
         // Plugged into charger even at 5% -> allowed
         assertTrue(Sawari.com.model.isCaptainBatteryEligibleForOrders(levelPercent = 5, isCharging = true))
         assertTrue(Sawari.com.model.CaptainBatteryState(levelPercent = 5, isCharging = true).canReceiveNewOrders)
+    }
+
+    @Test
+    fun moreSawariServicesVisibility_respectsIndividualFlagsAndCollapsesContainerWhenAllFalse() {
+        // Boolean / Number / String parsing
+        assertEquals(true, Sawari.com.model.parseOptionalServiceFlagValue(true))
+        assertEquals(false, Sawari.com.model.parseOptionalServiceFlagValue(false))
+        assertEquals(false, Sawari.com.model.parseOptionalServiceFlagValue(0L))
+        assertEquals(true, Sawari.com.model.parseOptionalServiceFlagValue(1))
+        assertEquals(false, Sawari.com.model.parseOptionalServiceFlagValue("false"))
+        assertEquals(true, Sawari.com.model.parseOptionalServiceFlagValue("enabled"))
+        assertEquals(null, Sawari.com.model.parseOptionalServiceFlagValue(null))
+
+        // Explicit snake_case flag (`schedule_ride_enabled = false`) MUST override auto-seeded camelCase `true`
+        assertFalse(
+            Sawari.com.model.resolveServiceToggleFlag(
+                explicitSnakeCaseValues = listOf(null, false),
+                legacyCamelCaseValues = listOf(true),
+                default = true
+            )
+        )
+        // Falls back to legacy camelCase when no snake_case flag exists
+        assertFalse(
+            Sawari.com.model.resolveServiceToggleFlag(
+                explicitSnakeCaseValues = listOf(null, null),
+                legacyCamelCaseValues = listOf(false),
+                default = true
+            )
+        )
+        // Defaults to true when neither exists
+        assertTrue(
+            Sawari.com.model.resolveServiceToggleFlag(
+                explicitSnakeCaseValues = listOf(null),
+                legacyCamelCaseValues = listOf(null),
+                default = true
+            )
+        )
+
+        // Individual card visibility & parent container collapse when all three are false
+        val onlySchedule = Sawari.com.model.SawariFeatureConfig(
+            scheduledRidesEnabled = true,
+            parcelDeliveryEnabled = false,
+            rentalsOutstationEnabled = false
+        )
+        assertTrue(onlySchedule.hasAnyMoreSawariServiceEnabled)
+
+        val onlyParcel = Sawari.com.model.SawariFeatureConfig(
+            scheduledRidesEnabled = false,
+            parcelDeliveryEnabled = true,
+            rentalsOutstationEnabled = false
+        )
+        assertTrue(onlyParcel.hasAnyMoreSawariServiceEnabled)
+
+        val onlyRentals = Sawari.com.model.SawariFeatureConfig(
+            scheduledRidesEnabled = false,
+            parcelDeliveryEnabled = false,
+            rentalsOutstationEnabled = true
+        )
+        assertTrue(onlyRentals.hasAnyMoreSawariServiceEnabled)
+
+        val allDisabled = Sawari.com.model.SawariFeatureConfig(
+            scheduledRidesEnabled = false,
+            parcelDeliveryEnabled = false,
+            rentalsOutstationEnabled = false
+        )
+        assertFalse(allDisabled.hasAnyMoreSawariServiceEnabled)
+    }
+
+    @Test
+    fun deferredWalletPayment_deductsOnlyOnOtpVerificationAndNeverSpamsRefundOnPreOtpCancel() {
+        // 1. New deferred ride cancelled BEFORE OTP -> ₹0 refund needed (nothing was deducted at booking)
+        assertEquals(
+            0L,
+            resolvePreOtpCancelWalletRefundInr(
+                walletPaidAmountInr = 52L,
+                walletDeducted = false,
+                walletRefunded = false
+            )
+        )
+
+        // 2. Legacy pre-deducted ride cancelled BEFORE OTP -> safely refunds full amount once
+        assertEquals(
+            52L,
+            resolvePreOtpCancelWalletRefundInr(
+                walletPaidAmountInr = 52L,
+                walletDeducted = true,
+                walletRefunded = false
+            )
+        )
+        assertEquals(
+            0L,
+            resolvePreOtpCancelWalletRefundInr(
+                walletPaidAmountInr = 52L,
+                walletDeducted = true,
+                walletRefunded = true
+            )
+        )
+
+        // 3. OTP verified on deferred full-wallet ride (₹52 fare, ₹52 live wallet balance)
+        val fullWalletOtp = resolveOtpWalletDeduction(
+            updatedFinalFareInr = 52L,
+            plannedWalletPaidAmountInr = 52L,
+            useWallet = true,
+            alreadyDeducted = false,
+            liveUsableWalletBalanceInr = 52L
+        )
+        assertTrue(fullWalletOtp.shouldDeductNow)
+        assertEquals(52L, fullWalletOtp.walletPaidAmountInr)
+        assertEquals(0L, fullWalletOtp.cashToPayInr)
+        assertTrue(fullWalletOtp.walletDeductedAfterOtp)
+
+        // 4. OTP verified after ₹6 waiting fee added (total ₹58), user has ₹52 wallet -> deducts ₹52, ₹6 cash
+        val waitingFeeOtp = resolveOtpWalletDeduction(
+            updatedFinalFareInr = 58L,
+            plannedWalletPaidAmountInr = 52L,
+            useWallet = true,
+            alreadyDeducted = false,
+            liveUsableWalletBalanceInr = 52L
+        )
+        assertTrue(waitingFeeOtp.shouldDeductNow)
+        assertEquals(52L, waitingFeeOtp.walletPaidAmountInr)
+        assertEquals(6L, waitingFeeOtp.cashToPayInr)
+        assertTrue(waitingFeeOtp.walletDeductedAfterOtp)
+
+        // 5. User wallet balance dropped to ₹20 before OTP -> deducts only ₹20, remaining ₹32 cash (never negative)
+        val reducedBalanceOtp = resolveOtpWalletDeduction(
+            updatedFinalFareInr = 52L,
+            plannedWalletPaidAmountInr = 52L,
+            useWallet = true,
+            alreadyDeducted = false,
+            liveUsableWalletBalanceInr = 20L
+        )
+        assertTrue(reducedBalanceOtp.shouldDeductNow)
+        assertEquals(20L, reducedBalanceOtp.walletPaidAmountInr)
+        assertEquals(32L, reducedBalanceOtp.cashToPayInr)
+        assertTrue(reducedBalanceOtp.walletDeductedAfterOtp)
+
+        // 6. Legacy pre-deducted ride -> OTP start must NEVER double-deduct
+        val legacyOtp = resolveOtpWalletDeduction(
+            updatedFinalFareInr = 58L,
+            plannedWalletPaidAmountInr = 52L,
+            useWallet = true,
+            alreadyDeducted = true,
+            liveUsableWalletBalanceInr = 100L
+        )
+        assertFalse(legacyOtp.shouldDeductNow)
+        assertEquals(52L, legacyOtp.walletPaidAmountInr)
+        assertEquals(6L, legacyOtp.cashToPayInr)
+        assertTrue(legacyOtp.walletDeductedAfterOtp)
+
+        // 7. Cash-only ride -> OTP start does not touch wallet
+        val cashOtp = resolveOtpWalletDeduction(
+            updatedFinalFareInr = 52L,
+            plannedWalletPaidAmountInr = 0L,
+            useWallet = false,
+            alreadyDeducted = false,
+            liveUsableWalletBalanceInr = 100L
+        )
+        assertFalse(cashOtp.shouldDeductNow)
+        assertEquals(0L, cashOtp.walletPaidAmountInr)
+        assertEquals(52L, cashOtp.cashToPayInr)
+        assertFalse(cashOtp.walletDeductedAfterOtp)
+    }
+
+    @Test
+    fun parcelPickupAndDropPhotos_areStrictlyMandatoryBeforeStatusChange() {
+        // Pickup requires BOTH live photo and 4-digit OTP
+        assertNotNull(validateParcelPickupSubmission(enteredOtp = "1234", pickupPhotoBase64 = ""))
+        assertNotNull(validateParcelPickupSubmission(enteredOtp = "12", pickupPhotoBase64 = "base64_photo"))
+        assertNull(validateParcelPickupSubmission(enteredOtp = "1234", pickupPhotoBase64 = "base64_photo"))
+
+        // Drop requires live photo
+        assertNotNull(validateParcelDropSubmission(dropPhotoBase64 = ""))
+        assertNotNull(validateParcelDropSubmission(dropPhotoBase64 = "   "))
+        assertNull(validateParcelDropSubmission(dropPhotoBase64 = "base64_drop_photo"))
+    }
+
+    @Test
+    fun sawariRetentionRules_enforcesAllSeven24HourCleanupPoliciesWithoutTouchingPermanentData() {
+        val now = 1_800_000_000_000L
+        val olderThan24h = now - DATA_RETENTION_24H_MS - 1_000L
+        val fresh10h = now - (10L * 3_600_000L)
+
+        // 1. Approved Top-Up Screenshots (only approved + >24h; pending/fresh untouched)
+        assertTrue(SawariRetentionRules.shouldClearApprovedTopUpScreenshot("approved", "imgB64", olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldClearApprovedTopUpScreenshot("approved", "imgB64", fresh10h, now))
+        assertFalse(SawariRetentionRules.shouldClearApprovedTopUpScreenshot("pending", "imgB64", olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldClearApprovedTopUpScreenshot("approved", "", olderThan24h, now))
+
+        // 2. Captain Duty-On Selfie logs > 24h
+        assertTrue(SawariRetentionRules.shouldClearDutyOnSelfie("selfieB64", olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldClearDutyOnSelfie("selfieB64", fresh10h, now))
+        assertFalse(SawariRetentionRules.shouldClearDutyOnSelfie("", olderThan24h, now))
+
+        // 3. Completed/Cancelled Parcel Pickup & Drop Photos > 24h (keeps order bill!)
+        assertTrue(SawariRetentionRules.shouldClearParcelProofPhotos("delivered", "p1", "d1", olderThan24h, now))
+        assertTrue(SawariRetentionRules.shouldClearParcelProofPhotos("cancelled", "p1", "", olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldClearParcelProofPhotos("picked_up", "p1", "", olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldClearParcelProofPhotos("delivered", "p1", "d1", fresh10h, now))
+
+        // 4. Cancelled & Expired Ride/Parcel Requests > 24h (never deletes completed rides or paid parcel bills)
+        assertTrue(SawariRetentionRules.shouldDeleteExpiredDispatchRequest(olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldDeleteExpiredDispatchRequest(fresh10h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteCancelledOrExpiredRide("cancelled", olderThan24h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteCancelledOrExpiredRide("searching", olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldDeleteCancelledOrExpiredRide("completed", olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldDeleteCancelledOrExpiredRide("cancelled", fresh10h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteCancelledOrExpiredParcelRequest("open", false, olderThan24h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteCancelledOrExpiredParcelRequest("cancelled", false, olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldDeleteCancelledOrExpiredParcelRequest("delivered", true, olderThan24h, now))
+
+        // 5. Live GPS tracking coordinates / route breadcrumbs after ride ends or >24h stale
+        assertTrue(SawariRetentionRules.shouldDeleteRideTrackingNode("completed", fresh10h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteRideTrackingNode("cancelled", fresh10h, now))
+        assertFalse(SawariRetentionRules.shouldDeleteRideTrackingNode("ongoing", fresh10h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteRideTrackingNode(null, olderThan24h, now))
+
+        // 6. Read Notifications & Expired OTP logs > 24h (keeps unread non-OTP notifications!)
+        assertTrue(SawariRetentionRules.shouldDeleteNotificationOrOtpLog("general", "", isRead = true, isDismissed = false, olderThan24h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteNotificationOrOtpLog("ride_otp", "4821", isRead = false, isDismissed = false, olderThan24h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteNotificationOrOtpLog("parcel_otp", "9102", isRead = false, isDismissed = false, olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldDeleteNotificationOrOtpLog("general", "", isRead = false, isDismissed = false, olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldDeleteNotificationOrOtpLog("ride_otp", "4821", isRead = true, isDismissed = false, fresh10h, now))
+
+        // 7. Rejected KYC old images > 24h (never touches pending or approved KYC!)
+        assertTrue(SawariRetentionRules.shouldClearRejectedKycImages("rejected", hasAnyImage = true, olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldClearRejectedKycImages("rejected", hasAnyImage = true, fresh10h, now))
+        assertFalse(SawariRetentionRules.shouldClearRejectedKycImages("approved", hasAnyImage = true, olderThan24h, now))
+        assertFalse(SawariRetentionRules.shouldClearRejectedKycImages("pending", hasAnyImage = true, olderThan24h, now))
+    }
+
+    @Test
+    fun sawariRetentionRules_enforcesAllSixExtendedMultiWindowPoliciesSafely() {
+        val now = 1_900_000_000_000L
+        val olderThan48h = now - DATA_RETENTION_48H_MS - 1_000L
+        val under48h = now - DATA_RETENTION_48H_MS + 60_000L
+        val olderThan72h = now - DATA_RETENTION_72H_MS - 1_000L
+        val under72h = now - DATA_RETENTION_72H_MS + 60_000L
+        val olderThan7d = now - DATA_RETENTION_7D_MS - 1_000L
+        val under7d = now - DATA_RETENTION_7D_MS + 60_000L
+        val olderThan30d = now - DATA_RETENTION_30D_MS - 1_000L
+        val under30d = now - DATA_RETENTION_30D_MS + 60_000L
+        val olderThan90d = now - DATA_RETENTION_90D_MS - 1_000L
+        val under90d = now - DATA_RETENTION_90D_MS + 60_000L
+
+        // 1st: Ride In-App Chat Messages -> 7 days after completion (never deletes ongoing rides or <7d)
+        assertTrue(SawariRetentionRules.shouldDeleteRideChatMessages("completed", hasMessages = true, olderThan7d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteRideChatMessages("completed", hasMessages = true, under7d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteRideChatMessages("ongoing", hasMessages = true, olderThan7d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteRideChatMessages("completed", hasMessages = false, olderThan7d, now))
+
+        // 2nd: Rejected Top-Up & Duty Pass Screenshots -> 72 hours (pending never touched)
+        assertTrue(SawariRetentionRules.shouldClearRejectedTopUpScreenshot("rejected", "imgB64", olderThan72h, now))
+        assertFalse(SawariRetentionRules.shouldClearRejectedTopUpScreenshot("rejected", "imgB64", under72h, now))
+        assertFalse(SawariRetentionRules.shouldClearRejectedTopUpScreenshot("pending", "imgB64", olderThan72h, now))
+        assertTrue(SawariRetentionRules.shouldClearDutyPassScreenshot("approved", "imgB64", olderThan72h, now))
+        assertTrue(SawariRetentionRules.shouldClearDutyPassScreenshot("rejected", "imgB64", olderThan72h, now))
+        assertFalse(SawariRetentionRules.shouldClearDutyPassScreenshot("approved", "imgB64", under72h, now))
+        assertFalse(SawariRetentionRules.shouldClearDutyPassScreenshot("pending", "imgB64", olderThan72h, now))
+
+        // 3rd: Resolved Support Complaint Photos & Chats -> 30 days (open tickets never touched)
+        assertTrue(SawariRetentionRules.shouldClearResolvedSupportMediaAndChats("resolved", hasProofPhotoOrChat = true, olderThan30d, now))
+        assertTrue(SawariRetentionRules.shouldClearResolvedSupportMediaAndChats("closed", hasProofPhotoOrChat = true, olderThan30d, now))
+        assertFalse(SawariRetentionRules.shouldClearResolvedSupportMediaAndChats("resolved", hasProofPhotoOrChat = true, under30d, now))
+        assertFalse(SawariRetentionRules.shouldClearResolvedSupportMediaAndChats("open", hasProofPhotoOrChat = true, olderThan30d, now))
+
+        // 4th: Cancelled / Expired Scheduled Rides & Outstation/Rental Bookings -> 7 days (active/upcoming/completed untouched)
+        assertTrue(SawariRetentionRules.shouldDeleteCancelledOrExpiredScheduledOrRental("cancelled", 0L, olderThan7d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteCancelledOrExpiredScheduledOrRental("cancelled", 0L, under7d, now))
+        assertTrue(SawariRetentionRules.shouldDeleteCancelledOrExpiredScheduledOrRental("scheduled", olderThan7d, olderThan7d, now))
+        assertTrue(SawariRetentionRules.shouldDeleteCancelledOrExpiredScheduledOrRental("open", olderThan7d, olderThan7d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteCancelledOrExpiredScheduledOrRental("scheduled", now + DATA_RETENTION_24H_MS, olderThan7d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteCancelledOrExpiredScheduledOrRental("accepted", olderThan7d, olderThan7d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteCancelledOrExpiredScheduledOrRental("completed", olderThan7d, olderThan7d, now))
+
+        // 5th: Cancellation Logs, Admin Logs & Resolved Safety Alerts -> 90 days (ACTIVE safety alerts untouched)
+        assertTrue(SawariRetentionRules.shouldDeleteOldAuditOrCancelLog(olderThan90d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteOldAuditOrCancelLog(under90d, now))
+        assertTrue(SawariRetentionRules.shouldDeleteResolvedSafetyAlert("resolved", olderThan90d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteResolvedSafetyAlert("resolved", under90d, now))
+        assertFalse(SawariRetentionRules.shouldDeleteResolvedSafetyAlert("ACTIVE", olderThan90d, now))
+
+        // 6th: Disabled / Expired Banner Ads Images -> 48 hours (active non-expired banners untouched)
+        assertTrue(SawariRetentionRules.shouldClearDisabledOrExpiredBannerImage(isActive = false, hasImage = true, disabledOrUpdatedAtMillis = olderThan48h, expiresAtMillis = 0L, nowMillis = now))
+        assertFalse(SawariRetentionRules.shouldClearDisabledOrExpiredBannerImage(isActive = false, hasImage = true, disabledOrUpdatedAtMillis = under48h, expiresAtMillis = 0L, nowMillis = now))
+        assertFalse(SawariRetentionRules.shouldClearDisabledOrExpiredBannerImage(isActive = true, hasImage = true, disabledOrUpdatedAtMillis = olderThan48h, expiresAtMillis = 0L, nowMillis = now))
+        assertTrue(SawariRetentionRules.shouldClearDisabledOrExpiredBannerImage(isActive = true, hasImage = true, disabledOrUpdatedAtMillis = under48h, expiresAtMillis = olderThan48h, nowMillis = now))
+        assertFalse(SawariRetentionRules.shouldClearDisabledOrExpiredBannerImage(isActive = true, hasImage = true, disabledOrUpdatedAtMillis = olderThan48h, expiresAtMillis = now + DATA_RETENTION_24H_MS, nowMillis = now))
+    }
+
+    @Test
+    fun adminConfigurableCashAndOnlineSettlement_appliesPercentAndFlatRulesCorrectly() {
+        // 1. PERCENT mode: Cash deducts 10% from Captain wallet; Online credits 85% to Captain wallet (Sawari keeps 15%)
+        val percentOps = OperationsSettings(
+            platformFeeInr = 2L,
+            cashWalletDebitMode = SETTLEMENT_MODE_PERCENT,
+            cashWalletDebitPercent = 10.0,
+            onlineWalletCreditMode = SETTLEMENT_MODE_PERCENT,
+            onlineCaptainCreditPercent = 85.0
+        )
+
+        val cashPercent = calculateRideSettlement(
+            baseFareInr = 198L,
+            platformFeeInr = 2L,
+            discountInr = 0L,
+            walletPaidInr = 0L,
+            cashToCollectInr = 200L,
+            onlinePaidInr = 0L,
+            operationsSettings = percentOps
+        )
+        assertTrue(cashPercent.isPureCashRide)
+        assertEquals(20L, cashPercent.platformFeeDebitInr)
+        assertEquals(-20L, cashPercent.captainNetWalletDeltaInr)
+        assertEquals(20L, cashPercent.sawariRetainedInr)
+
+        val onlinePercent = calculateRideSettlement(
+            baseFareInr = 198L,
+            platformFeeInr = 2L,
+            discountInr = 0L,
+            walletPaidInr = 0L,
+            cashToCollectInr = 0L,
+            onlinePaidInr = 200L,
+            operationsSettings = percentOps
+        )
+        assertTrue(onlinePercent.isPureWalletRide)
+        assertEquals(170L, onlinePercent.walletEarningCreditInr)
+        assertEquals(0L, onlinePercent.platformFeeDebitInr)
+        assertEquals(170L, onlinePercent.captainNetWalletDeltaInr)
+        assertEquals(30L, onlinePercent.sawariRetainedInr)
+
+        // 2. FLAT mode: Cash deducts ₹15; Online retains ₹10 and credits remaining ₹190 to Captain wallet
+        val flatOps = OperationsSettings(
+            platformFeeInr = 2L,
+            cashWalletDebitMode = SETTLEMENT_MODE_FLAT,
+            cashWalletDebitFlatInr = 15L,
+            onlineWalletCreditMode = SETTLEMENT_MODE_FLAT,
+            onlinePlatformDeductionFlatInr = 10L
+        )
+        val cashFlat = calculateRideSettlement(
+            baseFareInr = 198L,
+            platformFeeInr = 2L,
+            discountInr = 0L,
+            walletPaidInr = 0L,
+            cashToCollectInr = 200L,
+            operationsSettings = flatOps
+        )
+        assertEquals(15L, cashFlat.platformFeeDebitInr)
+        assertEquals(-15L, cashFlat.captainNetWalletDeltaInr)
+
+        val onlineFlat = calculateRideSettlement(
+            baseFareInr = 198L,
+            platformFeeInr = 2L,
+            discountInr = 0L,
+            walletPaidInr = 0L,
+            cashToCollectInr = 0L,
+            onlinePaidInr = 200L,
+            operationsSettings = flatOps
+        )
+        assertEquals(190L, onlineFlat.walletEarningCreditInr)
+        assertEquals(190L, onlineFlat.captainNetWalletDeltaInr)
+        assertEquals(10L, onlineFlat.sawariRetainedInr)
+
+        // 3. SawariRide with onlinePaidAmount clears effectiveCashToPayInr cleanly
+        val onlineRide = SawariRide(
+            id = "ride_online_1",
+            fareInr = 200L,
+            onlinePaidAmount = 200L,
+            onlinePaymentId = "pay_live_123"
+        )
+        assertEquals(0L, onlineRide.effectiveCashToPayInr)
+        assertEquals(200L, onlineRide.totalOnlineOrWalletPaidInr)
+    }
+
+    @Test
+    fun userWalletAddMoneyValidation_enforcesAmountUtrScreenshotAndPendingLock() {
+        // Below ₹50 or above ₹10,000 -> rejected
+        assertNotNull(validateUserWalletTopUpSubmission(49L, "123456789012", "b64", hasPendingRequest = false))
+        assertNotNull(validateUserWalletTopUpSubmission(10_001L, "123456789012", "b64", hasPendingRequest = false))
+        // Invalid UTR or blank screenshot -> rejected
+        assertNotNull(validateUserWalletTopUpSubmission(200L, "12345", "b64", hasPendingRequest = false))
+        assertNotNull(validateUserWalletTopUpSubmission(200L, "123456789012", "", hasPendingRequest = false))
+        // Existing pending request -> locked
+        assertNotNull(validateUserWalletTopUpSubmission(200L, "123456789012", "b64", hasPendingRequest = true))
+        // Valid submission -> passes (null)
+        assertNull(validateUserWalletTopUpSubmission(50L, "123456789012", "b64", hasPendingRequest = false))
+        assertNull(validateUserWalletTopUpSubmission(10_000L, "987654321098", "b64", hasPendingRequest = false))
+    }
+
+    @Test
+    fun razorpayPaymentHelper_validatesKeysAmountsBackendUrlAndOptions() {
+        // 1. Key ID validation: accepts real test/live prefixes, rejects placeholders & blank
+        assertTrue(Sawari.com.payment.SawariRazorpayHelper.isValidRazorpayKeyId("rzp_test_1DP5mmOlF5G5ag"))
+        assertTrue(Sawari.com.payment.SawariRazorpayHelper.isValidRazorpayKeyId("rzp_live_9XyZ12345678ab"))
+        assertFalse(Sawari.com.payment.SawariRazorpayHelper.isValidRazorpayKeyId(""))
+        assertFalse(Sawari.com.payment.SawariRazorpayHelper.isValidRazorpayKeyId("rzp_test_REPLACE_WITH_YOUR_KEY_ID"))
+        assertFalse(Sawari.com.payment.SawariRazorpayHelper.isValidRazorpayKeyId("sk_live_invalidprefix12345"))
+
+        // 2. Paise conversion & strict bounds
+        assertEquals(20_000L, Sawari.com.payment.SawariRazorpayHelper.toRazorpayAmountPaise(200L))
+        assertEquals(5_000L, Sawari.com.payment.SawariRazorpayHelper.toRazorpayAmountPaise(50L))
+        var threwZero = false
+        try {
+            Sawari.com.payment.SawariRazorpayHelper.toRazorpayAmountPaise(0L)
+        } catch (_: IllegalArgumentException) {
+            threwZero = true
+        }
+        assertTrue(threwZero)
+
+        // 3. Optional backend URL SSRF & HTTPS enforcement
+        assertNull(Sawari.com.payment.SawariRazorpayHelper.validateOptionalBackendUrl(""))
+        assertEquals(
+            "https://payments.sawari.in/api",
+            Sawari.com.payment.SawariRazorpayHelper.validateOptionalBackendUrl("https://payments.sawari.in/api/")
+        )
+        listOf(
+            "http://payments.sawari.in/api",
+            "https://localhost:8080",
+            "https://127.0.0.1/verify",
+            "https://192.168.1.5/verify",
+            "https://169.254.169.254/latest"
+        ).forEach { badUrl ->
+            var rejected = false
+            try {
+                Sawari.com.payment.SawariRazorpayHelper.validateOptionalBackendUrl(badUrl)
+            } catch (_: IllegalArgumentException) {
+                rejected = true
+            }
+            assertTrue("Expected SSRF/HTTP URL to be rejected: $badUrl", rejected)
+        }
+
+        // 4. Phone normalization & RTDB payment key sanitization
+        assertEquals("+919876543210", Sawari.com.payment.SawariRazorpayHelper.normalizeIndianPhoneForRazorpay("9876543210"))
+        assertEquals("+919876543210", Sawari.com.payment.SawariRazorpayHelper.normalizeIndianPhoneForRazorpay("+91 98765-43210"))
+        assertEquals("", Sawari.com.payment.SawariRazorpayHelper.normalizeIndianPhoneForRazorpay("12345"))
+        assertEquals("pay_Q1a2B3c4_56", Sawari.com.payment.SawariRazorpayHelper.sanitizePaymentKey("pay_Q1a2B3c4/56"))
+
+        // 5. Purpose-specific amount bounds (Captain >= ₹200, User ₹50..₹10,000, Ride > ₹0)
+        val cap = SawariCaptain(userId = "cap1", name = "Ravi", phone = "9876543210")
+        val usr = SawariUser(userId = "usr1", name = "Aman", phone = "9123456789")
+        val ride = SawariRide(id = "ride_99", fareInr = 120L, cashToPay = 120L)
+
+        assertNotNull(Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(
+            Sawari.com.payment.RazorpayCheckoutPurpose.CaptainWalletTopUp(cap, 199L)
+        ))
+        assertNull(Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(
+            Sawari.com.payment.RazorpayCheckoutPurpose.CaptainWalletTopUp(cap, 200L)
+        ))
+        assertNotNull(Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(
+            Sawari.com.payment.RazorpayCheckoutPurpose.UserWalletTopUp(usr, 49L)
+        ))
+        assertNull(Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(
+            Sawari.com.payment.RazorpayCheckoutPurpose.UserWalletTopUp(usr, 50L)
+        ))
+        assertNull(Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(
+            Sawari.com.payment.RazorpayCheckoutPurpose.UserRideOnlinePayment(ride, usr, 120L)
+        ))
+    }
+
+    @Test
+    fun flatPlusPercentSettlement_calculatesOnlineCreditAndCashDebitAccurately() {
+        // Case 1: ₹100 bill, ₹2 platform fee + 10% commission -> Sawari share = ₹12, Captain Net = ₹88
+        val ops10 = OperationsSettings(
+            platformFeeInr = 2L,
+            cashWalletDebitMode = Sawari.com.model.SETTLEMENT_MODE_FLAT_PLUS_PERCENT,
+            cashWalletDebitFlatInr = 2L,
+            cashWalletDebitPercent = 10.0,
+            onlineWalletCreditMode = Sawari.com.model.SETTLEMENT_MODE_FLAT_PLUS_PERCENT,
+            onlinePlatformDeductionFlatInr = 2L,
+            onlineCaptainCreditPercent = 90.0
+        )
+
+        val online100 = calculateRideSettlement(
+            baseFareInr = 98L,
+            platformFeeInr = 2L,
+            discountInr = 0L,
+            walletPaidInr = 0L,
+            cashToCollectInr = 0L,
+            onlinePaidInr = 100L,
+            operationsSettings = ops10
+        )
+        assertEquals(88L, online100.walletEarningCreditInr)
+        assertEquals(12L, online100.sawariRetainedInr)
+        assertEquals(88L, online100.captainNetWalletDeltaInr)
+        assertEquals(88L, online100.captainNetRideEarningInr)
+
+        val cash100 = calculateRideSettlement(
+            baseFareInr = 98L,
+            platformFeeInr = 2L,
+            discountInr = 0L,
+            walletPaidInr = 0L,
+            cashToCollectInr = 100L,
+            onlinePaidInr = 0L,
+            operationsSettings = ops10
+        )
+        assertEquals(12L, cash100.platformFeeDebitInr)
+        assertEquals(12L, cash100.sawariRetainedInr)
+        assertEquals(-12L, cash100.captainNetWalletDeltaInr)
+        assertEquals(88L, cash100.captainNetRideEarningInr)
+
+        // Case 2: ₹100 bill, ₹3 platform fee + 20% commission -> Sawari share = ₹23, Captain Net = ₹77
+        val ops20 = OperationsSettings(
+            platformFeeInr = 3L,
+            cashWalletDebitMode = Sawari.com.model.SETTLEMENT_MODE_FLAT_PLUS_PERCENT,
+            cashWalletDebitFlatInr = 3L,
+            cashWalletDebitPercent = 20.0,
+            onlineWalletCreditMode = Sawari.com.model.SETTLEMENT_MODE_FLAT_PLUS_PERCENT,
+            onlinePlatformDeductionFlatInr = 3L,
+            onlineCaptainCreditPercent = 80.0
+        )
+        assertEquals(77L, ops20.resolveOnlineRideCaptainCreditInr(100L))
+        assertEquals(23L, ops20.resolveCashRideWalletDebitInr(100L))
+        assertEquals("₹3 + 20%", ops20.cashDebitSummaryLabel())
+        assertEquals("Fare - (₹3 + 20%)", ops20.onlineCreditSummaryLabel())
+
+        // Case 3: Settled SawariRide net earnings helper for both Online QR and Cash rides
+        val settledOnlineQrRide = SawariRide(
+            id = "ride_qr_100",
+            fareInr = 100L,
+            onlinePaidAmount = 100L,
+            onlinePaymentGateway = "SAWARI_QR",
+            cashToPay = 0L,
+            captainOnlineCreditInr = 88L,
+            sawariCommissionInr = 12L,
+            captainWalletDeltaInr = 88L,
+            paymentMethod = "ONLINE_GATEWAY"
+        )
+        assertTrue(settledOnlineQrRide.isOnlinePaidRide)
+        assertEquals("Online (Sawari QR)", settledOnlineQrRide.paymentMethodDisplayLabel)
+        assertEquals(88L, settledOnlineQrRide.netSettledCaptainEarningInr)
+
+        val settledCashRide = SawariRide(
+            id = "ride_cash_100",
+            fareInr = 100L,
+            cashToPay = 100L,
+            captainCashDebitInr = 12L,
+            sawariCommissionInr = 12L,
+            captainWalletDeltaInr = -12L,
+            paymentMethod = "CASH"
+        )
+        assertFalse(settledCashRide.isOnlinePaidRide)
+        assertEquals("Cash", settledCashRide.paymentMethodDisplayLabel)
+        assertEquals(88L, settledCashRide.netSettledCaptainEarningInr)
+    }
+
+    @Test
+    fun ridePaymentQrPayload_formatsExactAmountAndSawariUpiFields() {
+        val payload = Sawari.com.util.SawariPaymentQrGenerator.buildRidePaymentQrPayload(
+            rideId = "ride_ab12cd3456",
+            amountInr = 100L
+        )
+        assertTrue(payload.startsWith("upi://pay?"))
+        assertTrue(payload.contains("pa=${Sawari.com.model.SAWARI_UPI_ID}"))
+        assertTrue(payload.contains("pn=Sawari"))
+        assertTrue(payload.contains("am=100.00"))
+        assertTrue(payload.contains("cu=INR"))
+        assertTrue(payload.contains("tr=SWR"))
+    }
+
+    @Test
+    fun serviceOrderSettlement_appliesFlatPlusPercentAndRazorpayValidationAcrossAllThreeServices() {
+        val ops = OperationsSettings(
+            platformFeeInr = 3L,
+            cashWalletDebitMode = Sawari.com.model.SETTLEMENT_MODE_FLAT_PLUS_PERCENT,
+            cashWalletDebitFlatInr = 3L,
+            cashWalletDebitPercent = 10.0,
+            onlineWalletCreditMode = Sawari.com.model.SETTLEMENT_MODE_FLAT_PLUS_PERCENT,
+            onlinePlatformDeductionFlatInr = 3L,
+            onlineCaptainCreditPercent = 90.0
+        )
+
+        // ₹200 service order (Parcel / Scheduled / Rental): ₹3 fee + 10% (₹20) = ₹23 Sawari share, ₹177 Captain Net
+        val onlineQr = Sawari.com.model.calculateServiceOrderSettlement(
+            fareInr = 200L,
+            isOnlinePayment = true,
+            operationsSettings = ops,
+            paymentGateway = "SAWARI_QR"
+        )
+        assertTrue(onlineQr.isOnlinePayment)
+        assertEquals("ONLINE_GATEWAY", onlineQr.paymentMethodWire)
+        assertEquals("SAWARI_QR", onlineQr.paymentGateway)
+        assertEquals(23L, onlineQr.sawariDeductionInr)
+        assertEquals(177L, onlineQr.captainOnlineCreditInr)
+        assertEquals(177L, onlineQr.captainNetEarningInr)
+        assertEquals(177L, onlineQr.captainWalletDeltaInr)
+        assertEquals(0L, onlineQr.captainCashDebitInr)
+
+        val cashOrder = Sawari.com.model.calculateServiceOrderSettlement(
+            fareInr = 200L,
+            isOnlinePayment = false,
+            operationsSettings = ops
+        )
+        assertFalse(cashOrder.isOnlinePayment)
+        assertEquals("CASH", cashOrder.paymentMethodWire)
+        assertEquals(23L, cashOrder.sawariDeductionInr)
+        assertEquals(23L, cashOrder.captainCashDebitInr)
+        assertEquals(-23L, cashOrder.captainWalletDeltaInr)
+        assertEquals(177L, cashOrder.captainNetEarningInr)
+        assertEquals(0L, cashOrder.captainOnlineCreditInr)
+
+        // Razorpay purpose validation across Parcel, Scheduled Ride, and Rental/Outstation
+        val user = SawariUser(userId = "u1", name = "Aarav", phone = "9876543210")
+        val parcelPurpose = Sawari.com.payment.RazorpayCheckoutPurpose.UserServiceOrderOnlinePayment(
+            serviceKind = Sawari.com.model.ServiceOrderKind.PARCEL,
+            orderId = "parcel_123456",
+            captainUid = "cap_1",
+            user = user,
+            amountInr = 120L
+        )
+        assertEquals("PARCEL_ONLINE_PAYMENT", parcelPurpose.purposeTag)
+        assertEquals(null, Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(parcelPurpose))
+
+        val scheduledPurpose = Sawari.com.payment.RazorpayCheckoutPurpose.UserServiceOrderOnlinePayment(
+            serviceKind = Sawari.com.model.ServiceOrderKind.SCHEDULED_RIDE,
+            orderId = "sched_123456",
+            captainUid = "cap_1",
+            user = user,
+            amountInr = 250L
+        )
+        assertEquals("SCHEDULED_RIDE_ONLINE_PAYMENT", scheduledPurpose.purposeTag)
+        assertEquals(null, Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(scheduledPurpose))
+
+        val rentalPurpose = Sawari.com.payment.RazorpayCheckoutPurpose.UserServiceOrderOnlinePayment(
+            serviceKind = Sawari.com.model.ServiceOrderKind.RENTAL_OUTSTATION,
+            orderId = "rent_123456",
+            captainUid = "cap_1",
+            user = user,
+            amountInr = 0L
+        )
+        assertEquals("RENTAL_ONLINE_PAYMENT", rentalPurpose.purposeTag)
+        assertTrue(Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(rentalPurpose) != null)
+    }
+
+    @Test
+    fun perDeviceThemeOverride_followsAdminDefaultWhenUnsetAndOverridesLocallyWhenSelected() {
+        // Parsing helper distinguishes blank/unknown (null = follow Admin default) vs explicit valid theme
+        assertEquals(null, SawariAppTheme.fromWireValueOrNull(null))
+        assertEquals(null, SawariAppTheme.fromWireValueOrNull(""))
+        assertEquals(null, SawariAppTheme.fromWireValueOrNull("   "))
+        assertEquals(null, SawariAppTheme.fromWireValueOrNull("unknown_theme"))
+        assertEquals(
+            SawariAppTheme.DARK_NEON_GAMING,
+            SawariAppTheme.fromWireValueOrNull("dark_neon_gaming")
+        )
+        assertEquals(
+            SawariAppTheme.MIDNIGHT_ROYAL_GOLD,
+            SawariAppTheme.fromWireValueOrNull("MIDNIGHT_ROYAL_GOLD")
+        )
+
+        // 1. User/Captain has NOT picked a personal theme -> follows Admin's live theme automatically
+        assertEquals(
+            SawariAppTheme.MIDNIGHT_ROYAL_GOLD,
+            Sawari.com.model.resolveDeviceAppTheme(
+                adminDefaultTheme = SawariAppTheme.MIDNIGHT_ROYAL_GOLD,
+                localOverrideTheme = null
+            )
+        )
+
+        // 2. Admin switches global theme -> device without override updates live to Admin's new theme
+        assertEquals(
+            SawariAppTheme.FOREST_EMERALD_PRO,
+            Sawari.com.model.resolveDeviceAppTheme(
+                adminDefaultTheme = SawariAppTheme.FOREST_EMERALD_PRO,
+                localOverrideTheme = null
+            )
+        )
+
+        // 3. User/Captain selects personal theme on their device -> stays on their chosen theme even if Admin changes
+        assertEquals(
+            SawariAppTheme.DARK_NEON_GAMING,
+            Sawari.com.model.resolveDeviceAppTheme(
+                adminDefaultTheme = SawariAppTheme.FOREST_EMERALD_PRO,
+                localOverrideTheme = SawariAppTheme.DARK_NEON_GAMING
+            )
+        )
+        assertEquals(
+            SawariAppTheme.DARK_NEON_GAMING,
+            Sawari.com.model.resolveDeviceAppTheme(
+                adminDefaultTheme = SawariAppTheme.SUNSET_CORAL_MODERN,
+                localOverrideTheme = SawariAppTheme.DARK_NEON_GAMING
+            )
+        )
+
+        // 4. User/Captain resets to Admin default (null) -> immediately resumes Admin's live theme
+        assertEquals(
+            SawariAppTheme.SUNSET_CORAL_MODERN,
+            Sawari.com.model.resolveDeviceAppTheme(
+                adminDefaultTheme = SawariAppTheme.SUNSET_CORAL_MODERN,
+                localOverrideTheme = null
+            )
+        )
+    }
+
+    @Test
+    fun mapTilesAndHighZoomProjection_provideHdVillageLabelsAndHouseLevelDetail() {
+        val streetUrls = Sawari.com.geo.MapTileCache.tileUrlsFor(isSatellite = false, z = 18, x = 188000, y = 109000)
+        assertEquals(2, streetUrls.size)
+        assertTrue(streetUrls[0].contains("lyrs=m") && streetUrls[0].contains("scale=2"))
+        assertTrue(streetUrls[1].contains("tile.openstreetmap.org"))
+
+        val hybridUrls = Sawari.com.geo.MapTileCache.tileUrlsFor(isSatellite = true, z = 18, x = 188000, y = 109000)
+        assertEquals(2, hybridUrls.size)
+        assertTrue(hybridUrls[0].contains("lyrs=y") && hybridUrls[0].contains("scale=2"))
+        assertTrue(hybridUrls[1].contains("World_Imagery"))
+
+        assertTrue(Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM >= 17.5)
+        assertTrue(Sawari.com.geo.MercatorMapProjection.MAX_TILE_Z >= 20)
+        val highZoomTiles = Sawari.com.geo.MercatorMapProjection.visibleTiles(
+            camera = Sawari.com.geo.CameraPosition(29.3724, 78.1358, 19.2),
+            viewportWidthPx = 1080f,
+            viewportHeightPx = 1200f,
+            tileSizePx = 768.0
+        )
+        assertTrue(highZoomTiles.isNotEmpty())
+        assertTrue(highZoomTiles.all { it.z == 19 })
+    }
+
+    @Test
+    fun adminRazorpayKeyResolution_prefersValidAdminKeyAndFallsBackSafely() {
+        val validAdminTestKey = "rzp_test_1234567890abcd"
+        val validAdminLiveKey = "rzp_live_9876543210wxyz"
+        val validBuildFallback = "rzp_test_fallbackkey1234"
+
+        // 1. Valid Admin key takes priority over BuildConfig fallback
+        assertEquals(
+            validAdminLiveKey,
+            Sawari.com.payment.SawariRazorpayHelper.resolveEffectiveKeyId(
+                adminKeyId = validAdminLiveKey,
+                buildConfigKeyId = validBuildFallback
+            )
+        )
+        assertEquals(
+            validAdminTestKey,
+            Sawari.com.payment.SawariRazorpayHelper.resolveEffectiveKeyId(
+                adminKeyId = "  $validAdminTestKey  ",
+                buildConfigKeyId = validBuildFallback
+            )
+        )
+
+        // 2. Blank or invalid Admin key falls back safely to BuildConfig key
+        assertEquals(
+            validBuildFallback,
+            Sawari.com.payment.SawariRazorpayHelper.resolveEffectiveKeyId(
+                adminKeyId = "",
+                buildConfigKeyId = validBuildFallback
+            )
+        )
+        assertEquals(
+            validBuildFallback,
+            Sawari.com.payment.SawariRazorpayHelper.resolveEffectiveKeyId(
+                adminKeyId = "not_a_valid_key_or_secret",
+                buildConfigKeyId = validBuildFallback
+            )
+        )
+
+        // 3. Both invalid/placeholder -> returns empty string (never launches with invalid key)
+        assertEquals(
+            "",
+            Sawari.com.payment.SawariRazorpayHelper.resolveEffectiveKeyId(
+                adminKeyId = "rzp_test_REPLACE_WITH_YOUR_KEY_ID",
+                buildConfigKeyId = "rzp_test_PLACEHOLDER_KEY"
+            )
+        )
+
+        // 4. Optional Backend URL prefers Admin HTTPS URL and falls back to BuildConfig
+        assertEquals(
+            "https://pay.sawari.in",
+            Sawari.com.payment.SawariRazorpayHelper.resolveEffectiveBackendUrl(
+                adminBackendUrl = "https://pay.sawari.in",
+                buildConfigBackendUrl = "NONE"
+            )
+        )
+        assertEquals(
+            "https://fallback.sawari.in",
+            Sawari.com.payment.SawariRazorpayHelper.resolveEffectiveBackendUrl(
+                adminBackendUrl = "NONE",
+                buildConfigBackendUrl = "https://fallback.sawari.in"
+            )
+        )
     }
 }
 

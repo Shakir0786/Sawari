@@ -160,8 +160,21 @@ class IncomingRideAlertActivity : ComponentActivity() {
             observeDispatchForCancellation(dispatchId)
         }
 
+        val prefs = applicationContext.getSharedPreferences(
+            Sawari.com.viewmodel.SawariViewModel.SESSION_PREFS_NAME,
+            Context.MODE_PRIVATE
+        )
+        val alertTheme = Sawari.com.model.resolveDeviceAppTheme(
+            adminDefaultTheme = Sawari.com.model.SawariAppTheme.fromWireValue(
+                prefs.getString(Sawari.com.viewmodel.SawariViewModel.PREF_APP_THEME, null)
+            ),
+            localOverrideTheme = Sawari.com.model.SawariAppTheme.fromWireValueOrNull(
+                prefs.getString(Sawari.com.viewmodel.SawariViewModel.PREF_LOCAL_THEME_OVERRIDE, null)
+            )
+        )
+
         setContent {
-            SawariTheme {
+            SawariTheme(appTheme = alertTheme) {
                 IncomingRideAlertContent(
                     pickupAddress = pickupAddress,
                     dropAddress = dropAddress,

@@ -31,23 +31,21 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
 import androidx.compose.material.icons.rounded.Casino
-import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.GpsFixed
+import androidx.compose.material.icons.rounded.LocalFireDepartment
 import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.NotificationsNone
 import androidx.compose.material.icons.rounded.Radar
-import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -72,8 +70,10 @@ import Sawari.com.geo.BijnorGeoFence
 import Sawari.com.model.AdMobInterfaceSettings
 import Sawari.com.model.BANNER_TARGET_CAPTAIN
 import Sawari.com.model.BannerAd
+import Sawari.com.model.CaptainChallengeProgress
 import Sawari.com.model.DispatchRequest
 import Sawari.com.model.GlobalFreePassCampaign
+import Sawari.com.model.RideChallenge
 import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariFeatureConfig
@@ -157,22 +157,31 @@ fun CaptainDashboardTabScreen(
     openRentalCount: Int = 0,
     onSaveDailyGoal: (Long) -> Unit = {},
     onOpenServiceOrders: () -> Unit = {},
+    allRideChallenges: List<RideChallenge> = emptyList(),
+    joinedChallenges: List<CaptainChallengeProgress> = emptyList(),
+    nowMillis: Long = System.currentTimeMillis(),
+    onAcceptChallenge: (RideChallenge) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val strings = LocalSawariStrings.current
-    val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     val activeCaptainBanners = remember(bannerAds) {
         filterActiveBannerAdsForScreen(bannerAds, BANNER_TARGET_CAPTAIN)
     }
-    val unreadNotifCount = remember(notifications) { notifications.count { !it.isRead } }
+    val latestActiveChallenge = remember(allRideChallenges) {
+        allRideChallenges
+            .filter { it.isActive }
+            .maxByOrNull { it.effectivePublishedAt }
+    }
+    val latestJoinedProgress = remember(latestActiveChallenge, joinedChallenges) {
+        latestActiveChallenge?.let { ch ->
+            joinedChallenges.firstOrNull { it.challengeId == ch.id }
+        } ?: joinedChallenges.maxByOrNull { it.joinedAt }
+    }
 
     val completedRides = remember(captainRides) {
         captainRides.filter { it.status == RideStatus.COMPLETED.wireValue }
-    }
-    val totalEarningsInr = remember(completedRides) {
-        completedRides.sumOf { it.effectiveCaptainTotalWithTipInr }
     }
 
     val pulseTransition = rememberInfiniteTransition(label = "captain_gps_pulse")
@@ -652,105 +661,17 @@ fun CaptainDashboardTabScreen(
             }
         }
 
-        // 4. Captain Wallet Summary Card (Mirrors User Wallet Quick Row)
-        item(key = "captain_wallet_summary_card") {
-            val isNegative = captain.hasNegativeWalletBalance
-            val walletAccent = if (isNegative) SawariCoral else SawariEmerald
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Surface(
-                    onClick = onOpenWallet,
-                    shape = RoundedCornerShape(16.dp),
-                    color = CharcoalSurface,
-                    border = BorderStroke(1.2.dp, walletAccent.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .weight(1.15f)
-                        .testTag("captain_open_wallet_button")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.AccountBalanceWallet,
-                                contentDescription = strings.captainWallet,
-                                tint = walletAccent,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = strings.captainWallet,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Text(
-                            text = captain.formattedPromoWalletBalance,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = walletAccent,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = if (isNegative) strings.clearBalanceAction else strings.topUpPayoutAction,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = walletAccent,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-
-                Surface(
-                    onClick = onOpenChallenges,
-                    shape = RoundedCornerShape(16.dp),
-                    color = CharcoalSurface,
-                    border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.5f)),
-                    modifier = Modifier
-                        .weight(0.95f)
-                        .testTag("captain_home_earnings_card")
-                ) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.EmojiEvents,
-                                contentDescription = "Earnings & Challenges",
-                                tint = SawariAmberDark,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Text(
-                                text = "Total Earned",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = TextSecondary,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Text(
-                            text = "₹$totalEarningsInr",
-                            style = MaterialTheme.typography.titleLarge,
-                            color = SawariAmberDark,
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                        Text(
-                            text = "${completedRides.size} rides • $activeChallengesCount challenges",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
+        // 4. Latest Captain Challenge Card (Replaces Captain Wallet & Total Earned cards)
+        item(key = "captain_latest_challenge_card") {
+            CaptainHomeLatestChallengeCard(
+                latestChallenge = latestActiveChallenge,
+                joinedProgress = latestJoinedProgress,
+                isCaptainOnDuty = captain.onlineActive,
+                nowMillis = nowMillis,
+                isBusy = isBusy,
+                onAcceptChallenge = onAcceptChallenge,
+                onOpenAllChallenges = onOpenChallenges
+            )
         }
 
         // 4a. Extra Earning Orders Banner (Scheduled Rides • Parcel Delivery • Rentals/Outstation)
@@ -998,296 +919,415 @@ fun CaptainDashboardTabScreen(
             }
         }
 
-        // 6. Active Notifications Center Header
-        item(key = "captain_notifications_header") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.NotificationsActive,
-                        contentDescription = null,
-                        tint = SawariBlue,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = strings.activeNotificationsTitle,
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+        item(key = "captain_home_bottom_spacer") {
+            Spacer(Modifier.height(12.dp))
+        }
+    }
+}
+
+@Composable
+private fun CaptainHomeLatestChallengeCard(
+    latestChallenge: RideChallenge?,
+    joinedProgress: CaptainChallengeProgress?,
+    isCaptainOnDuty: Boolean,
+    nowMillis: Long,
+    isBusy: Boolean,
+    onAcceptChallenge: (RideChallenge) -> Unit,
+    onOpenAllChallenges: () -> Unit
+) {
+    when {
+        // Accepted Challenge: show live status with a slim progress bar line
+        joinedProgress != null -> {
+            val isCompleted = joinedProgress.isCompleted
+            val isExpired = joinedProgress.isExpired(nowMillis)
+            val remainingMs = joinedProgress.remainingMs(nowMillis)
+            val progressFraction = joinedProgress.progressFraction()
+            val accentColor = when {
+                isCompleted -> SawariEmeraldBright
+                isExpired -> SawariCoral
+                else -> SawariAmberBright
+            }
+            val statusSurface = when {
+                isCompleted -> SawariEmeraldSurface
+                isExpired -> SawariCoralSurface
+                else -> SawariAmberSurface
+            }
+            val statusLabel = when {
+                isCompleted -> "COMPLETED"
+                isExpired -> "EXPIRED"
+                else -> "IN PROGRESS"
+            }
+            val timeCaption = when {
+                isCompleted -> "+${joinedProgress.rewardHours}h Free Pass Unlocked"
+                isExpired -> "Challenge Expired"
+                remainingMs > 0L -> {
+                    val hrs = remainingMs / 3_600_000L
+                    val mins = (remainingMs % 3_600_000L) / 60_000L
+                    "${hrs}h ${mins}m left • +${joinedProgress.rewardHours}h Pass"
                 }
-                val totalBadge = unreadNotifCount + unreadSupportCount + unseenChallengesCount
-                if (totalBadge > 0) {
-                    Surface(
-                        shape = CircleShape,
-                        color = SawariCoral
+                else -> "+${joinedProgress.rewardHours}h Free Pass"
+            }
+
+            Sawari3DGlassCard(
+                highlighted = !isExpired,
+                accentColor = accentColor,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onOpenAllChallenges)
+                    .testTag("captain_home_latest_challenge_progress_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(statusSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = if (isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.EmojiEvents,
+                                    contentDescription = "Active Challenge",
+                                    tint = accentColor,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Latest Challenge",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = accentColor,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = joinedProgress.title.ifBlank { "Captain Ride Challenge" },
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = statusSurface,
+                            border = BorderStroke(1.dp, accentColor.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = statusLabel,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = accentColor,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    // Slim progress bar line showing exact completion status
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "${joinedProgress.completedRides} / ${joinedProgress.targetRides} rides completed",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = "${(progressFraction * 100).toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = accentColor,
+                                fontWeight = FontWeight.ExtraBold
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(4.dp)
+                                .clip(CircleShape)
+                                .background(ElevatedCard)
+                                .testTag("captain_home_challenge_slim_progress_bar")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(if (progressFraction > 0f) progressFraction.coerceIn(0.04f, 1f) else 0f)
+                                    .height(4.dp)
+                                    .clip(CircleShape)
+                                    .background(accentColor)
+                            )
+                        }
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = timeCaption,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Text(
+                                text = "All Challenges →",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariBlue,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Latest Active Challenge not yet accepted
+        latestChallenge != null -> {
+            Sawari3DGlassCard(
+                highlighted = true,
+                accentColor = SawariAmber,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("captain_home_latest_challenge_card")
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(11.dp))
+                                    .background(SawariAmberSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.EmojiEvents,
+                                    contentDescription = "Latest Challenge",
+                                    tint = SawariAmberBright,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Latest Challenge",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SawariAmberBright,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = latestChallenge.title.ifBlank { "Captain Ride Challenge" },
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = SawariAmberSurface,
+                            border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.65f))
+                        ) {
+                            Text(
+                                text = "LIVE",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariAmberBright,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+
+                    if (latestChallenge.description.isNotBlank()) {
                         Text(
-                            text = "$totalBadge New",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = Color.White,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                            text = latestChallenge.description,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = TextSecondary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ElevatedCard,
+                            border = BorderStroke(1.dp, GlassBorder),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("Target", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(
+                                    text = "${latestChallenge.targetRides} Rides",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = ElevatedCard,
+                            border = BorderStroke(1.dp, GlassBorder),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("Time", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(
+                                    text = "${latestChallenge.durationHours}h",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = SawariEmeraldSurface,
+                            border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
+                            ) {
+                                Text("Reward", style = MaterialTheme.typography.labelSmall, color = SawariEmeraldBright)
+                                Text(
+                                    text = "+${latestChallenge.rewardHours}h Pass",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SawariEmeraldBright,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { onAcceptChallenge(latestChallenge) },
+                        enabled = !isBusy,
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = if (isCaptainOnDuty) SawariAmber else ElevatedCard,
+                            contentColor = if (isCaptainOnDuty) OnAmberText else TextPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("captain_home_accept_latest_challenge_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.LocalFireDepartment,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(Modifier.width(7.dp))
+                        Text(
+                            text = if (isCaptainOnDuty) "Accept & Join Challenge" else "Go On-Duty to Accept",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.ExtraBold
                         )
                     }
                 }
             }
         }
 
-        // Unseen Challenges Alert
-        if (unseenChallengesCount > 0) {
-            item(key = "captain_unseen_challenges_alert") {
-                Surface(
-                    onClick = onOpenChallenges,
-                    shape = RoundedCornerShape(16.dp),
-                    color = SawariAmberSurface,
-                    border = BorderStroke(1.2.dp, SawariAmberDark.copy(alpha = 0.55f)),
+        // No active challenge published right now
+        else -> {
+            Surface(
+                onClick = onOpenAllChallenges,
+                shape = RoundedCornerShape(16.dp),
+                color = CharcoalSurface,
+                border = BorderStroke(1.dp, GlassBorder),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("captain_home_no_challenge_card")
+            ) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("captain_home_challenges_alert")
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Row(
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            .size(36.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SawariAmberSurface),
+                        contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.EmojiEvents,
-                            contentDescription = "New Challenges",
-                            tint = SawariAmberDark,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "$unseenChallengesCount New Captain Challenge${if (unseenChallengesCount > 1) "s" else ""}!",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = SawariAmberDark,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Complete ride targets while On-Duty to win Free Duty Passes.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = "View Challenges",
-                            tint = SawariAmberDark,
+                            contentDescription = "Captain Challenges",
+                            tint = SawariAmberBright,
                             modifier = Modifier.size(18.dp)
                         )
                     }
-                }
-            }
-        }
-
-        // Unread Support Replies Alert
-        if (unreadSupportCount > 0) {
-            item(key = "captain_unread_support_alert") {
-                Surface(
-                    onClick = onOpenSupport,
-                    shape = RoundedCornerShape(16.dp),
-                    color = SawariCoralSurface,
-                    border = BorderStroke(1.2.dp, SawariCoral.copy(alpha = 0.55f)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("captain_home_support_alert")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.SupportAgent,
-                            contentDescription = "Support Alert",
-                            tint = SawariCoral,
-                            modifier = Modifier.size(24.dp)
-                        )
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = "New Support Reply ($unreadSupportCount)",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = SawariCoral,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = "Tap to open Help & Support and view updates on your tickets.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
-                            )
-                        }
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                            contentDescription = "Open Support",
-                            tint = SawariCoral,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        if (notifications.isEmpty() && unreadSupportCount == 0 && unseenChallengesCount == 0) {
-            item(key = "captain_notifications_empty") {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = CharcoalSurface,
-                    border = BorderStroke(1.dp, GlassBorder),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("captain_home_notifications_empty")
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(20.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.NotificationsNone,
-                            contentDescription = null,
-                            tint = TextSecondary,
-                            modifier = Modifier.size(30.dp)
-                        )
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = strings.noActiveNotificationsTitle,
+                            text = "Latest Challenge",
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Duty Pass updates, ride cancellation alerts, and wallet credits will appear here live.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "No active challenge right now. New ride targets will appear here.",
+                            style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
                     }
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                        contentDescription = "Open Challenges",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(16.dp)
+                    )
                 }
             }
-        } else {
-            items(notifications, key = { it.id }) { notif ->
-                val accent = when {
-                    notif.type.contains("cancel", ignoreCase = true) || notif.type.contains("offduty", ignoreCase = true) -> SawariCoral
-                    notif.type.contains("wallet", ignoreCase = true) || notif.type.contains("pass", ignoreCase = true) -> SawariAmberDark
-                    else -> SawariBlue
-                }
-                val iconBg = when (accent) {
-                    SawariCoral -> SawariCoralSurface
-                    SawariAmberDark -> SawariAmberSurface
-                    else -> SawariBlueSurface
-                }
-
-                Surface(
-                    onClick = {
-                        if (!notif.isRead) onMarkNotificationRead(notif.id)
-                        if (
-                            notif.type.contains("wallet", ignoreCase = true) ||
-                            notif.type.contains("offduty", ignoreCase = true) ||
-                            notif.type.contains("spin", ignoreCase = true)
-                        ) {
-                            onOpenWallet()
-                        }
-                    },
-                    shape = RoundedCornerShape(16.dp),
-                    color = if (notif.isRead) CharcoalSurface else ElevatedCard,
-                    border = BorderStroke(
-                        width = if (notif.isRead) 1.dp else 1.25.dp,
-                        color = if (notif.isRead) GlassBorder else accent.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("captain_notification_item_${notif.id}")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 14.dp, top = 12.dp, bottom = 12.dp, end = 6.dp),
-                        verticalAlignment = Alignment.Top,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(iconBg),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.NotificationsActive,
-                                contentDescription = null,
-                                tint = accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                            ) {
-                                if (!notif.isRead) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(accent)
-                                    )
-                                }
-                                Text(
-                                    text = notif.title.ifBlank { "Captain Update" },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            if (notif.body.isNotBlank()) {
-                                Text(
-                                    text = notif.body,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = TextSecondary
-                                )
-                            }
-                            if (notif.createdAt > 0L) {
-                                Text(
-                                    text = dateFmt.format(Date(notif.createdAt)),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary.copy(alpha = 0.85f)
-                                )
-                            }
-                        }
-                        IconButton(
-                            onClick = { onDismissNotification(notif.id) },
-                            modifier = Modifier.testTag("captain_dismiss_notification_${notif.id}")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Dismiss notification",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        item(key = "captain_home_bottom_spacer") {
-            Spacer(Modifier.height(12.dp))
         }
     }
 }

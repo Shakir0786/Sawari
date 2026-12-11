@@ -125,6 +125,7 @@ fun UserRentalOutstationScreen(
         notes: String,
         onDone: () -> Unit
     ) -> Unit,
+    onPayRentalOnline: (RentalOutstationBooking) -> Unit = {},
     onCancelBooking: (String) -> Unit,
     onBack: () -> Unit
 ) {
@@ -1121,8 +1122,44 @@ fun UserRentalOutstationScreen(
                                 }
                             }
 
+                            if (booking.isPaidOnline) {
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SawariEmeraldSurface,
+                                    border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "✓ Paid Online ₹${booking.onlinePaidAmount.coerceAtLeast(booking.fareInr)} (${booking.paymentMethodDisplayLabel}) • Cash payment not required",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = SawariEmeraldBright,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            } else if (booking.status == ServiceBookingStatus.ACCEPTED.wireValue &&
+                                booking.captainUid.isNotBlank() &&
+                                booking.fareInr > 0L
+                            ) {
+                                Button(
+                                    onClick = { onPayRentalOnline(booking) },
+                                    enabled = !isBusy,
+                                    colors = ButtonDefaults.buttonColors(containerColor = SawariEmerald),
+                                    shape = RoundedCornerShape(12.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("pay_rental_online_${booking.id}")
+                                ) {
+                                    Text(
+                                        text = "Pay ₹${booking.fareInr} Online (Razorpay / UPI)",
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                }
+                            }
+
                             if (booking.status == ServiceBookingStatus.OPEN.wireValue ||
-                                booking.status == ServiceBookingStatus.ACCEPTED.wireValue
+                                (booking.status == ServiceBookingStatus.ACCEPTED.wireValue && !booking.isPaidOnline)
                             ) {
                                 OutlinedButton(
                                     onClick = { onCancelBooking(booking.id) },
