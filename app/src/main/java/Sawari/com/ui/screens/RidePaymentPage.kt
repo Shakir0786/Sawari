@@ -59,6 +59,7 @@ import Sawari.com.model.FareSettings
 import Sawari.com.model.OperationsSettings
 import Sawari.com.model.SawariUser
 import Sawari.com.model.UserPromo
+import Sawari.com.model.calculateBonusAndMainWalletDeduction
 import Sawari.com.model.calculateWalletPaymentSplit
 import Sawari.com.ui.components.TransparentFareBreakdownCard
 import Sawari.com.ui.theme.sawariTextFieldColors
@@ -130,15 +131,23 @@ fun RidePaymentPage(
     }
     val totalFareWithPlatformFee = originalFare + livePlatformFeeInr
     val finalPayableFare = (totalFareWithPlatformFee - appliedDiscount).coerceAtLeast(livePlatformFeeInr)
-    val walletSplit = remember(finalPayableFare, user.walletBalance, useWallet) {
+    val totalUsableWallet = user.totalRideUsableWalletBalance
+    val walletSplit = remember(finalPayableFare, totalUsableWallet, useWallet) {
         calculateWalletPaymentSplit(
             payableFareInr = finalPayableFare,
-            usableWalletBalanceInr = user.walletBalance,
+            usableWalletBalanceInr = totalUsableWallet,
             useWallet = useWallet
         )
     }
     val walletPaidInr = walletSplit.first
     val cashToPayInr = walletSplit.second
+    val bonusMainBreakdown = remember(walletPaidInr, user.bonusWalletBalance, user.walletBalance) {
+        calculateBonusAndMainWalletDeduction(
+            amountToDeductInr = walletPaidInr,
+            bonusWalletBalanceInr = user.bonusWalletBalance,
+            mainWalletBalanceInr = user.walletBalance
+        )
+    }
     val activePromos = remember(userPromos) { userPromos.filter { it.isActive } }
 
     val detailedFareBreakdown = remember(
@@ -490,17 +499,17 @@ fun RidePaymentPage(
                 }
             }
 
-            // 2. Wallet Selection Section
+            // 2. Wallet Selection Section (Main Wallet + Non-Withdrawable Bonus Wallet)
             Surface(
                 shape = RoundedCornerShape(18.dp),
                 color = CharcoalSurface,
                 border = BorderStroke(
                     1.2.dp,
-                    if (useWallet && user.walletBalance > 0L) SawariEmerald else GlassBorder
+                    if (useWallet && totalUsableWallet > 0L) SawariEmerald else GlassBorder
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = user.walletBalance > 0L && !isBusy) {
+                    .clickable(enabled = totalUsableWallet > 0L && !isBusy) {
                         onToggleUseWallet(!useWallet)
                     }
                     .testTag("ride_payment_wallet_card")
@@ -539,11 +548,11 @@ fun RidePaymentPage(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Checkbox(
-                            checked = useWallet && user.walletBalance > 0L,
+                            checked = useWallet && totalUsableWallet > 0L,
                             onCheckedChange = { checked ->
-                                if (user.walletBalance > 0L) onToggleUseWallet(checked)
+                                if (totalUsableWallet > 0L) onToggleUseWallet(checked)
                             },
-                            enabled = user.walletBalance > 0L && !isBusy,
+                            enabled = totalUsableWallet > 0L && !isBusy,
                             colors = CheckboxDefaults.colors(
                                 checkedColor = SawariEmerald,
                                 uncheckedColor = TextSecondary,
@@ -553,13 +562,22 @@ fun RidePaymentPage(
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "${userStrings.payUsingWalletPrefix} (${userStrings.availableLabel}: ₹${user.walletBalance})",
+                                text = "${userStrings.payUsingWalletPrefix} (${userStrings.availableLabel}: ₹$totalUsableWallet)",
                                 style = MaterialTheme.typography.titleSmall,
-                                color = if (user.walletBalance > 0L) TextPrimary else TextSecondary,
+                                color = if (totalUsableWallet > 0L) TextPrimary else TextSecondary,
                                 fontWeight = FontWeight.Bold
                             )
+                            if (user.bonusWalletBalance > 0L) {
+                                Text(
+                                    text = "Bonus Wallet: ₹${user.bonusWalletBalance} (Used First) • Main Wallet: ₹${user.walletBalance}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SawariAmberBright,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.testTag("ride_payment_bonus_breakdown")
+                                )
+                            }
                             Text(
-                                text = if (user.walletBalance > 0L) {
+                                text = if (totalUsableWallet > 0L) {
                                     userStrings.walletInstantDeductionNote
                                 } else {
                                     userStrings.noUsableWalletNote
@@ -587,12 +605,20 @@ fun RidePaymentPage(
                                 tint = SawariEmerald,
                                 modifier = Modifier.size(16.dp)
                             )
+                            val walletSplitText = when {
+                                bonusMainBreakdown.bonusDeductedInr > 0L && bonusMainBreakdown.mainDeductedInr > 0L ->
+                                    "Bonus ₹${bonusMainBreakdown.bonusDeductedInr} + Main ₹${bonusMainBreakdown.mainDeductedInr}"
+                                bonusMainBreakdown.bonusDeductedInr > 0L ->
+                                    "Bonus Wallet ₹${bonusMainBreakdown.bonusDeductedInr}"
+                                else ->
+                                    "Wallet ₹$walletPaidInr"
+                            }
                             Text(
                                 text = when {
                                     walletPaidInr > 0L && cashToPayInr == 0L ->
-                                        "Full ₹$walletPaidInr will be paid via Sawari Wallet"
+                                        "Full ₹$walletPaidInr via $walletSplitText"
                                     walletPaidInr > 0L ->
-                                        "Wallet: ₹$walletPaidInr • Cash / UPI to Captain: ₹$cashToPayInr"
+                                        "$walletSplitText • Cash / UPI to Captain: ₹$cashToPayInr"
                                     else ->
                                         "Pay ₹$cashToPayInr via Cash / UPI directly to Captain"
                                 },

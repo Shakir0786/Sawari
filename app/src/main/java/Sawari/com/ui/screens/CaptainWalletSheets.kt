@@ -26,6 +26,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Button
@@ -57,6 +58,8 @@ import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.GlassBorder
 import Sawari.com.ui.theme.OnAmberText
 import Sawari.com.ui.theme.SawariAmber
+import Sawari.com.ui.theme.SawariAmberBright
+import Sawari.com.ui.theme.SawariAmberSurface
 import Sawari.com.ui.theme.SawariCoral
 import Sawari.com.ui.theme.SawariEmerald
 import Sawari.com.ui.theme.SawariEmeraldBright
@@ -138,10 +141,40 @@ internal fun CaptainWithdrawalBottomSheet(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Available: ${captain.formattedPromoWalletBalance}",
+                            text = "Withdrawable Main Wallet: ${captain.formattedPromoWalletBalance}",
                             style = MaterialTheme.typography.labelMedium,
                             color = SawariEmerald,
                             fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+            }
+
+            if (captain.bonusWalletBalance > 0L) {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SawariAmberSurface,
+                    border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.55f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("withdrawal_bonus_non_withdrawable_notice")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Lock,
+                            contentDescription = null,
+                            tint = SawariAmberBright,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = "Bonus Wallet (${captain.formattedBonusWalletBalance}) is non-withdrawable and can only be used to buy Duty Passes.",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SawariAmberBright,
+                            fontWeight = FontWeight.SemiBold
                         )
                     }
                 }

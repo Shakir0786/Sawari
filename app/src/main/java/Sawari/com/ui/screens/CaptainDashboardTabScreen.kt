@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -41,6 +42,7 @@ import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Radar
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,16 +73,22 @@ import Sawari.com.model.AdMobInterfaceSettings
 import Sawari.com.model.BANNER_TARGET_CAPTAIN
 import Sawari.com.model.BannerAd
 import Sawari.com.model.CaptainChallengeProgress
+import Sawari.com.model.CaptainKycUiStatus
 import Sawari.com.model.DispatchRequest
 import Sawari.com.model.GlobalFreePassCampaign
+import Sawari.com.model.KycRequest
+import Sawari.com.model.ReferralRecord
+import Sawari.com.model.ReferralSettings
 import Sawari.com.model.RideChallenge
 import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariFeatureConfig
 import Sawari.com.model.SawariRide
 import Sawari.com.model.UserNotificationItem
+import Sawari.com.model.computeReferralSummary
 import Sawari.com.model.filterActiveBannerAdsForScreen
 import Sawari.com.model.formatSignedInr
+import Sawari.com.model.resolveCaptainKycUiSummary
 import Sawari.com.ui.components.Sawari3DGlassCard
 import Sawari.com.ui.components.SawariAdMobBannerCard
 import Sawari.com.ui.components.SawariBannerAdSlot
@@ -161,6 +169,11 @@ fun CaptainDashboardTabScreen(
     joinedChallenges: List<CaptainChallengeProgress> = emptyList(),
     nowMillis: Long = System.currentTimeMillis(),
     onAcceptChallenge: (RideChallenge) -> Unit = {},
+    kycRequest: KycRequest? = null,
+    onOpenKycCenter: () -> Unit = {},
+    referralSettings: ReferralSettings = ReferralSettings(),
+    captainReferrals: List<ReferralRecord> = emptyList(),
+    onOpenReferral: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -209,8 +222,8 @@ fun CaptainDashboardTabScreen(
             .fillMaxSize()
             .background(ObsidianBg)
             .testTag("captain_home_dashboard_list"),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // 1. Live Active Ride Alert (if Captain currently has a ride in progress)
         if (activeRide != null) {
@@ -302,8 +315,8 @@ fun CaptainDashboardTabScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -312,11 +325,12 @@ fun CaptainDashboardTabScreen(
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(7.dp),
+                            modifier = Modifier.weight(1f)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(10.dp)
+                                    .size(9.dp)
                                     .alpha(gpsPulseAlpha)
                                     .clip(CircleShape)
                                     .background(if (captain.onlineActive) SawariEmerald else SawariAmber)
@@ -325,9 +339,12 @@ fun CaptainDashboardTabScreen(
                                 text = strings.liveLocationTitle,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (captain.onlineActive) SawariEmeraldBright else SawariAmberDark,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
+                        Spacer(Modifier.width(8.dp))
                         Surface(
                             shape = CircleShape,
                             color = if (nearbyOpenRequestsCount > 0) SawariAmberSurface else SawariEmeraldSurface,
@@ -338,7 +355,7 @@ fun CaptainDashboardTabScreen(
                         ) {
                             Text(
                                 text = if (nearbyOpenRequestsCount > 0) {
-                                    "$nearbyOpenRequestsCount Live Requests"
+                                    "$nearbyOpenRequestsCount Live"
                                 } else if (captain.onlineActive) {
                                     strings.captainOnDuty
                                 } else {
@@ -347,7 +364,9 @@ fun CaptainDashboardTabScreen(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = if (nearbyOpenRequestsCount > 0) SawariAmberDark else SawariEmeraldBright,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
                         }
                     }
@@ -415,6 +434,7 @@ fun CaptainDashboardTabScreen(
                             onClick = onRefreshGps,
                             shape = RoundedCornerShape(14.dp),
                             border = BorderStroke(1.2.dp, SawariBlue.copy(alpha = 0.55f)),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .height(48.dp)
                                 .testTag("captain_home_refresh_gps_button")
@@ -423,14 +443,17 @@ fun CaptainDashboardTabScreen(
                                 imageVector = Icons.Rounded.GpsFixed,
                                 contentDescription = strings.refreshLocationAction,
                                 tint = SawariBlue,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
                                 text = strings.refreshLocationAction,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = SawariBlue,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
 
@@ -441,6 +464,7 @@ fun CaptainDashboardTabScreen(
                                 contentColor = OnAmberText
                             ),
                             shape = RoundedCornerShape(14.dp),
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
@@ -449,13 +473,195 @@ fun CaptainDashboardTabScreen(
                             Icon(
                                 imageVector = Icons.Rounded.Radar,
                                 contentDescription = null,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(Modifier.width(6.dp))
+                            Spacer(Modifier.width(5.dp))
                             Text(
                                 text = strings.navSearchRideTab,
                                 style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2b. Captain KYC Status & Admin Re-KYC Action Button Card
+        item(key = "captain_kyc_status_action_card") {
+            val kycSummary = remember(captain, kycRequest) {
+                resolveCaptainKycUiSummary(captain = captain, kycRequest = kycRequest)
+            }
+            val kycAccent = when (kycSummary.status) {
+                CaptainKycUiStatus.VERIFIED -> SawariEmerald
+                CaptainKycUiStatus.PENDING, CaptainKycUiStatus.RE_KYC_SUBMITTED -> SawariAmberDark
+                CaptainKycUiStatus.RE_KYC_REQUESTED, CaptainKycUiStatus.REJECTED -> SawariCoral
+            }
+            val kycSurface = when (kycSummary.status) {
+                CaptainKycUiStatus.VERIFIED -> SawariEmeraldSurface
+                CaptainKycUiStatus.PENDING, CaptainKycUiStatus.RE_KYC_SUBMITTED -> SawariAmberSurface
+                CaptainKycUiStatus.RE_KYC_REQUESTED, CaptainKycUiStatus.REJECTED -> SawariCoralSurface
+            }
+            Surface(
+                onClick = onOpenKycCenter,
+                shape = RoundedCornerShape(18.dp),
+                color = CharcoalSurface,
+                border = BorderStroke(
+                    width = if (kycSummary.showReUploadButton) 1.5.dp else 1.dp,
+                    color = if (kycSummary.showReUploadButton) SawariCoral.copy(alpha = 0.75f) else GlassBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("captain_home_kyc_button")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(kycSurface),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.VerifiedUser,
+                                contentDescription = "KYC Status",
+                                tint = kycAccent,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = "KYC & Documents",
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold
+                            )
+                            Text(
+                                text = if (kycSummary.showReUploadButton) {
+                                    "Admin requested ${kycSummary.requestedDocs.size} document(s) — Tap to upload"
+                                } else {
+                                    kycSummary.headline
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (kycSummary.showReUploadButton) SawariCoral else TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Surface(
+                        shape = CircleShape,
+                        color = kycSurface,
+                        border = BorderStroke(1.dp, kycAccent.copy(alpha = 0.45f))
+                    ) {
+                        Text(
+                            text = kycSummary.badgeLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = kycAccent,
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2c. My Referrals Button Card (Success / Pending / Failed & Bonus Wallet Credit)
+        if (referralSettings.captainReferralEnabled) {
+            item(key = "captain_my_referrals_action_card") {
+                val refSummary = remember(captainReferrals, nowMillis) {
+                    computeReferralSummary(captainReferrals, nowMillis)
+                }
+                Surface(
+                    onClick = onOpenReferral,
+                    shape = RoundedCornerShape(18.dp),
+                    color = CharcoalSurface,
+                    border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("captain_home_my_referrals_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(SawariEmeraldSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.CardGiftcard,
+                                    contentDescription = "My Referrals",
+                                    tint = SawariEmerald,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = strings.referAndEarnTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                                Text(
+                                    text = if (refSummary.totalInvited > 0) {
+                                        "${refSummary.rewardedCount} Success • ${refSummary.pendingCount} Pending • ${refSummary.failedCount} Failed"
+                                    } else {
+                                        "Earn ₹${referralSettings.effectiveCaptainRewardInr} in Bonus Wallet on 1st ride (15d)"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Surface(
+                            shape = CircleShape,
+                            color = SawariEmeraldSurface,
+                            border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f))
+                        ) {
+                            Text(
+                                text = if (refSummary.totalEarnedInr > 0L) {
+                                    "₹${refSummary.totalEarnedInr}"
+                                } else {
+                                    "+₹${referralSettings.effectiveCaptainRewardInr}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariEmeraldBright,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -466,7 +672,7 @@ fun CaptainDashboardTabScreen(
         // 3. Duty Status Toggle + Duty Pass Status Card
         item(key = "captain_duty_status_card") {
             Surface(
-                shape = RoundedCornerShape(18.dp),
+                shape = RoundedCornerShape(16.dp),
                 color = CharcoalSurface,
                 border = BorderStroke(
                     1.25.dp,
@@ -479,15 +685,15 @@ fun CaptainDashboardTabScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = if (captain.onlineActive) {
                                     "${strings.captainOnDuty} • Seeking Rides"
@@ -496,19 +702,23 @@ fun CaptainDashboardTabScreen(
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (captain.onlineActive) SawariEmeraldBright else TextPrimary,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = if (captain.onlineActive) {
-                                    "You are live on the dispatch radar across Bijnor District."
+                                    "Live on the dispatch radar across Bijnor District."
                                 } else {
                                     strings.goOnDutyPrompt
                                 },
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
-                        Spacer(Modifier.width(10.dp))
+                        Spacer(Modifier.width(8.dp))
                         Switch(
                             checked = captain.onlineActive,
                             onCheckedChange = onRequestToggleDuty,
@@ -526,7 +736,7 @@ fun CaptainDashboardTabScreen(
                     // Duty Pass Countdown / Paused / Free Pass Banner
                     Surface(
                         onClick = { if (isPassPausedByAdmin) onOpenSupport() else onOpenDutyPass() },
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = if (canGoOnline) SawariEmeraldSurface else SawariCoralSurface,
                         border = BorderStroke(
                             1.dp,
@@ -539,14 +749,14 @@ fun CaptainDashboardTabScreen(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(horizontal = 10.dp, vertical = 9.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Row(
                                 modifier = Modifier.weight(1f),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Icon(
                                     imageVector = when {
@@ -556,7 +766,7 @@ fun CaptainDashboardTabScreen(
                                     },
                                     contentDescription = null,
                                     tint = if (canGoOnline) SawariEmerald else SawariCoral,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                                 val queuedCount = captain.queuedDutyPasses.size
                                 val queuedSuffix = if (queuedCount > 0) " • +$queuedCount Standby" else ""
@@ -570,7 +780,9 @@ fun CaptainDashboardTabScreen(
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (canGoOnline) SawariEmeraldBright else SawariCoral,
-                                    fontWeight = FontWeight.SemiBold
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                             Spacer(Modifier.width(8.dp))
@@ -587,8 +799,10 @@ fun CaptainDashboardTabScreen(
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (isPassPausedByAdmin) Color.White else OnAmberText,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                                 )
                             }
                         }
@@ -724,16 +938,16 @@ fun CaptainDashboardTabScreen(
                                     )
                                 )
                             )
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .padding(horizontal = 12.dp, vertical = 12.dp)
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(50.dp)
+                                    .size(42.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFFFDE047).copy(alpha = 0.22f)),
                                 contentAlignment = Alignment.Center
@@ -742,38 +956,40 @@ fun CaptainDashboardTabScreen(
                                     imageVector = Icons.Rounded.Casino,
                                     contentDescription = "Captain Spin and Win",
                                     tint = Color(0xFFFDE047),
-                                    modifier = Modifier.size(28.dp)
+                                    modifier = Modifier.size(23.dp)
                                 )
                             }
 
                             Column(
                                 modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.AutoAwesome,
                                         contentDescription = null,
                                         tint = Color(0xFFFDE047),
-                                        modifier = Modifier.size(15.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                     Text(
                                         text = "Spin & Win Cash!",
-                                        style = MaterialTheme.typography.titleMedium,
+                                        style = MaterialTheme.typography.titleSmall,
                                         color = Color.White,
-                                        fontWeight = FontWeight.ExtraBold
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                                 Text(
                                     text = if (freeSpinsRemaining > 0) {
-                                        "$freeSpinsRemaining Free Spins ready • Win up to ₹20 straight to your Captain Wallet!"
+                                        "$freeSpinsRemaining Free Spins ready • Win up to ₹20!"
                                     } else {
-                                        "Spin for ₹2 from Captain Wallet & win up to ₹20 instant cash!"
+                                        "Spin for ₹2 & win up to ₹20 instant cash!"
                                     },
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFFEF3C7),
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -785,21 +1001,23 @@ fun CaptainDashboardTabScreen(
                                 color = Color(0xFFFACC15)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
                                         text = "SPIN",
-                                        style = MaterialTheme.typography.labelLarge,
+                                        style = MaterialTheme.typography.labelMedium,
                                         color = Color(0xFF0F172A),
-                                        fontWeight = FontWeight.Black
+                                        fontWeight = FontWeight.Black,
+                                        maxLines = 1,
+                                        softWrap = false
                                     )
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
                                         contentDescription = "Open Captain Spin and Win",
                                         tint = Color(0xFF0F172A),
-                                        modifier = Modifier.size(16.dp)
+                                        modifier = Modifier.size(14.dp)
                                     )
                                 }
                             }
@@ -979,8 +1197,8 @@ private fun CaptainHomeLatestChallengeCard(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -994,8 +1212,8 @@ private fun CaptainHomeLatestChallengeCard(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .size(32.dp)
+                                    .clip(RoundedCornerShape(9.dp))
                                     .background(statusSurface),
                                 contentAlignment = Alignment.Center
                             ) {
@@ -1003,7 +1221,7 @@ private fun CaptainHomeLatestChallengeCard(
                                     imageVector = if (isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.EmojiEvents,
                                     contentDescription = "Active Challenge",
                                     tint = accentColor,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(17.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
@@ -1011,7 +1229,8 @@ private fun CaptainHomeLatestChallengeCard(
                                     text = "Latest Challenge",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = accentColor,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1
                                 )
                                 Text(
                                     text = joinedProgress.title.ifBlank { "Captain Ride Challenge" },
@@ -1034,13 +1253,15 @@ private fun CaptainHomeLatestChallengeCard(
                                 style = MaterialTheme.typography.labelSmall,
                                 color = accentColor,
                                 fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                             )
                         }
                     }
 
                     // Slim progress bar line showing exact completion status
-                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -1050,13 +1271,18 @@ private fun CaptainHomeLatestChallengeCard(
                                 text = "${joinedProgress.completedRides} / ${joinedProgress.targetRides} rides completed",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
                             Text(
                                 text = "${(progressFraction * 100).toInt()}%",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = accentColor,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
 
@@ -1090,11 +1316,14 @@ private fun CaptainHomeLatestChallengeCard(
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f)
                             )
+                            Spacer(Modifier.width(8.dp))
                             Text(
                                 text = "All Challenges →",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariBlue,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }

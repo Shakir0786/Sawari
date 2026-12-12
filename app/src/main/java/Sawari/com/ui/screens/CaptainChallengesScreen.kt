@@ -355,28 +355,29 @@ private fun ChallengeTabChip(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = RoundedCornerShape(12.dp),
         color = if (selected) SawariAmber else ElevatedCard,
         border = BorderStroke(
-            width = if (selected) 1.75.dp else 1.25.dp,
+            width = if (selected) 1.5.dp else 1.dp,
             color = if (selected) SawariAmberDark else InputBorderColor
         ),
         shadowElevation = if (selected) 3.dp else 0.dp,
         modifier = modifier
-            .height(48.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .height(42.dp)
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
     ) {
         Box(
             contentAlignment = Alignment.Center,
-            modifier = Modifier.padding(horizontal = 10.dp)
+            modifier = Modifier.padding(horizontal = 8.dp)
         ) {
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelLarge,
+                style = MaterialTheme.typography.labelMedium,
                 color = if (selected) OnAmberText else TextSecondary,
                 fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.Bold,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
         }
     }

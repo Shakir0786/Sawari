@@ -21,10 +21,22 @@ import kotlin.math.sqrt
 data class LiveFaceFrameStatus(
     val faceCount: Int = 0,
     val isClearFrontalFace: Boolean = false,
+    val isFaceCenteredInOval: Boolean = false,
     val eyesClosedNow: Boolean = false,
     val eyesOpenNow: Boolean = false,
     val hintMessage: String = "Position your face inside the oval"
 )
+
+data class BlinkLivenessState(
+    val blinkCount: Int = 0,
+    val requiredBlinks: Int = CaptainFaceVerifier.REQUIRED_LIVENESS_BLINKS,
+    val sawEyesOpenBeforeBlink: Boolean = false,
+    val eyesCurrentlyClosed: Boolean = false,
+    val isReadyForAutoCapture: Boolean = false
+) {
+    val progressFraction: Float
+        get() = (blinkCount.toFloat() / requiredBlinks.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+}
 
 data class FaceVerificationResult(
     val matched: Boolean,
@@ -45,6 +57,7 @@ data class FaceVerificationResult(
  */
 object CaptainFaceVerifier {
     const val MATCH_CONFIDENCE_THRESHOLD = 0.58
+    const val REQUIRED_LIVENESS_BLINKS = 3
     const val FAILURE_USER_MESSAGE = "Face verification failed. Only the registered Captain can go On-Duty."
 
     fun createAccurateDetector() = FaceDetection.getClient(
@@ -65,6 +78,50 @@ object CaptainFaceVerifier {
             .build()
     )
 
+    /**
+     * Pure, deterministic blink-liveness state machine.
+     * Counts each complete open -> closed -> open blink cycle while the face is clearly aligned
+     * inside the green oval, and signals [BlinkLivenessState.isReadyForAutoCapture] once
+     * [BlinkLivenessState.requiredBlinks] blinks are completed with eyes open for a crisp capture.
+     */
+    fun advanceBlinkLiveness(
+        current: BlinkLivenessState,
+        frame: LiveFaceFrameStatus
+    ): BlinkLivenessState {
+        if (!frame.isClearFrontalFace) {
+            return current.copy(
+                eyesCurrentlyClosed = false,
+                isReadyForAutoCapture = false
+            )
+        }
+
+        if (current.blinkCount >= current.requiredBlinks) {
+            return current.copy(
+                eyesCurrentlyClosed = false,
+                isReadyForAutoCapture = frame.eyesOpenNow
+            )
+        }
+
+        val sawOpen = current.sawEyesOpenBeforeBlink || frame.eyesOpenNow
+        var eyesClosed = current.eyesCurrentlyClosed
+        var blinks = current.blinkCount
+
+        if (sawOpen && frame.eyesClosedNow) {
+            eyesClosed = true
+        } else if (eyesClosed && frame.eyesOpenNow) {
+            blinks = (blinks + 1).coerceAtMost(current.requiredBlinks)
+            eyesClosed = false
+        }
+
+        val readyToAutoCapture = blinks >= current.requiredBlinks && frame.eyesOpenNow && !eyesClosed
+        return current.copy(
+            blinkCount = blinks,
+            sawEyesOpenBeforeBlink = sawOpen,
+            eyesCurrentlyClosed = eyesClosed,
+            isReadyForAutoCapture = readyToAutoCapture
+        )
+    }
+
     fun evaluateLiveFrame(
         faces: List<Face>,
         frameWidth: Int,
@@ -74,50 +131,167 @@ object CaptainFaceVerifier {
             return LiveFaceFrameStatus(
                 faceCount = 0,
                 isClearFrontalFace = false,
-                hintMessage = "No face detected. Align your face inside the oval."
+                isFaceCenteredInOval = false,
+                hintMessage = "Align your face inside the oval"
             )
         }
         if (faces.size > 1) {
             return LiveFaceFrameStatus(
                 faceCount = faces.size,
                 isClearFrontalFace = false,
-                hintMessage = "Multiple faces detected. Only the Captain should be in frame."
+                isFaceCenteredInOval = false,
+                hintMessage = "Only one face allowed in camera"
             )
         }
         val face = faces.first()
         val box = face.boundingBox
+        val safeW = frameWidth.coerceAtLeast(1).toFloat()
+        val safeH = frameHeight.coerceAtLeast(1).toFloat()
         val minDim = min(frameWidth, frameHeight).coerceAtLeast(1)
         val faceRatio = box.width().toFloat() / minDim.toFloat()
+        val centerX = box.exactCenterX() / safeW
+        val centerY = box.exactCenterY() / safeH
         val yaw = abs(face.headEulerAngleY)
         val pitch = abs(face.headEulerAngleX)
 
-        if (faceRatio < 0.20f) {
+        if (faceRatio < 0.19f) {
             return LiveFaceFrameStatus(
                 faceCount = 1,
                 isClearFrontalFace = false,
-                hintMessage = "Move slightly closer to the front camera."
+                isFaceCenteredInOval = false,
+                hintMessage = "Move slightly closer to camera"
             )
         }
-        if (yaw > 26f || pitch > 24f) {
+        if (faceRatio > 0.85f) {
             return LiveFaceFrameStatus(
                 faceCount = 1,
                 isClearFrontalFace = false,
-                hintMessage = "Look straight ahead into the camera."
+                isFaceCenteredInOval = false,
+                hintMessage = "Move slightly back from camera"
+            )
+        }
+        if (centerX !in 0.22f..0.78f || centerY !in 0.18f..0.82f) {
+            return LiveFaceFrameStatus(
+                faceCount = 1,
+                isClearFrontalFace = false,
+                isFaceCenteredInOval = false,
+                hintMessage = "Center your face inside the oval"
+            )
+        }
+        if (yaw > 24f || pitch > 22f) {
+            return LiveFaceFrameStatus(
+                faceCount = 1,
+                isClearFrontalFace = false,
+                isFaceCenteredInOval = false,
+                hintMessage = "Look straight ahead into the camera"
             )
         }
 
-        val leftOpen = face.leftEyeOpenProbability ?: 0.7f
-        val rightOpen = face.rightEyeOpenProbability ?: 0.7f
-        val eyesClosed = leftOpen < 0.32f && rightOpen < 0.32f
-        val eyesOpen = leftOpen > 0.55f && rightOpen > 0.55f
+        val leftOpen = face.leftEyeOpenProbability
+        val rightOpen = face.rightEyeOpenProbability
+        val avgEyeOpen = when {
+            leftOpen != null && rightOpen != null -> (leftOpen + rightOpen) / 2f
+            leftOpen != null -> leftOpen
+            rightOpen != null -> rightOpen
+            else -> 0.75f
+        }
+        val eyesClosed = (leftOpen != null && rightOpen != null && leftOpen < 0.42f && rightOpen < 0.42f) ||
+            (avgEyeOpen < 0.36f)
+        val eyesOpen = (leftOpen != null && rightOpen != null && leftOpen > 0.58f && rightOpen > 0.58f) ||
+            (leftOpen == null && rightOpen == null && avgEyeOpen > 0.65f)
 
         return LiveFaceFrameStatus(
             faceCount = 1,
             isClearFrontalFace = true,
+            isFaceCenteredInOval = true,
             eyesClosedNow = eyesClosed,
             eyesOpenNow = eyesOpen,
-            hintMessage = "Clear face detected — blink once to verify liveness"
+            hintMessage = "Face aligned! Blink your eyes to auto-capture"
         )
+    }
+
+    /**
+     * Validates a freshly auto-captured Live KYC / Re-KYC selfie on-device with ML Kit Accurate
+     * Face Detection so only a crisp, single frontal live face with completed blink liveness is accepted.
+     */
+    suspend fun validateLiveKycSelfie(
+        liveBitmap: Bitmap,
+        blinkCount: Int,
+        liveSelfieBase64: String,
+        requiredBlinks: Int = REQUIRED_LIVENESS_BLINKS
+    ): FaceVerificationResult = withContext(Dispatchers.Default) {
+        val livenessOk = blinkCount >= requiredBlinks
+        if (!livenessOk) {
+            return@withContext FaceVerificationResult(
+                matched = false,
+                livenessPassed = false,
+                confidenceScore = 0.0,
+                reason = "Blink $requiredBlinks times naturally to prove live selfie.",
+                liveSelfieBase64 = ""
+            )
+        }
+        if (liveSelfieBase64.isBlank()) {
+            return@withContext FaceVerificationResult(
+                matched = false,
+                livenessPassed = false,
+                confidenceScore = 0.0,
+                reason = "Could not compress captured selfie. Please hold steady.",
+                liveSelfieBase64 = ""
+            )
+        }
+
+        val detector = createAccurateDetector()
+        try {
+            val faces = detector.process(InputImage.fromBitmap(liveBitmap, 0)).await()
+            if (faces.isEmpty()) {
+                return@withContext FaceVerificationResult(
+                    matched = false,
+                    livenessPassed = false,
+                    confidenceScore = 0.0,
+                    reason = "No clear face detected in captured frame. Retrying...",
+                    liveSelfieBase64 = ""
+                )
+            }
+            if (faces.size > 1) {
+                return@withContext FaceVerificationResult(
+                    matched = false,
+                    livenessPassed = false,
+                    confidenceScore = 0.0,
+                    reason = "Multiple faces detected. Only Captain should be in frame.",
+                    liveSelfieBase64 = ""
+                )
+            }
+            val face = faces.first()
+            val minDim = min(liveBitmap.width, liveBitmap.height).coerceAtLeast(1)
+            val faceRatio = face.boundingBox.width().toFloat() / minDim.toFloat()
+            if (faceRatio < 0.16f || abs(face.headEulerAngleY) > 28f || abs(face.headEulerAngleX) > 26f) {
+                return@withContext FaceVerificationResult(
+                    matched = false,
+                    livenessPassed = false,
+                    confidenceScore = 0.0,
+                    reason = "Keep your face straight and clearly visible.",
+                    liveSelfieBase64 = ""
+                )
+            }
+
+            FaceVerificationResult(
+                matched = true,
+                livenessPassed = true,
+                confidenceScore = 1.0,
+                reason = "Live selfie verified ($blinkCount/$requiredBlinks blinks)",
+                liveSelfieBase64 = liveSelfieBase64
+            )
+        } catch (e: Exception) {
+            FaceVerificationResult(
+                matched = false,
+                livenessPassed = false,
+                confidenceScore = 0.0,
+                reason = "Live selfie check failed: ${e.localizedMessage ?: "Please try again"}",
+                liveSelfieBase64 = ""
+            )
+        } finally {
+            runCatching { detector.close() }
+        }
     }
 
     suspend fun verifyLiveSelfieAgainstKyc(

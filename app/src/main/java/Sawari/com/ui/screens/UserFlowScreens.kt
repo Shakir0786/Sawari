@@ -214,7 +214,7 @@ fun UserAuthScreen(
     language: Sawari.com.ui.i18n.SawariLanguage = Sawari.com.ui.i18n.SawariLanguage.ENGLISH,
     onToggleLanguage: () -> Unit = {},
     onAuthModeChange: (AuthMode) -> Unit,
-    onSubmitLogin: (String) -> Unit,
+    onSubmitLogin: (Activity?, String) -> Unit,
     onClearLoginError: () -> Unit,
     onSwitchToCaptainLogin: () -> Unit = {},
     onRequestOtp: (Activity?, String, String, AuthMode, Boolean, String) -> Unit,
@@ -382,7 +382,7 @@ fun UserAuthScreen(
                         phone = raw.filter { it.isDigit() }.take(10)
                         if (isLogin) onClearLoginError()
                     },
-                    enabled = (isLogin || !phoneAuthState.otpSent) && !isBusy,
+                    enabled = !phoneAuthState.otpSent && !isBusy,
                     isError = hasLoginError,
                     label = { Text(strings.mobileNumberLabel) },
                     prefix = { Text("+91 ", color = TextSecondary, fontWeight = FontWeight.Bold) },
@@ -484,49 +484,157 @@ fun UserAuthScreen(
                         }
                     }
 
-                    Button(
-                        onClick = { onSubmitLogin(phone) },
-                        enabled = phone.length == 10 && !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("user_login_submit_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SawariAmber,
-                            contentColor = OnAmberText
-                        )
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(Modifier.size(20.dp), color = OnAmberText)
-                        } else {
-                            Text(
-                                text = strings.submitLogin,
-                                fontWeight = FontWeight.Bold
+                    if (!phoneAuthState.otpSent) {
+                        Button(
+                            onClick = { onSubmitLogin(activity, phone) },
+                            enabled = phone.length == 10 && !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("user_login_submit_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SawariAmber,
+                                contentColor = OnAmberText
                             )
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(Modifier.size(20.dp), color = OnAmberText)
+                            } else {
+                                Text(
+                                    text = strings.submitLogin,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = strings.newToSawariPrompt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        TextButton(
-                            onClick = { onAuthModeChange(AuthMode.SIGNUP) },
-                            enabled = !isBusy,
-                            modifier = Modifier.testTag("user_switch_to_signup_link")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = strings.signUp,
-                                color = SawariAmberBright,
-                                fontWeight = FontWeight.Bold
+                                text = strings.newToSawariPrompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
                             )
+                            TextButton(
+                                onClick = { onAuthModeChange(AuthMode.SIGNUP) },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("user_switch_to_signup_link")
+                            ) {
+                                Text(
+                                    text = strings.signUp,
+                                    color = SawariAmberBright,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = SawariEmeraldSurface,
+                            border = BorderStroke(1.2.dp, SawariEmerald.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("user_new_device_otp_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = SawariEmeraldBright,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = strings.newDeviceOtpTitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SawariEmeraldBright,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = onChangePhone,
+                                        enabled = !isBusy
+                                    ) {
+                                        Text(strings.changeAction, color = SawariAmberBright, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(
+                                    text = strings.newDeviceOtpDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "${strings.otpSentPrefix} ${phoneAuthState.phoneNumber}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SawariEmerald,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        OtpInputField(
+                            otpValue = otpInput,
+                            onOtpChange = { otpInput = it },
+                            testTag = "user_login_otp_input"
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = { onRequestOtp(activity, "", phone, AuthMode.LOGIN, true, "") },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                            ) {
+                                Text(strings.resendAction, color = TextPrimary, maxLines = 1, softWrap = false)
+                            }
+                            Button(
+                                onClick = { onVerifyOtp(otpInput, AuthMode.LOGIN) },
+                                enabled = otpInput.length == 6 && !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1.6f)
+                                    .height(50.dp)
+                                    .testTag("user_login_verify_otp_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SawariEmerald,
+                                    contentColor = MaterialTheme.colorScheme.onSecondary
+                                )
+                            ) {
+                                if (isBusy) {
+                                    CircularProgressIndicator(
+                                        Modifier.size(20.dp),
+                                        color = MaterialTheme.colorScheme.onSecondary
+                                    )
+                                } else {
+                                    Text(
+                                        text = strings.loginAndContinue,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -2194,9 +2302,6 @@ fun UserHomeScreen(
             } // End weight(1f) content Box
 
             // 3. Persistent 4-Tab Material 3 Bottom Navigation Bar (Home, Book Ride, Wallet, Ride History)
-            val unreadHomeAlerts = remember(unreadNotificationCount, unreadSupportCount) {
-                unreadNotificationCount + unreadSupportCount
-            }
             HorizontalDivider(color = SubtleDivider)
             NavigationBar(
                 containerColor = CharcoalSurface,
@@ -2211,23 +2316,10 @@ fun UserHomeScreen(
                     selected = activeTab == UserMainTab.HOME,
                     onClick = { onSelectTab(UserMainTab.HOME) },
                     icon = {
-                        BadgedBox(
-                            badge = {
-                                if (unreadHomeAlerts > 0) {
-                                    Badge(containerColor = SawariCoral, contentColor = Color.White) {
-                                        Text(
-                                            text = if (unreadHomeAlerts > 9) "9+" else unreadHomeAlerts.toString(),
-                                            style = MaterialTheme.typography.labelSmall
-                                        )
-                                    }
-                                }
-                            }
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Home,
-                                contentDescription = userStrings.navHomeTab
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.Home,
+                            contentDescription = userStrings.navHomeTab
+                        )
                     },
                     label = {
                         Text(

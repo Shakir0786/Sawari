@@ -2,6 +2,7 @@ package Sawari.com.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -16,6 +17,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -46,8 +48,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.google.android.gms.ads.nativead.NativeAd
 import Sawari.com.geo.BijnorGeoFence
 import Sawari.com.model.ParcelDeliveryOrder
@@ -182,52 +186,89 @@ fun CaptainRideHistoryTabScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Rides | Parcels Mode Switcher
+        // Rides | Parcels Mode Switcher (Centered Segmented Tabs)
         item(key = "captain_history_category_tabs") {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = CharcoalSurface,
+                border = BorderStroke(1.dp, GlassBorder),
+                modifier = Modifier.fillMaxWidth()
             ) {
-                FilterChip(
-                    selected = selectedCategory == CaptainHistoryCategory.RIDES,
-                    onClick = { selectedCategory = CaptainHistoryCategory.RIDES },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.DirectionsCar,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text("Rides (${historyRides.size})", fontWeight = FontWeight.ExtraBold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SawariAmberSurface,
-                        selectedLabelColor = SawariAmberDark,
-                        selectedLeadingIconColor = SawariAmberDark
-                    ),
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .testTag("captain_history_mode_rides")
-                )
-                FilterChip(
-                    selected = selectedCategory == CaptainHistoryCategory.PARCELS,
-                    onClick = { selectedCategory = CaptainHistoryCategory.PARCELS },
-                    leadingIcon = {
-                        Icon(
-                            imageVector = Icons.Rounded.LocalShipping,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    },
-                    label = { Text("Parcels (${captainParcelHistory.size})", fontWeight = FontWeight.ExtraBold) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SawariEmeraldSurface,
-                        selectedLabelColor = SawariEmeraldBright,
-                        selectedLeadingIconColor = SawariEmeraldBright
-                    ),
-                    modifier = Modifier
-                        .weight(1f)
-                        .testTag("captain_history_mode_parcels")
-                )
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val ridesSelected = selectedCategory == CaptainHistoryCategory.RIDES
+                    Surface(
+                        onClick = { selectedCategory = CaptainHistoryCategory.RIDES },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (ridesSelected) SawariAmberSurface else Color.Transparent,
+                        border = if (ridesSelected) BorderStroke(1.dp, SawariAmber.copy(alpha = 0.65f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("captain_history_mode_rides")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.DirectionsCar,
+                                contentDescription = null,
+                                tint = if (ridesSelected) SawariAmberDark else TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Rides (${historyRides.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (ridesSelected) SawariAmberDark else TextSecondary,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+
+                    val parcelsSelected = selectedCategory == CaptainHistoryCategory.PARCELS
+                    Surface(
+                        onClick = { selectedCategory = CaptainHistoryCategory.PARCELS },
+                        shape = RoundedCornerShape(10.dp),
+                        color = if (parcelsSelected) SawariEmeraldSurface else Color.Transparent,
+                        border = if (parcelsSelected) BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.65f)) else null,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp)
+                            .testTag("captain_history_mode_parcels")
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxSize(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.LocalShipping,
+                                contentDescription = null,
+                                tint = if (parcelsSelected) SawariEmeraldBright else TextSecondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(Modifier.width(6.dp))
+                            Text(
+                                text = "Parcels (${captainParcelHistory.size})",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (parcelsSelected) SawariEmeraldBright else TextSecondary,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
         }
 
@@ -290,41 +331,38 @@ fun CaptainRideHistoryTabScreen(
                 }
             }
 
-            // Parcel Status Filter Chips
+            // Compact Single-Line Parcel Status Filter Pills
             item(key = "captain_parcel_history_filters") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
+                    CaptainHistoryFilterPill(
+                        label = "All (${captainParcelHistory.size})",
                         selected = selectedFilter == CaptainHistoryFilter.ALL,
+                        accentColor = SawariAmberDark,
+                        accentSurface = SawariAmberSurface,
                         onClick = { selectedFilter = CaptainHistoryFilter.ALL },
-                        label = { Text("All (${captainParcelHistory.size})", fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SawariAmberSurface,
-                            selectedLabelColor = SawariAmberDark
-                        ),
-                        modifier = Modifier.testTag("captain_parcel_history_filter_all")
+                        testTag = "captain_parcel_history_filter_all"
                     )
-                    FilterChip(
+                    CaptainHistoryFilterPill(
+                        label = "Delivered (${deliveredParcels.size})",
                         selected = selectedFilter == CaptainHistoryFilter.COMPLETED,
+                        accentColor = SawariEmeraldBright,
+                        accentSurface = SawariEmeraldSurface,
                         onClick = { selectedFilter = CaptainHistoryFilter.COMPLETED },
-                        label = { Text("Delivered (${deliveredParcels.size})", fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SawariEmeraldSurface,
-                            selectedLabelColor = SawariEmeraldBright
-                        ),
-                        modifier = Modifier.testTag("captain_parcel_history_filter_delivered")
+                        testTag = "captain_parcel_history_filter_delivered"
                     )
-                    FilterChip(
+                    CaptainHistoryFilterPill(
+                        label = "${strings.cancelledStatus} (${cancelledParcels.size})",
                         selected = selectedFilter == CaptainHistoryFilter.CANCELLED,
+                        accentColor = SawariCoral,
+                        accentSurface = SawariCoralSurface,
                         onClick = { selectedFilter = CaptainHistoryFilter.CANCELLED },
-                        label = { Text("${strings.cancelledStatus} (${cancelledParcels.size})", fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SawariCoralSurface,
-                            selectedLabelColor = SawariCoral
-                        ),
-                        modifier = Modifier.testTag("captain_parcel_history_filter_cancelled")
+                        testTag = "captain_parcel_history_filter_cancelled"
                     )
                 }
             }
@@ -572,28 +610,33 @@ fun CaptainRideHistoryTabScreen(
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }
-                            OutlinedButton(
+                            Surface(
                                 onClick = onOpenAnalytics,
+                                shape = RoundedCornerShape(10.dp),
+                                color = SawariAmberSurface.copy(alpha = 0.6f),
                                 border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.65f)),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("captain_history_open_analytics_button")
+                                modifier = Modifier.testTag("captain_history_open_analytics_button")
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.BarChart,
-                                    contentDescription = null,
-                                    tint = SawariAmberDark,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = strings.analyticsTitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SawariAmberDark,
-                                    fontWeight = FontWeight.Bold
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.BarChart,
+                                        contentDescription = null,
+                                        tint = SawariAmberDark,
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Text(
+                                        text = strings.analyticsTitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SawariAmberDark,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
 
@@ -624,41 +667,38 @@ fun CaptainRideHistoryTabScreen(
                 }
             }
 
-            // Filter Chips
+            // Compact Single-Line Ride Status Filter Pills
             item(key = "captain_history_filters") {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
+                    CaptainHistoryFilterPill(
+                        label = "All (${historyRides.size})",
                         selected = selectedFilter == CaptainHistoryFilter.ALL,
+                        accentColor = SawariAmberDark,
+                        accentSurface = SawariAmberSurface,
                         onClick = { selectedFilter = CaptainHistoryFilter.ALL },
-                        label = { Text("All (${historyRides.size})", fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SawariAmberSurface,
-                            selectedLabelColor = SawariAmberDark
-                        ),
-                        modifier = Modifier.testTag("captain_history_filter_all")
+                        testTag = "captain_history_filter_all"
                     )
-                    FilterChip(
+                    CaptainHistoryFilterPill(
+                        label = "${strings.completedStatus} (${completedRides.size})",
                         selected = selectedFilter == CaptainHistoryFilter.COMPLETED,
+                        accentColor = SawariEmeraldBright,
+                        accentSurface = SawariEmeraldSurface,
                         onClick = { selectedFilter = CaptainHistoryFilter.COMPLETED },
-                        label = { Text("${strings.completedStatus} (${completedRides.size})", fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SawariEmeraldSurface,
-                            selectedLabelColor = SawariEmeraldBright
-                        ),
-                        modifier = Modifier.testTag("captain_history_filter_completed")
+                        testTag = "captain_history_filter_completed"
                     )
-                    FilterChip(
+                    CaptainHistoryFilterPill(
+                        label = "${strings.cancelledStatus} (${cancelledRides.size})",
                         selected = selectedFilter == CaptainHistoryFilter.CANCELLED,
+                        accentColor = SawariCoral,
+                        accentSurface = SawariCoralSurface,
                         onClick = { selectedFilter = CaptainHistoryFilter.CANCELLED },
-                        label = { Text("${strings.cancelledStatus} (${cancelledRides.size})", fontWeight = FontWeight.Bold) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = SawariCoralSurface,
-                            selectedLabelColor = SawariCoral
-                        ),
-                        modifier = Modifier.testTag("captain_history_filter_cancelled")
+                        testTag = "captain_history_filter_cancelled"
                     )
                 }
             }
@@ -955,6 +995,38 @@ fun CaptainRideHistoryTabScreen(
 }
 
 @Composable
+private fun CaptainHistoryFilterPill(
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    accentSurface: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) accentSurface else CharcoalSurface,
+        border = BorderStroke(
+            width = if (selected) 1.3.dp else 1.dp,
+            color = if (selected) accentColor.copy(alpha = 0.7f) else GlassBorder
+        ),
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            fontSize = 11.sp,
+            color = if (selected) accentColor else TextSecondary,
+            fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+            maxLines = 1,
+            softWrap = false,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp)
+        )
+    }
+}
+
+@Composable
 private fun CaptainHistoryKpiTile(
     label: String,
     value: String,
@@ -968,21 +1040,29 @@ private fun CaptainHistoryKpiTile(
         modifier = modifier
     ) {
         Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 6.dp, vertical = 8.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
+                softWrap = false,
                 overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = value,
                 style = MaterialTheme.typography.titleMedium,
                 color = accent,
-                fontWeight = FontWeight.ExtraBold
+                fontWeight = FontWeight.ExtraBold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -1000,6 +1080,8 @@ private fun CaptainHistoryBadge(text: String, color: Color) {
             style = MaterialTheme.typography.labelSmall,
             color = color,
             fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }

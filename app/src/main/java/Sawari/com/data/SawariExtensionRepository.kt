@@ -48,6 +48,7 @@ import Sawari.com.model.resolveServiceToggleFlag
 import Sawari.com.model.shouldAutoOffDutyAfterSettlement
 import Sawari.com.model.validateFourDigitPickupOtp
 import Sawari.com.payment.SawariRazorpayHelper
+import Sawari.com.util.SawariAntiFraudGuard
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
@@ -558,10 +559,9 @@ class SawariExtensionRepository(
         }
     }
 
-    suspend fun cancelScheduledRide(bookingId: String): Result<Unit> = updateBookingStatus(
+    suspend fun cancelScheduledRide(bookingId: String): Result<Unit> = cancelServiceOrderSafely(
         node = "scheduled_rides",
-        id = bookingId,
-        newStatus = ServiceBookingStatus.CANCELLED.wireValue
+        id = bookingId
     )
 
     suspend fun captainAcceptScheduledRide(bookingId: String, captain: SawariCaptain): Result<Unit> =
@@ -703,10 +703,27 @@ class SawariExtensionRepository(
             require(amountInr > 0L) { "Online payment amount must be positive." }
 
             val paymentKey = SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
-            val existingPayment = rtdb.getReference("razorpayPayments").child(paymentKey).get().await()
-            if (existingPayment.exists()) {
-                return Result.failure(IllegalStateException("This Razorpay payment ($cleanPaymentId) was already processed."))
-            }
+            require(paymentKey.isNotBlank()) { "Invalid Razorpay Payment ID." }
+
+            // Atomic replay-protection lock on razorpayPayments/{paymentKey} BEFORE touching booking/wallet
+            claimRazorpayPaymentAtomically(
+                paymentKey = paymentKey,
+                payload = mapOf(
+                    "paymentId" to cleanPaymentId,
+                    "orderId" to razorpayOrderId.trim(),
+                    "gateway" to "RAZORPAY",
+                    "purpose" to ServiceOrderKind.SCHEDULED_RIDE.razorpayPurposeTag,
+                    "referenceId" to bookingId,
+                    "serviceType" to ServiceOrderKind.SCHEDULED_RIDE.name,
+                    "payerRole" to "USER",
+                    "payerUid" to user.userId,
+                    "payerName" to user.name.take(80),
+                    "amountInr" to amountInr,
+                    "verificationMode" to verificationMode,
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            )
 
             val liveOpsSettings = fetchLiveOperationsSettings()
             val ref = rtdb.getReference("scheduled_rides").child(bookingId)
@@ -722,7 +739,11 @@ class SawariExtensionRepository(
                             return Transaction.abort()
                         }
 
-                        val fare = ((currentData.child("estimatedFareInr").value as? Number)?.toLong() ?: amountInr).coerceAtLeast(amountInr)
+                        val bookedFare = ((currentData.child("estimatedFareInr").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        if (bookedFare > 0L && amountInr > bookedFare) {
+                            return Transaction.abort()
+                        }
+                        val fare = if (bookedFare > 0L) bookedFare else amountInr
                         val breakdown = calculateServiceOrderSettlement(
                             fareInr = fare,
                             isOnlinePayment = true,
@@ -971,10 +992,9 @@ class SawariExtensionRepository(
         }
     }
 
-    suspend fun cancelParcelOrder(orderId: String): Result<Unit> = updateBookingStatus(
+    suspend fun cancelParcelOrder(orderId: String): Result<Unit> = cancelServiceOrderSafely(
         node = "parcel_deliveries",
-        id = orderId,
-        newStatus = ServiceBookingStatus.CANCELLED.wireValue
+        id = orderId
     )
 
     suspend fun captainAcceptParcelOrder(orderId: String, captain: SawariCaptain): Result<Unit> {
@@ -1240,10 +1260,27 @@ class SawariExtensionRepository(
             require(amountInr > 0L) { "Online payment amount must be positive." }
 
             val paymentKey = SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
-            val existingPayment = rtdb.getReference("razorpayPayments").child(paymentKey).get().await()
-            if (existingPayment.exists()) {
-                return Result.failure(IllegalStateException("This Razorpay payment ($cleanPaymentId) was already recorded."))
-            }
+            require(paymentKey.isNotBlank()) { "Invalid Razorpay Payment ID." }
+
+            // Atomic replay-protection lock on razorpayPayments/{paymentKey}
+            claimRazorpayPaymentAtomically(
+                paymentKey = paymentKey,
+                payload = mapOf(
+                    "paymentId" to cleanPaymentId,
+                    "orderId" to razorpayOrderId.trim(),
+                    "gateway" to "RAZORPAY",
+                    "purpose" to ServiceOrderKind.PARCEL.razorpayPurposeTag,
+                    "referenceId" to orderId,
+                    "serviceType" to "PARCEL",
+                    "payerRole" to "USER",
+                    "payerUid" to user.userId,
+                    "payerName" to user.name.take(80),
+                    "amountInr" to amountInr,
+                    "verificationMode" to verificationMode,
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            )
 
             val orderRef = rtdb.getReference("parcel_deliveries").child(orderId)
             val committedSnap: DataSnapshot = suspendCancellableCoroutine { cont ->
@@ -1253,7 +1290,11 @@ class SawariExtensionRepository(
                         val assignedCap = currentData.child("captainUid").getValue(String::class.java).orEmpty()
                         val status = currentData.child("status").getValue(String::class.java).orEmpty()
                         val existingOnline = ((currentData.child("onlinePaidAmount").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        val bookedFare = ((currentData.child("fareInr").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
                         if (senderUid != user.userId || assignedCap.isBlank() || existingOnline > 0L) {
+                            return Transaction.abort()
+                        }
+                        if (bookedFare > 0L && amountInr > bookedFare) {
                             return Transaction.abort()
                         }
                         if (status != ServiceBookingStatus.ACCEPTED.wireValue &&
@@ -1456,10 +1497,9 @@ class SawariExtensionRepository(
         }
     }
 
-    suspend fun cancelRentalOutstationBooking(bookingId: String): Result<Unit> = updateBookingStatus(
+    suspend fun cancelRentalOutstationBooking(bookingId: String): Result<Unit> = cancelServiceOrderSafely(
         node = "rental_outstation_bookings",
-        id = bookingId,
-        newStatus = ServiceBookingStatus.CANCELLED.wireValue
+        id = bookingId
     )
 
     suspend fun captainAcceptRentalOutstation(bookingId: String, captain: SawariCaptain): Result<Unit> =
@@ -1600,10 +1640,27 @@ class SawariExtensionRepository(
             require(amountInr > 0L) { "Online payment amount must be positive." }
 
             val paymentKey = SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
-            val existingPayment = rtdb.getReference("razorpayPayments").child(paymentKey).get().await()
-            if (existingPayment.exists()) {
-                return Result.failure(IllegalStateException("This Razorpay payment ($cleanPaymentId) was already processed."))
-            }
+            require(paymentKey.isNotBlank()) { "Invalid Razorpay Payment ID." }
+
+            // Atomic replay-protection lock on razorpayPayments/{paymentKey}
+            claimRazorpayPaymentAtomically(
+                paymentKey = paymentKey,
+                payload = mapOf(
+                    "paymentId" to cleanPaymentId,
+                    "orderId" to razorpayOrderId.trim(),
+                    "gateway" to "RAZORPAY",
+                    "purpose" to ServiceOrderKind.RENTAL_OUTSTATION.razorpayPurposeTag,
+                    "referenceId" to bookingId,
+                    "serviceType" to ServiceOrderKind.RENTAL_OUTSTATION.name,
+                    "payerRole" to "USER",
+                    "payerUid" to user.userId,
+                    "payerName" to user.name.take(80),
+                    "amountInr" to amountInr,
+                    "verificationMode" to verificationMode,
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                )
+            )
 
             val liveOpsSettings = fetchLiveOperationsSettings()
             val ref = rtdb.getReference("rental_outstation_bookings").child(bookingId)
@@ -1619,7 +1676,11 @@ class SawariExtensionRepository(
                             return Transaction.abort()
                         }
 
-                        val fare = ((currentData.child("fareInr").value as? Number)?.toLong() ?: amountInr).coerceAtLeast(amountInr)
+                        val bookedFare = ((currentData.child("fareInr").value as? Number)?.toLong() ?: 0L).coerceAtLeast(0L)
+                        if (bookedFare > 0L && amountInr > bookedFare) {
+                            return Transaction.abort()
+                        }
+                        val fare = if (bookedFare > 0L) bookedFare else amountInr
                         val breakdown = calculateServiceOrderSettlement(
                             fareInr = fare,
                             isOnlinePayment = true,
@@ -1922,6 +1983,79 @@ class SawariExtensionRepository(
 
     // ---- SHARED ATOMIC CLAIM & STATUS HELPERS ----
 
+    private suspend fun claimRazorpayPaymentAtomically(
+        paymentKey: String,
+        payload: Map<String, Any>
+    ) {
+        val ref = rtdb.getReference("razorpayPayments").child(paymentKey)
+        suspendCancellableCoroutine<Unit> { cont ->
+            ref.runTransaction(object : Transaction.Handler {
+                override fun doTransaction(currentData: MutableData): Transaction.Result {
+                    if (currentData.value != null) {
+                        return Transaction.abort()
+                    }
+                    currentData.value = payload
+                    return Transaction.success(currentData)
+                }
+
+                override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                    if (!cont.isActive) return
+                    when {
+                        error != null -> cont.resumeWithException(error.toException())
+                        !committed -> cont.resumeWithException(
+                            IllegalStateException("This Razorpay payment has already been processed.")
+                        )
+                        else -> cont.resume(Unit)
+                    }
+                }
+            })
+        }
+    }
+
+    private suspend fun cancelServiceOrderSafely(
+        node: String,
+        id: String
+    ): Result<Unit> {
+        return try {
+            require(id.isNotBlank()) { "Booking ID missing." }
+            val ref = rtdb.getReference(node).child(id)
+            suspendCancellableCoroutine<Unit> { cont ->
+                ref.runTransaction(object : Transaction.Handler {
+                    override fun doTransaction(currentData: MutableData): Transaction.Result {
+                        if (currentData.value == null) return Transaction.success(currentData)
+                        val status = currentData.child("status").getValue(String::class.java).orEmpty()
+                        val onlinePaid = ((currentData.child("onlinePaidAmount").value as? Number)?.toLong() ?: 0L)
+                            .coerceAtLeast(0L)
+                        val settledAt = ((currentData.child("walletSettledAt").value as? Number)?.toLong() ?: 0L)
+                            .coerceAtLeast(0L)
+                        if (!SawariAntiFraudGuard.canCancelServiceOrder(status, onlinePaid, settledAt)) {
+                            return Transaction.abort()
+                        }
+                        currentData.child("status").value = ServiceBookingStatus.CANCELLED.wireValue
+                        currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                        return Transaction.success(currentData)
+                    }
+
+                    override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                        if (!cont.isActive) return
+                        when {
+                            error != null -> cont.resumeWithException(error.toException())
+                            !committed -> cont.resumeWithException(
+                                IllegalStateException("This order cannot be cancelled after pickup, payment, or completion.")
+                            )
+                            else -> cont.resume(Unit)
+                        }
+                    }
+                })
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private suspend fun updateBookingStatus(
         node: String,
         id: String,
@@ -1997,14 +2131,58 @@ class SawariExtensionRepository(
             require(!captain.isEffectivelySuspended) { "Account suspended." }
             require(!captain.hasNegativeWalletBalance) { "Clear negative Captain Wallet balance first." }
 
+            // Anti-Fraud: Block Captain from accepting their own service order (same phone OR same physical device)
+            val preSnap = fetchSingleValue(rtdb.getReference(node).child(id))
+            val customerUid = preSnap?.child("passengerUid")?.getValue(String::class.java).orEmpty()
+                .ifBlank { preSnap?.child("senderUid")?.getValue(String::class.java).orEmpty() }
+            val customerPhone = preSnap?.child("passengerPhone")?.getValue(String::class.java).orEmpty()
+                .ifBlank { preSnap?.child("senderPhone")?.getValue(String::class.java).orEmpty() }
+            val customerDeviceId = if (customerUid.isNotBlank()) {
+                runCatching {
+                    fetchSingleValue(rtdb.getReference("users").child(customerUid).child("trustedDeviceId"))
+                        ?.value?.toString().orEmpty().trim()
+                }.getOrDefault("")
+            } else {
+                ""
+            }
+            require(
+                !SawariAntiFraudGuard.isSelfBookingAttempt(
+                    passengerUid = customerUid,
+                    passengerPhone = customerPhone,
+                    passengerDeviceId = customerDeviceId,
+                    captainUid = captain.userId,
+                    captainPhone = captain.phone,
+                    captainDeviceId = captain.trustedDeviceId
+                )
+            ) {
+                "Self-booking from your own account or device is not allowed."
+            }
+
             val targetRef = rtdb.getReference(node).child(id)
             var vehicleMismatch = false
+            var selfBookingBlocked = false
             val committedSnap = suspendCancellableCoroutine<DataSnapshot> { cont ->
                 targetRef.runTransaction(object : Transaction.Handler {
                     override fun doTransaction(currentData: MutableData): Transaction.Result {
                         val currentStatus = currentData.child("status").getValue(String::class.java)
                         val existingCap = currentData.child(captainUidField).getValue(String::class.java).orEmpty()
                         if (currentStatus != expectedStatus || existingCap.isNotBlank()) {
+                            return Transaction.abort()
+                        }
+                        val txCustomerUid = currentData.child("passengerUid").getValue(String::class.java).orEmpty()
+                            .ifBlank { currentData.child("senderUid").getValue(String::class.java).orEmpty() }
+                        val txCustomerPhone = currentData.child("passengerPhone").getValue(String::class.java).orEmpty()
+                            .ifBlank { currentData.child("senderPhone").getValue(String::class.java).orEmpty() }
+                        if (SawariAntiFraudGuard.isSelfBookingAttempt(
+                                passengerUid = txCustomerUid,
+                                passengerPhone = txCustomerPhone,
+                                passengerDeviceId = customerDeviceId,
+                                captainUid = captain.userId,
+                                captainPhone = captain.phone,
+                                captainDeviceId = captain.trustedDeviceId
+                            )
+                        ) {
+                            selfBookingBlocked = true
                             return Transaction.abort()
                         }
                         if (!vehicleMatches(currentData)) {
@@ -2028,10 +2206,10 @@ class SawariExtensionRepository(
                             error != null -> cont.resumeWithException(error.toException())
                             !committed || snapshot == null -> cont.resumeWithException(
                                 IllegalStateException(
-                                    if (vehicleMismatch) {
-                                        "This order is booked for a different vehicle category."
-                                    } else {
-                                        "Already accepted by another Captain or cancelled."
+                                    when {
+                                        selfBookingBlocked -> "Self-booking from your own account or device is not allowed."
+                                        vehicleMismatch -> "This order is booked for a different vehicle category."
+                                        else -> "Already accepted by another Captain or cancelled."
                                     }
                                 )
                             )

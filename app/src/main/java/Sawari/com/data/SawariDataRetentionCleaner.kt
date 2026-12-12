@@ -542,6 +542,11 @@ class SawariDataRetentionCleaner(
                         updates["rides/$rideId/rideOtp"] = ""
                         notifsAndOtpsDeleted++
                     }
+                    // Prune redundant duplicated Captain Base64 selfie on already-completed rides
+                    if (snap.str("captainSelfieBase64").isNotBlank()) {
+                        updates["rides/$rideId/captainSelfieBase64"] = ""
+                        trackingCleared++
+                    }
                     // 8 (New #1). In-app ride chat messages > 7 days after ride completion
                     val messagesSnap = snap.child("messages")
                     val hasMessages = messagesSnap.exists() && messagesSnap.childrenCount > 0L

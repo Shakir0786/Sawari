@@ -42,18 +42,23 @@ import Sawari.com.model.SawariUser
 import Sawari.com.model.UserPromo
 import Sawari.com.model.UserWalletTopUpRequest
 import Sawari.com.model.WalletTopUpRequest
+import Sawari.com.model.calculateBonusAndMainWalletDeduction
 import Sawari.com.model.canCaptainAcceptChallenge
 import Sawari.com.model.planDutyPassPurchase
 import Sawari.com.model.resolveDutyPassQueueState
 import Sawari.com.model.sortQueuedDutyPassesFifo
 import Sawari.com.model.validateCaptainTopUpSubmission
 import Sawari.com.model.validateUserWalletTopUpSubmission
+import Sawari.com.util.SawariAntiFraudGuard
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
 import com.google.firebase.database.FirebaseDatabase
+import com.google.firebase.database.MutableData
 import com.google.firebase.database.ServerValue
+import com.google.firebase.database.Transaction
 import com.google.firebase.database.ValueEventListener
+import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
@@ -71,6 +76,45 @@ class SawariGrowthRepository(
     private val rtdb: FirebaseDatabase = FirebaseDatabase.getInstance(SAWARI_GROWTH_RTDB_URL)
 ) {
     private val rootRef: DatabaseReference get() = rtdb.reference
+    private val inFlightPayoutCaptains: MutableSet<String> = Collections.synchronizedSet(mutableSetOf())
+
+    /**
+     * Atomically claims a unique RTDB key (such as a Razorpay payment ID or 12-digit UTR)
+     * via `runTransaction`. Aborts if the key already exists so simultaneous retries or replay
+     * attempts can NEVER credit a wallet or submit a duplicate UTR twice.
+     */
+    private suspend fun claimUniqueKeyAtomically(
+        ref: DatabaseReference,
+        payload: Map<String, Any>,
+        alreadyExistsMessage: String
+    ) {
+        withTimeout(12_000L) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                ref.runTransaction(object : Transaction.Handler {
+                    override fun doTransaction(currentData: MutableData): Transaction.Result {
+                        if (currentData.value != null) {
+                            return Transaction.abort()
+                        }
+                        currentData.value = payload
+                        return Transaction.success(currentData)
+                    }
+
+                    override fun onComplete(
+                        error: DatabaseError?,
+                        committed: Boolean,
+                        currentData: DataSnapshot?
+                    ) {
+                        if (!cont.isActive) return
+                        when {
+                            error != null -> cont.resumeWithException(error.toException())
+                            !committed -> cont.resumeWithException(IllegalStateException(alreadyExistsMessage))
+                            else -> cont.resume(Unit)
+                        }
+                    }
+                })
+            }
+        }
+    }
 
     private suspend fun fetchOnce(ref: DatabaseReference): DataSnapshot =
         withTimeout(10_000L) {
@@ -258,19 +302,90 @@ class SawariGrowthRepository(
             require(plan.isActive && plan.activePrice > 0L) {
                 "Select an active paid Duty Pass plan to activate from Wallet."
             }
-            val capSnap = fetchOnce(rtdb.getReference("captains").child(captain.userId))
-            val currentBalance = capSnap.lng("promoWalletBalance", 0L)
-            val existingExpiry = capSnap.lng("dutyPassExpiresAt", 0L)
-            val isPausedByAdmin = capSnap.bool("dutyPassPaused", false)
-            val kycStatus = capSnap.str("kycStatus")
-            require(kycStatus == KycStatus.APPROVED.wireValue) { "Approved KYC required." }
-            require(!isPausedByAdmin) {
-                "Your Duty Pass has been paused by Admin. Please contact Support."
-            }
-            require(currentBalance >= plan.activePrice) {
-                "Insufficient Wallet Balance — Please add minimum ₹$MIN_CAPTAIN_WALLET_TOPUP_INR to your Captain Wallet to buy a Duty Pass."
+            // Atomically verify & deduct Bonus + Main wallet balance via RTDB transaction so double-taps
+            // can NEVER overdraft or buy 2 passes with balance for 1.
+            var txValidationError: String? = null
+            var committedBonusDeducted = 0L
+            var committedMainDeducted = 0L
+            val captainRef = rtdb.getReference("captains").child(captain.userId)
+            val capSnap = withTimeout(12_000L) {
+                suspendCancellableCoroutine<DataSnapshot> { cont ->
+                    captainRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) {
+                                return Transaction.success(currentData)
+                            }
+                            val liveStatus = currentData.child("status").getValue(String::class.java).orEmpty()
+                            val liveSuspended = currentData.child("isSuspended").getValue(Boolean::class.java) == true ||
+                                liveStatus.equals("blocked", ignoreCase = true) ||
+                                liveStatus.equals("suspended", ignoreCase = true)
+                            if (liveSuspended) {
+                                txValidationError = "Your account is temporarily suspended."
+                                return Transaction.abort()
+                            }
+                            val liveKyc = currentData.child("kycStatus").getValue(String::class.java).orEmpty()
+                            if (liveKyc != KycStatus.APPROVED.wireValue) {
+                                txValidationError = "Approved KYC required."
+                                return Transaction.abort()
+                            }
+                            val livePaused = currentData.child("dutyPassPaused").getValue(Boolean::class.java) == true
+                            if (livePaused) {
+                                txValidationError = "Your Duty Pass has been paused by Admin. Please contact Support."
+                                return Transaction.abort()
+                            }
+                            val liveMainNum = currentData.child("promoWalletBalance").value as? Number
+                            val liveMainDouble = liveMainNum?.toDouble() ?: 0.0
+                            val liveMainLong = liveMainNum?.toLong() ?: 0L
+                            val liveBonusLong = ((currentData.child("bonusWalletBalance").value as? Number)?.toLong() ?: 0L)
+                                .coerceAtLeast(0L)
+                            val split = calculateBonusAndMainWalletDeduction(
+                                amountToDeductInr = plan.activePrice,
+                                bonusWalletBalanceInr = liveBonusLong,
+                                mainWalletBalanceInr = liveMainLong.coerceAtLeast(0L)
+                            )
+                            if (split.remainingShortfallInr > 0L) {
+                                txValidationError =
+                                    "Insufficient Balance (Bonus ₹$liveBonusLong + Main ₹${liveMainLong.coerceAtLeast(0L)}) — Please add minimum ₹$MIN_CAPTAIN_WALLET_TOPUP_INR to your Captain Wallet to buy a Duty Pass."
+                                return Transaction.abort()
+                            }
+                            committedBonusDeducted = split.bonusDeductedInr
+                            committedMainDeducted = split.mainDeductedInr
+                            if (split.bonusDeductedInr > 0L) {
+                                currentData.child("bonusWalletBalance").value = (liveBonusLong - split.bonusDeductedInr).coerceAtLeast(0L)
+                            }
+                            if (split.mainDeductedInr > 0L) {
+                                val updatedMain = liveMainDouble - split.mainDeductedInr.toDouble()
+                                currentData.child("promoWalletBalance").value =
+                                    if (kotlin.math.abs(updatedMain - updatedMain.toLong().toDouble()) < 0.005) {
+                                        updatedMain.toLong()
+                                    } else {
+                                        updatedMain
+                                    }
+                            }
+                            currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(
+                            error: DatabaseError?,
+                            committed: Boolean,
+                            snapshot: DataSnapshot?
+                        ) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed || snapshot == null -> cont.resumeWithException(
+                                    IllegalStateException(txValidationError ?: "Could not complete Duty Pass wallet payment. Please retry.")
+                                )
+                                else -> cont.resume(snapshot)
+                            }
+                        }
+                    })
+                }
             }
 
+            val existingExpiry = capSnap.lng("dutyPassExpiresAt", 0L)
+            val isPausedByAdmin = capSnap.bool("dutyPassPaused", false)
             val currentActive = capSnap.child("activeDutyPass").toDutyPassEntry("active")
             val existingQueue = sortQueuedDutyPassesFifo(
                 capSnap.child("queuedDutyPasses").children.mapNotNull { it.toDutyPassEntry() }
@@ -293,17 +408,28 @@ class SawariGrowthRepository(
                 nowMillis = nowMillis
             )
 
+            val sourceLabel = when {
+                committedBonusDeducted > 0L && committedMainDeducted > 0L ->
+                    "Bonus Wallet ₹$committedBonusDeducted + Main Wallet ₹$committedMainDeducted"
+                committedBonusDeducted > 0L ->
+                    "Bonus Wallet (₹$committedBonusDeducted)"
+                else ->
+                    "Captain Wallet (₹$committedMainDeducted)"
+            }
+
             val updates = mutableMapOf<String, Any?>(
-                "captains/${captain.userId}/promoWalletBalance" to ServerValue.increment(-plan.activePrice),
                 "captains/${captain.userId}/updatedAt" to ServerValue.TIMESTAMP,
                 "captains/${captain.userId}/promoTransactions/$txKey" to mapOf(
                     "type" to "DUTY_PASS_REDEEM",
+                    "walletType" to if (committedBonusDeducted > 0L) "BONUS_WALLET" else "MAIN_WALLET",
                     "direction" to "DEBIT",
                     "amount" to plan.activePrice,
+                    "bonusAmountUsed" to committedBonusDeducted,
+                    "mainAmountUsed" to committedMainDeducted,
                     "description" to if (purchasePlan.wasQueued) {
-                        "Queued Standby Pass #${purchasePlan.queuePosition}: ${plan.name} (${plan.formattedDuration()}) from Captain Wallet"
+                        "Queued Standby Pass #${purchasePlan.queuePosition}: ${plan.name} (${plan.formattedDuration()}) via $sourceLabel"
                     } else {
-                        "Activated ${plan.name} (${plan.formattedDuration()}) from Captain Wallet"
+                        "Activated ${plan.name} (${plan.formattedDuration()}) via $sourceLabel"
                     },
                     "referenceId" to passKey,
                     "status" to "completed",
@@ -503,6 +629,18 @@ class SawariGrowthRepository(
             val reqRef = rtdb.getReference("walletTopUpRequests").push()
             val requestId = reqRef.key ?: "topup_$nowMillis"
 
+            // Atomically claim the 12-digit UTR first so concurrent duplicate submissions abort cleanly
+            claimUniqueKeyAtomically(
+                ref = rtdb.getReference("usedUtrNumbers").child(cleanUtr),
+                payload = mapOf(
+                    "requestId" to requestId,
+                    "captainUid" to captain.userId,
+                    "amount" to amount,
+                    "createdAt" to ServerValue.TIMESTAMP
+                ),
+                alreadyExistsMessage = "Duplicate UTR detected: UTR $cleanUtr has already been submitted. Please enter a unique 12-digit UTR."
+            )
+
             withTimeout(15_000L) {
                 rootRef.updateChildren(
                     mapOf(
@@ -518,12 +656,6 @@ class SawariGrowthRepository(
                             "rejectionReason" to "",
                             "createdAt" to ServerValue.TIMESTAMP,
                             "updatedAt" to ServerValue.TIMESTAMP
-                        ),
-                        "usedUtrNumbers/$cleanUtr" to mapOf(
-                            "requestId" to requestId,
-                            "captainUid" to captain.userId,
-                            "amount" to amount,
-                            "createdAt" to ServerValue.TIMESTAMP
                         ),
                         "captains/${captain.userId}/promoTransactions/$requestId" to mapOf(
                             "type" to "WALLET_TOPUP",
@@ -616,6 +748,19 @@ class SawariGrowthRepository(
             val reqRef = rtdb.getReference("userWalletTopUpRequests").push()
             val requestId = reqRef.key ?: "utopup_$nowMillis"
 
+            // Atomically claim the 12-digit UTR first so concurrent duplicate submissions abort cleanly
+            claimUniqueKeyAtomically(
+                ref = rtdb.getReference("usedUtrNumbers").child(cleanUtr),
+                payload = mapOf(
+                    "requestId" to requestId,
+                    "userUid" to user.userId,
+                    "role" to "USER",
+                    "amount" to amount,
+                    "createdAt" to ServerValue.TIMESTAMP
+                ),
+                alreadyExistsMessage = "Duplicate UTR detected: UTR $cleanUtr has already been submitted. Please enter a unique 12-digit UTR."
+            )
+
             withTimeout(15_000L) {
                 rootRef.updateChildren(
                     mapOf(
@@ -632,13 +777,6 @@ class SawariGrowthRepository(
                             "rejectionReason" to "",
                             "createdAt" to ServerValue.TIMESTAMP,
                             "updatedAt" to ServerValue.TIMESTAMP
-                        ),
-                        "usedUtrNumbers/$cleanUtr" to mapOf(
-                            "requestId" to requestId,
-                            "userUid" to user.userId,
-                            "role" to "USER",
-                            "amount" to amount,
-                            "createdAt" to ServerValue.TIMESTAMP
                         )
                     )
                 ).await()
@@ -665,37 +803,37 @@ class SawariGrowthRepository(
     ): Result<String> {
         return try {
             require(captain.userId.isNotBlank()) { "Captain session missing." }
-            require(amountInr >= MIN_CAPTAIN_WALLET_TOPUP_INR) {
-                "Minimum Captain Wallet top-up is ₹$MIN_CAPTAIN_WALLET_TOPUP_INR."
+            SawariAntiFraudGuard.validateCaptainTopUpAmount(amountInr)?.let { err ->
+                throw IllegalArgumentException(err)
             }
             val cleanPaymentId = razorpayPaymentId.trim()
             require(cleanPaymentId.isNotBlank()) { "Missing Razorpay Payment ID." }
             val paymentKey = Sawari.com.payment.SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
             require(paymentKey.isNotBlank()) { "Invalid Razorpay Payment ID." }
 
-            // Replay-protection guard
-            val existingPaymentSnap = fetchOnce(rtdb.getReference("razorpayPayments").child(paymentKey))
-            require(!existingPaymentSnap.exists()) {
-                "Payment $cleanPaymentId has already been processed."
-            }
+            // Atomic replay-protection lock via RTDB transaction: guarantees same payment ID can NEVER credit twice
+            claimUniqueKeyAtomically(
+                ref = rtdb.getReference("razorpayPayments").child(paymentKey),
+                payload = mapOf(
+                    "paymentId" to cleanPaymentId,
+                    "orderId" to razorpayOrderId.trim(),
+                    "role" to "CAPTAIN",
+                    "uid" to captain.userId,
+                    "name" to captain.name.take(80),
+                    "phone" to captain.phone.take(20),
+                    "purpose" to "CAPTAIN_WALLET_TOPUP",
+                    "amountInr" to amountInr,
+                    "gateway" to "RAZORPAY",
+                    "verificationMode" to verificationMode,
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                ),
+                alreadyExistsMessage = "Payment $cleanPaymentId has already been processed."
+            )
 
             withTimeout(15_000L) {
                 rootRef.updateChildren(
                     mapOf(
-                        "razorpayPayments/$paymentKey" to mapOf(
-                            "paymentId" to cleanPaymentId,
-                            "orderId" to razorpayOrderId.trim(),
-                            "role" to "CAPTAIN",
-                            "uid" to captain.userId,
-                            "name" to captain.name.take(80),
-                            "phone" to captain.phone.take(20),
-                            "purpose" to "CAPTAIN_WALLET_TOPUP",
-                            "amountInr" to amountInr,
-                            "gateway" to "RAZORPAY",
-                            "verificationMode" to verificationMode,
-                            "status" to "captured",
-                            "createdAt" to ServerValue.TIMESTAMP
-                        ),
                         "captains/${captain.userId}/promoWalletBalance" to ServerValue.increment(amountInr),
                         "captains/${captain.userId}/updatedAt" to ServerValue.TIMESTAMP,
                         "captains/${captain.userId}/promoTransactions/$paymentKey" to mapOf(
@@ -737,7 +875,7 @@ class SawariGrowthRepository(
 
     /**
      * Automated Razorpay Passenger / User Wallet Top-Up Credit (zero manual Admin approval).
-     * Includes global replay-attack guard on `razorpayPayments/{paymentKey}`.
+     * Uses atomic RTDB transaction replay-attack lock on `razorpayPayments/{paymentKey}`.
      */
     suspend fun creditUserWalletFromRazorpay(
         user: SawariUser,
@@ -756,29 +894,29 @@ class SawariGrowthRepository(
             val paymentKey = Sawari.com.payment.SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
             require(paymentKey.isNotBlank()) { "Invalid Razorpay Payment ID." }
 
-            // Replay-protection guard
-            val existingPaymentSnap = fetchOnce(rtdb.getReference("razorpayPayments").child(paymentKey))
-            require(!existingPaymentSnap.exists()) {
-                "Payment $cleanPaymentId has already been processed."
-            }
+            // Atomic replay-protection lock via RTDB transaction: guarantees same payment ID can NEVER credit twice
+            claimUniqueKeyAtomically(
+                ref = rtdb.getReference("razorpayPayments").child(paymentKey),
+                payload = mapOf(
+                    "paymentId" to cleanPaymentId,
+                    "orderId" to razorpayOrderId.trim(),
+                    "role" to "USER",
+                    "uid" to user.userId,
+                    "name" to user.name.take(80),
+                    "phone" to user.phone.take(20),
+                    "purpose" to "USER_WALLET_TOPUP",
+                    "amountInr" to amountInr,
+                    "gateway" to "RAZORPAY",
+                    "verificationMode" to verificationMode,
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                ),
+                alreadyExistsMessage = "Payment $cleanPaymentId has already been processed."
+            )
 
             withTimeout(15_000L) {
                 rootRef.updateChildren(
                     mapOf(
-                        "razorpayPayments/$paymentKey" to mapOf(
-                            "paymentId" to cleanPaymentId,
-                            "orderId" to razorpayOrderId.trim(),
-                            "role" to "USER",
-                            "uid" to user.userId,
-                            "name" to user.name.take(80),
-                            "phone" to user.phone.take(20),
-                            "purpose" to "USER_WALLET_TOPUP",
-                            "amountInr" to amountInr,
-                            "gateway" to "RAZORPAY",
-                            "verificationMode" to verificationMode,
-                            "status" to "captured",
-                            "createdAt" to ServerValue.TIMESTAMP
-                        ),
                         "users/${user.userId}/walletBalance" to ServerValue.increment(amountInr),
                         "users/${user.userId}/updatedAt" to ServerValue.TIMESTAMP,
                         "users/${user.userId}/walletTransactions/$paymentKey" to mapOf(
@@ -819,31 +957,56 @@ class SawariGrowthRepository(
 
     /**
      * Option B: Captain requests Weekly Payout / Withdrawal to their UPI ID.
+     * Enforces single-pending withdrawal lock, strict UPI syntax, suspension block,
+     * and Main Wallet available-balance guard (Bonus Wallet is strictly non-withdrawable).
      */
     suspend fun submitPromoPayoutRequest(
         captain: SawariCaptain,
         captainUpiId: String,
         amount: Long
     ): Result<String> {
+        val uid = captain.userId.trim()
+        if (uid.isBlank()) return Result.failure(IllegalArgumentException("Captain session missing."))
+        if (!inFlightPayoutCaptains.add(uid)) {
+            return Result.failure(IllegalStateException("A withdrawal request is already being submitted. Please wait."))
+        }
         return try {
             val cleanUpi = captainUpiId.trim()
-            require(cleanUpi.contains("@") && cleanUpi.length >= 5) {
-                "Enter a valid UPI ID (e.g. name@ybl or number@paytm)."
-            }
-            require(amount > 0L) { "Enter a valid withdrawal amount." }
-
             val opsSnap = runCatching {
                 fetchOnce(rtdb.getReference("appConfig").child("operationsSettings"))
             }.getOrNull()
             val minWithdrawal = opsSnap?.lng("minCaptainWithdrawalInr", 100L)?.coerceAtLeast(1L) ?: 100L
-            require(amount >= minWithdrawal) {
-                "Minimum withdrawal amount is ₹$minWithdrawal."
+
+            val capSnap = fetchOnce(rtdb.getReference("captains").child(uid))
+            val currentBalance = capSnap.lng("promoWalletBalance", 0L)
+            val liveStatus = capSnap.str("status", "active")
+            val isSuspended = capSnap.bool("isSuspended", false) ||
+                liveStatus.equals("blocked", ignoreCase = true) ||
+                liveStatus.equals("suspended", ignoreCase = true)
+
+            // Check existing pending payout requests for this Captain so multiple requests cannot overdraft balance
+            val payoutsSnap = runCatching {
+                fetchOnce(rtdb.getReference("promoPayoutRequests"))
+            }.getOrNull()
+            var existingPendingCount = 0
+            var existingPendingTotal = 0L
+            payoutsSnap?.children?.forEach { node ->
+                if (node.str("captainUid") == uid && node.str("status").equals("pending", ignoreCase = true)) {
+                    existingPendingCount++
+                    existingPendingTotal += node.lng("amount", 0L).coerceAtLeast(0L)
+                }
             }
 
-            val capSnap = fetchOnce(rtdb.getReference("captains").child(captain.userId))
-            val currentBalance = capSnap.lng("promoWalletBalance", 0L)
-            require(amount <= currentBalance) {
-                "Withdrawal amount ₹$amount exceeds available Promo Wallet balance (₹$currentBalance)."
+            SawariAntiFraudGuard.validateWithdrawalRequest(
+                amountInr = amount,
+                minWithdrawalInr = minWithdrawal,
+                currentMainBalanceInr = currentBalance,
+                existingPendingCount = existingPendingCount,
+                existingPendingTotalInr = existingPendingTotal,
+                upiId = cleanUpi,
+                isSuspended = isSuspended
+            )?.let { err ->
+                throw IllegalArgumentException(err)
             }
 
             val reqRef = rtdb.getReference("promoPayoutRequests").push()
@@ -852,7 +1015,7 @@ class SawariGrowthRepository(
             rootRef.updateChildren(
                 mapOf(
                     "promoPayoutRequests/$requestId" to mapOf(
-                        "captainUid" to captain.userId,
+                        "captainUid" to uid,
                         "captainName" to captain.name.take(80),
                         "captainPhone" to captain.phone.take(20),
                         "captainUpiId" to cleanUpi.take(80),
@@ -862,7 +1025,7 @@ class SawariGrowthRepository(
                         "createdAt" to ServerValue.TIMESTAMP,
                         "updatedAt" to ServerValue.TIMESTAMP
                     ),
-                    "captains/${captain.userId}/promoTransactions/$requestId" to mapOf(
+                    "captains/$uid/promoTransactions/$requestId" to mapOf(
                         "type" to "PAYOUT_WITHDRAWAL",
                         "direction" to "DEBIT",
                         "amount" to amount,
@@ -878,6 +1041,8 @@ class SawariGrowthRepository(
             throw e
         } catch (e: Exception) {
             Result.failure(e)
+        } finally {
+            inFlightPayoutCaptains.remove(uid)
         }
     }
 

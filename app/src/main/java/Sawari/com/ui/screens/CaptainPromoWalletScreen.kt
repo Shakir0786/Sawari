@@ -29,8 +29,10 @@ import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.ArrowDownward
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.History
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -81,7 +83,8 @@ import java.util.Locale
 
 private enum class CaptainWalletHistorySection {
     ADD_MONEY,
-    WITHDRAWAL
+    WITHDRAWAL,
+    BONUS_WALLET
 }
 
 private data class AddMoneyHistoryEntry(
@@ -194,14 +197,26 @@ fun CaptainPromoWalletScreen(
         }.sortedByDescending { it.createdAt }
     }
 
+    // Bonus Wallet History (Referral Bonus credits + Duty Pass redemptions using Bonus Wallet)
+    val bonusWalletTransactions = remember(transactions) {
+        transactions.filter { tx ->
+            val typeUpper = tx.type.uppercase(Locale.ROOT)
+            val descLower = tx.description.lowercase(Locale.ROOT)
+            typeUpper.contains("REFERRAL_BONUS") ||
+                typeUpper.contains("BONUS") ||
+                descLower.contains("bonus wallet") ||
+                (typeUpper.contains("DUTY_PASS_REDEEM") && descLower.contains("bonus"))
+        }.sortedByDescending { it.createdAt }
+    }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(ObsidianBg)
             .then(if (!embedded) Modifier.statusBarsPadding().navigationBarsPadding() else Modifier)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = if (embedded) 16.dp else 20.dp, vertical = if (embedded) 14.dp else 20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = if (embedded) 14.dp else 18.dp, vertical = if (embedded) 10.dp else 14.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         if (!embedded) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -214,7 +229,7 @@ fun CaptainPromoWalletScreen(
                 Column {
                     Text(
                         text = "Captain Wallet",
-                        style = MaterialTheme.typography.headlineSmall,
+                        style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -227,7 +242,7 @@ fun CaptainPromoWalletScreen(
             }
         }
 
-        // 1. TOP HERO CARD: Total Wallet Balance + Add Money (Left) & Withdrawal (Right)
+        // 1. COMPACT MAIN WALLET CARD: Balance + Add Money (Left) & Withdrawal (Right)
         val isNegativeBalance = captain.hasNegativeWalletBalance
         val balanceAccent = if (isNegativeBalance) SawariCoral else SawariEmeraldBright
         Sawari3DGlassCard(
@@ -238,8 +253,8 @@ fun CaptainPromoWalletScreen(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -248,12 +263,12 @@ fun CaptainPromoWalletScreen(
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(if (isNegativeBalance) SawariCoralSurface else SawariEmeraldSurface),
                             contentAlignment = Alignment.Center
                         ) {
@@ -261,15 +276,24 @@ fun CaptainPromoWalletScreen(
                                 imageVector = Icons.Rounded.AccountBalanceWallet,
                                 contentDescription = null,
                                 tint = balanceAccent,
-                                modifier = Modifier.size(20.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
-                        Text(
-                            text = "Total Wallet Balance",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextSecondary,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Main Wallet",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                text = captain.formattedPromoWalletBalance,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = balanceAccent,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.testTag("captain_promo_wallet_balance")
+                            )
+                        }
                     }
 
                     Surface(
@@ -282,22 +306,16 @@ fun CaptainPromoWalletScreen(
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariEmeraldBright,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            maxLines = 1,
+                            softWrap = false,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
 
-                Text(
-                    text = captain.formattedPromoWalletBalance,
-                    style = MaterialTheme.typography.displayMedium,
-                    color = balanceAccent,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.testTag("captain_promo_wallet_balance")
-                )
-
                 if (isNegativeBalance) {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(10.dp),
                         color = SawariCoralSurface,
                         border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.65f)),
                         modifier = Modifier
@@ -305,16 +323,16 @@ fun CaptainPromoWalletScreen(
                             .testTag("captain_negative_wallet_warning")
                     ) {
                         Text(
-                            text = "Negative Balance Due: Add Money instantly via Razorpay to clear your negative balance (₹0 or positive) before going On-Duty.",
-                            style = MaterialTheme.typography.bodySmall,
+                            text = "Negative Balance Due: Add Money via Razorpay to clear balance before going On-Duty.",
+                            style = MaterialTheme.typography.labelSmall,
                             color = SawariCoral,
                             fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(12.dp)
+                            modifier = Modifier.padding(10.dp)
                         )
                     }
                 }
 
-                // Prominent Top Action Buttons: Add Money (Left) + Withdrawal (Right)
+                // Action Buttons: Add Money (Left) + Withdrawal (Right)
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -322,26 +340,27 @@ fun CaptainPromoWalletScreen(
                     OutlinedButton(
                         onClick = { showAddMoneySheet = true },
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
                         border = BorderStroke(1.5.dp, SawariAmber),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = SawariAmberBright),
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 52.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("captain_wallet_add_money_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AddCircle,
                             contentDescription = "Add Money",
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(7.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = "Add Money",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -349,28 +368,29 @@ fun CaptainPromoWalletScreen(
                     Button(
                         onClick = { showWithdrawalSheet = true },
                         enabled = !isBusy,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = SawariEmerald,
                             contentColor = MaterialTheme.colorScheme.onSecondary
                         ),
                         modifier = Modifier
                             .weight(1f)
-                            .defaultMinSize(minHeight = 52.dp)
+                            .defaultMinSize(minHeight = 48.dp)
                             .testTag("captain_wallet_withdrawal_button")
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AccountBalance,
                             contentDescription = "Withdrawal",
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(7.dp))
+                        Spacer(Modifier.width(6.dp))
                         Text(
                             text = "Withdrawal",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
+                            softWrap = false,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
@@ -378,46 +398,151 @@ fun CaptainPromoWalletScreen(
             }
         }
 
-        // 2. TWO SELECTABLE HISTORY CARDS: Add Money History & Withdrawal History
+        // 1B. COMPACT DEDICATED BONUS WALLET CARD (Non-Withdrawable • Duty Pass Only)
+        Sawari3DGlassCard(
+            highlighted = true,
+            accentColor = SawariAmber,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("captain_bonus_wallet_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SawariAmberSurface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CardGiftcard,
+                            contentDescription = "Bonus Wallet",
+                            tint = SawariAmberBright,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Bonus Wallet",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = SawariAmberBright,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Duty Pass only • Non-withdrawable",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = captain.formattedBonusWalletBalance,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = SawariAmberBright,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.testTag("captain_bonus_wallet_balance")
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = SawariAmberSurface,
+                        border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = SawariAmberBright,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = "No Withdraw",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariAmberBright,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. COMPACT SELECTABLE HISTORY TABS: Add Money, Withdrawal & Bonus Log
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.CenterHorizontally),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             WalletHistorySelectorCard(
-                title = "Add Money History",
+                title = "Add Money",
                 count = addMoneyEntries.size,
                 icon = Icons.Rounded.ArrowDownward,
                 accentColor = SawariEmeraldBright,
                 accentSurface = SawariEmeraldSurface,
                 selected = selectedHistory == CaptainWalletHistorySection.ADD_MONEY,
                 onClick = { selectedHistory = CaptainWalletHistorySection.ADD_MONEY },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("captain_wallet_add_money_history_card")
+                modifier = Modifier.testTag("captain_wallet_add_money_history_card")
             )
 
             WalletHistorySelectorCard(
-                title = "Withdrawal History",
+                title = "Withdrawal",
                 count = withdrawalTransactions.size,
                 icon = Icons.Rounded.ArrowUpward,
                 accentColor = SawariAmberBright,
                 accentSurface = SawariAmberSurface,
                 selected = selectedHistory == CaptainWalletHistorySection.WITHDRAWAL,
                 onClick = { selectedHistory = CaptainWalletHistorySection.WITHDRAWAL },
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("captain_wallet_withdrawal_history_card")
+                modifier = Modifier.testTag("captain_wallet_withdrawal_history_card")
+            )
+
+            WalletHistorySelectorCard(
+                title = "Bonus Log",
+                count = bonusWalletTransactions.size,
+                icon = Icons.Rounded.CardGiftcard,
+                accentColor = SawariAmber,
+                accentSurface = SawariAmberSurface,
+                selected = selectedHistory == CaptainWalletHistorySection.BONUS_WALLET,
+                onClick = { selectedHistory = CaptainWalletHistorySection.BONUS_WALLET },
+                modifier = Modifier.testTag("captain_wallet_bonus_history_card")
             )
         }
 
         // 3. FILTERED TRANSACTION HISTORY FOR THE CURRENTLY SELECTED CARD ONLY
-        val isAddMoneyTab = selectedHistory == CaptainWalletHistorySection.ADD_MONEY
-        val sectionTitle = if (isAddMoneyTab) {
-            "Add Money History (${addMoneyEntries.size})"
-        } else {
-            "Withdrawal History (${withdrawalTransactions.size})"
+        val sectionTitle = when (selectedHistory) {
+            CaptainWalletHistorySection.ADD_MONEY -> "Add Money History (${addMoneyEntries.size})"
+            CaptainWalletHistorySection.WITHDRAWAL -> "Withdrawal History (${withdrawalTransactions.size})"
+            CaptainWalletHistorySection.BONUS_WALLET -> "Bonus Wallet History (${bonusWalletTransactions.size})"
         }
-        val sectionAccent = if (isAddMoneyTab) SawariEmeraldBright else SawariAmberBright
+        val sectionAccent = when (selectedHistory) {
+            CaptainWalletHistorySection.ADD_MONEY -> SawariEmeraldBright
+            CaptainWalletHistorySection.WITHDRAWAL -> SawariAmberBright
+            CaptainWalletHistorySection.BONUS_WALLET -> SawariAmber
+        }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -439,7 +564,7 @@ fun CaptainPromoWalletScreen(
             )
         }
 
-        if (isAddMoneyTab) {
+        if (selectedHistory == CaptainWalletHistorySection.ADD_MONEY) {
             if (addMoneyEntries.isEmpty()) {
                 WalletHistoryEmptyCard(
                     title = "No Add Money History Yet",
@@ -562,7 +687,7 @@ fun CaptainPromoWalletScreen(
                     }
                 }
             }
-        } else {
+        } else if (selectedHistory == CaptainWalletHistorySection.WITHDRAWAL) {
             if (withdrawalTransactions.isEmpty()) {
                 WalletHistoryEmptyCard(
                     title = "No Withdrawal History Yet",
@@ -666,6 +791,104 @@ fun CaptainPromoWalletScreen(
                     }
                 }
             }
+        } else {
+            if (bonusWalletTransactions.isEmpty()) {
+                WalletHistoryEmptyCard(
+                    title = "No Bonus Wallet Activity Yet",
+                    subtitle = "Referral rewards credit here after your referred Captain completes their 1st ride within 15 days. Use Bonus Wallet to buy Duty Passes.",
+                    testTag = "captain_bonus_history_empty"
+                )
+            } else {
+                bonusWalletTransactions.forEach { tx ->
+                    val isCredit = tx.direction.equals("CREDIT", ignoreCase = true)
+                    val amountColor = if (isCredit) SawariEmeraldBright else SawariAmberBright
+                    val amountPrefix = if (isCredit) "+" else "-"
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = CharcoalSurface,
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("captain_bonus_item_${tx.id}")
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(SawariAmberSurface),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.CardGiftcard,
+                                            contentDescription = null,
+                                            tint = SawariAmberBright,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                    Text(
+                                        text = tx.description.ifBlank { "Bonus Wallet Activity" },
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "$amountPrefix${formatWalletInr(tx.exactAmount)}",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = amountColor,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = SawariAmberSurface,
+                                    border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.45f))
+                                ) {
+                                    Text(
+                                        text = if (isCredit) "BONUS CREDIT" else "DUTY PASS USED",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SawariAmberBright,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
+                                    )
+                                }
+                                if (tx.createdAt > 0L) {
+                                    Text(
+                                        text = fmt.format(Date(tx.createdAt)),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         Spacer(Modifier.height(12.dp))
@@ -722,66 +945,57 @@ private fun WalletHistorySelectorCard(
 ) {
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(14.dp),
         color = if (selected) accentSurface else CharcoalSurface,
         border = BorderStroke(
-            width = if (selected) 2.dp else 1.dp,
+            width = if (selected) 1.6.dp else 1.dp,
             color = if (selected) accentColor else GlassBorder
         ),
-        shadowElevation = if (selected) 6.dp else 0.dp,
-        modifier = modifier.defaultMinSize(minHeight = 104.dp)
+        shadowElevation = if (selected) 4.dp else 0.dp,
+        modifier = modifier.defaultMinSize(minWidth = 82.dp, minHeight = 54.dp)
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(24.dp)
-                        .clip(RoundedCornerShape(7.dp))
-                        .background(if (selected) accentColor.copy(alpha = 0.2f) else ElevatedCard),
+                        .size(21.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (selected) accentColor.copy(alpha = 0.22f) else ElevatedCard),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = icon,
                         contentDescription = null,
                         tint = if (selected) accentColor else TextSecondary,
-                        modifier = Modifier.size(13.dp)
+                        modifier = Modifier.size(12.dp)
                     )
                 }
-                if (selected) {
-                    Icon(
-                        imageVector = Icons.Rounded.CheckCircle,
-                        contentDescription = "Selected",
-                        tint = accentColor,
-                        modifier = Modifier.size(16.dp)
-                    )
-                }
+                Text(
+                    text = "$count",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (selected) accentColor else TextPrimary,
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.titleSmall,
-                    color = if (selected) TextPrimary else TextSecondary,
-                    fontWeight = FontWeight.ExtraBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = "$count ${if (count == 1) "record" else "records"}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = if (selected) accentColor else TextSecondary,
-                    fontWeight = FontWeight.Bold
-                )
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelMedium,
+                color = if (selected) TextPrimary else TextSecondary,
+                fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

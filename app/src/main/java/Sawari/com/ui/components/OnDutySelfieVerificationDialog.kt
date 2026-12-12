@@ -17,6 +17,14 @@ import androidx.camera.core.resolutionselector.ResolutionSelector
 import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -39,10 +47,13 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.CameraFront
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.FaceRetouchingNatural
+import androidx.compose.material.icons.rounded.RemoveRedEye
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -66,11 +77,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size as ComposeSize
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -78,16 +91,19 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import Sawari.com.ui.theme.CharcoalSurface
+import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
 import Sawari.com.ui.theme.ObsidianBg
 import Sawari.com.ui.theme.SawariAmber
 import Sawari.com.ui.theme.SawariAmberBright
-import Sawari.com.ui.theme.SawariBlue
 import Sawari.com.ui.theme.SawariCoral
 import Sawari.com.ui.theme.SawariEmerald
+import Sawari.com.ui.theme.SawariEmeraldBright
+import Sawari.com.ui.theme.SawariEmeraldSurface
 import Sawari.com.ui.theme.TextPrimary
 import Sawari.com.ui.theme.TextSecondary
 import Sawari.com.util.ImageCompressor
+import Sawari.com.verification.BlinkLivenessState
 import Sawari.com.verification.CaptainFaceVerifier
 import Sawari.com.verification.FaceVerificationResult
 import Sawari.com.verification.LiveFaceFrameStatus
@@ -99,13 +115,16 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 
+private enum class LiveSelfieMode {
+    ON_DUTY_VERIFY,
+    KYC_ENROLL_CAPTURE
+}
+
 /**
- * Mandatory On-Duty Live Front-Camera Selfie & Automatic ML Kit Face Verification dialog.
+ * Mandatory On-Duty Live Front-Camera Selfie & Hands-Free Automatic Blink-Liveness Verification dialog.
  *
- * Uses `PreviewView.ImplementationMode.COMPATIBLE` (TextureView) inside the full-screen Compose
- * Dialog and binds only two lightweight CameraX streams (`Preview` + 640x480 `ImageAnalysis`)
- * with strict `unbindAll()` cleanup on disposal, eliminating Camera2 5000ms session timeouts on
- * emulators and LIMITED/LEGACY hardware front cameras. Gallery uploads are strictly disabled.
+ * Automatically captures once the Captain's face is aligned inside the green oval guide and
+ * 3 natural eye blinks are detected—no manual capture button required.
  */
 @Composable
 fun OnDutySelfieVerificationDialog(
@@ -114,22 +133,70 @@ fun OnDutySelfieVerificationDialog(
     onVerificationFinished: (FaceVerificationResult) -> Unit,
     onDismiss: () -> Unit
 ) {
+    LiveBlinkSelfieCameraDialog(
+        mode = LiveSelfieMode.ON_DUTY_VERIFY,
+        captainName = captainName,
+        registeredKycSelfieBase64 = registeredKycSelfieBase64,
+        onVerificationFinished = onVerificationFinished,
+        onKycSelfieCaptured = {},
+        onDismiss = onDismiss
+    )
+}
+
+/**
+ * Hands-Free Live Front-Camera Selfie Capture dialog for Captain KYC Signup & Re-KYC uploads.
+ *
+ * Strictly uses live front camera with green oval alignment + 3-blink liveness auto-capture
+ * and on-device ML Kit face validation (gallery uploads are disabled).
+ */
+@Composable
+fun CaptainLiveSelfieCaptureDialog(
+    captainName: String,
+    onSelfieCaptured: (base64: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    LiveBlinkSelfieCameraDialog(
+        mode = LiveSelfieMode.KYC_ENROLL_CAPTURE,
+        captainName = captainName,
+        registeredKycSelfieBase64 = "",
+        onVerificationFinished = {},
+        onKycSelfieCaptured = onSelfieCaptured,
+        onDismiss = onDismiss
+    )
+}
+
+/**
+ * Shared hands-free CameraX + ML Kit Live Blink-Liveness Auto-Capture Dialog.
+ *
+ * Uses `PreviewView.ImplementationMode.COMPATIBLE` (TextureView) inside the full-screen Compose
+ * Dialog and binds only two lightweight CameraX streams (`Preview` + 640x480 `ImageAnalysis`)
+ * with strict `unbindAll()` cleanup on disposal, eliminating Camera2 5000ms session timeouts on
+ * emulators and LIMITED/LEGACY hardware front cameras.
+ */
+@Composable
+private fun LiveBlinkSelfieCameraDialog(
+    mode: LiveSelfieMode,
+    captainName: String,
+    registeredKycSelfieBase64: String,
+    onVerificationFinished: (FaceVerificationResult) -> Unit,
+    onKycSelfieCaptured: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
+    val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
-    var permissionDeniedPermanently by remember { mutableStateOf(false) }
 
     val cameraPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
         hasCameraPermission = granted
-        if (!granted) permissionDeniedPermanently = true
     }
 
     LaunchedEffect(Unit) {
@@ -139,9 +206,9 @@ fun OnDutySelfieVerificationDialog(
     }
 
     var liveStatus by remember { mutableStateOf(LiveFaceFrameStatus()) }
-    var sawEyesOpen by remember { mutableStateOf(false) }
-    var blinkObserved by remember { mutableStateOf(false) }
+    var blinkState by remember { mutableStateOf(BlinkLivenessState()) }
     var isVerifying by remember { mutableStateOf(false) }
+    var showCaptureFlash by remember { mutableStateOf(false) }
     var isCameraReady by remember { mutableStateOf(false) }
     var inlineError by remember { mutableStateOf<String?>(null) }
 
@@ -150,33 +217,71 @@ fun OnDutySelfieVerificationDialog(
 
     val isDisposed = remember { AtomicBoolean(false) }
     val captureRequested = remember { AtomicBoolean(false) }
+    val autoCaptureTriggered = remember { AtomicBoolean(false) }
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
     val liveFaceDetector = remember { CaptainFaceVerifier.createFastLiveDetector() }
 
-    fun verifyCapturedBitmap(bitmap: Bitmap) {
+    fun resetForAutoRetry(message: String) {
+        if (isDisposed.get()) return
+        inlineError = message
+        blinkState = BlinkLivenessState()
+        isVerifying = false
+        showCaptureFlash = false
+        captureRequested.set(false)
+        autoCaptureTriggered.set(false)
+    }
+
+    fun verifyCapturedBitmap(bitmap: Bitmap, completedBlinks: Int) {
         if (isDisposed.get()) return
         scope.launch {
             val compressedB64 = withContext(Dispatchers.Default) {
                 ImageCompressor.compressBitmapToBase64(bitmap).getOrDefault("")
             }
-            val outcome = CaptainFaceVerifier.verifyLiveSelfieAgainstKyc(
-                liveBitmap = bitmap,
-                registeredKycBase64 = registeredKycSelfieBase64,
-                blinkObserved = blinkObserved,
-                liveSelfieBase64 = compressedB64
-            )
-            if (!isDisposed.get()) {
-                isVerifying = false
-                onVerificationFinished(outcome)
+            when (mode) {
+                LiveSelfieMode.ON_DUTY_VERIFY -> {
+                    val outcome = CaptainFaceVerifier.verifyLiveSelfieAgainstKyc(
+                        liveBitmap = bitmap,
+                        registeredKycBase64 = registeredKycSelfieBase64,
+                        blinkObserved = completedBlinks >= CaptainFaceVerifier.REQUIRED_LIVENESS_BLINKS,
+                        liveSelfieBase64 = compressedB64
+                    )
+                    if (!isDisposed.get()) {
+                        isVerifying = false
+                        showCaptureFlash = false
+                        onVerificationFinished(outcome)
+                    }
+                }
+                LiveSelfieMode.KYC_ENROLL_CAPTURE -> {
+                    val outcome = CaptainFaceVerifier.validateLiveKycSelfie(
+                        liveBitmap = bitmap,
+                        blinkCount = completedBlinks,
+                        liveSelfieBase64 = compressedB64
+                    )
+                    if (!isDisposed.get()) {
+                        if (outcome.matched && outcome.liveSelfieBase64.isNotBlank()) {
+                            isVerifying = false
+                            showCaptureFlash = false
+                            onKycSelfieCaptured(outcome.liveSelfieBase64)
+                        } else {
+                            resetForAutoRetry(outcome.reason)
+                        }
+                    }
+                }
             }
         }
     }
 
-    fun captureAndVerify() {
+    fun triggerAutoCapture(completedBlinks: Int) {
         if (isVerifying || isDisposed.get()) return
         isVerifying = true
+        showCaptureFlash = true
         inlineError = null
         captureRequested.set(true)
+
+        scope.launch {
+            delay(180L)
+            if (!isDisposed.get()) showCaptureFlash = false
+        }
 
         // Fallback: if ImageAnalysis hasn't delivered a frame within 900ms, capture directly from TextureView preview
         scope.launch {
@@ -185,10 +290,9 @@ fun OnDutySelfieVerificationDialog(
             if (captureRequested.compareAndSet(true, false)) {
                 val previewBitmap = runCatching { previewViewRef?.bitmap }.getOrNull()
                 if (previewBitmap != null) {
-                    verifyCapturedBitmap(previewBitmap)
+                    verifyCapturedBitmap(previewBitmap, completedBlinks)
                 } else {
-                    isVerifying = false
-                    inlineError = "Front camera is still warming up. Please wait a second and tap again."
+                    resetForAutoRetry("Camera frame unavailable. Hold steady and blink again.")
                 }
             }
         }
@@ -241,7 +345,7 @@ fun OnDutySelfieVerificationDialog(
                             return@setAnalyzer
                         }
 
-                        // If Captain tapped "Capture Live Selfie", grab this live front-camera frame immediately
+                        // Grab live front-camera frame immediately once auto-capture is triggered
                         if (captureRequested.compareAndSet(true, false)) {
                             val rotation = proxy.imageInfo.rotationDegrees
                             val capturedBitmap = runCatching {
@@ -251,18 +355,24 @@ fun OnDutySelfieVerificationDialog(
                             proxy.close()
                             mainExecutor.execute {
                                 if (isDisposed.get()) return@execute
+                                val blinksDone = blinkState.blinkCount
                                 if (capturedBitmap != null) {
-                                    verifyCapturedBitmap(capturedBitmap)
+                                    verifyCapturedBitmap(capturedBitmap, blinksDone)
                                 } else {
                                     val fallback = runCatching { pv.bitmap }.getOrNull()
                                     if (fallback != null) {
-                                        verifyCapturedBitmap(fallback)
+                                        verifyCapturedBitmap(fallback, blinksDone)
                                     } else {
-                                        isVerifying = false
-                                        inlineError = "Failed to capture live camera frame. Please try again."
+                                        resetForAutoRetry("Failed to capture live frame. Please blink again.")
                                     }
                                 }
                             }
+                            return@setAnalyzer
+                        }
+
+                        // Skip live detection while verification is actively running
+                        if (autoCaptureTriggered.get()) {
+                            proxy.close()
                             return@setAnalyzer
                         }
 
@@ -272,13 +382,12 @@ fun OnDutySelfieVerificationDialog(
                             isDisposed = isDisposed,
                             onResult = { status ->
                                 mainExecutor.execute {
-                                    if (isDisposed.get()) return@execute
+                                    if (isDisposed.get() || autoCaptureTriggered.get()) return@execute
                                     liveStatus = status
-                                    if (status.isClearFrontalFace) {
-                                        if (status.eyesOpenNow) sawEyesOpen = true
-                                        if (sawEyesOpen && status.eyesClosedNow) {
-                                            blinkObserved = true
-                                        }
+                                    val nextBlink = CaptainFaceVerifier.advanceBlinkLiveness(blinkState, status)
+                                    blinkState = nextBlink
+                                    if (nextBlink.isReadyForAutoCapture && autoCaptureTriggered.compareAndSet(false, true)) {
+                                        triggerAutoCapture(nextBlink.blinkCount)
                                     }
                                 }
                             }
@@ -322,6 +431,7 @@ fun OnDutySelfieVerificationDialog(
         onDispose {
             isDisposed.set(true)
             captureRequested.set(false)
+            autoCaptureTriggered.set(false)
             runCatching { boundCameraProvider?.unbindAll() }
             boundCameraProvider = null
             runCatching { liveFaceDetector.close() }
@@ -329,7 +439,54 @@ fun OnDutySelfieVerificationDialog(
         }
     }
 
-    val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
+    val isFaceLockedGreen = isCameraReady && (liveStatus.isClearFrontalFace || isVerifying)
+    val animatedGuideColor by animateColorAsState(
+        targetValue = if (isFaceLockedGreen) SawariEmerald else SawariAmber,
+        animationSpec = tween(durationMillis = 220),
+        label = "selfieGuideColor"
+    )
+    val animatedBlinkProgress by animateFloatAsState(
+        targetValue = if (isVerifying) 1f else blinkState.progressFraction,
+        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing),
+        label = "blinkProgressArc"
+    )
+    val pulseTransition = rememberInfiniteTransition(label = "greenPulse")
+    val greenGlowAlpha by pulseTransition.animateFloat(
+        initialValue = 0.20f,
+        targetValue = 0.48f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "greenGlowAlpha"
+    )
+
+    val requiredBlinks = blinkState.requiredBlinks
+    val remainingBlinks = (requiredBlinks - blinkState.blinkCount).coerceAtLeast(0)
+    val headerTitle = if (mode == LiveSelfieMode.ON_DUTY_VERIFY) {
+        strings.selfieVerificationTitle
+    } else {
+        "Live Captain Selfie"
+    }
+    val headerSubtitle = if (mode == LiveSelfieMode.ON_DUTY_VERIFY) {
+        "Auto-capture liveness • Verifying ${captainName.ifBlank { "Captain" }}"
+    } else {
+        "Auto-capture liveness • ${captainName.ifBlank { "Captain" }} KYC"
+    }
+
+    val primaryGuidanceText = when {
+        isVerifying -> if (mode == LiveSelfieMode.ON_DUTY_VERIFY) {
+            strings.matchingFaceWithKyc
+        } else {
+            "Auto-captured! Verifying live selfie..."
+        }
+        !isCameraReady -> strings.startingFrontCamera
+        !liveStatus.isClearFrontalFace -> liveStatus.hintMessage
+        blinkState.blinkCount == 0 -> "Face visible! Blink $requiredBlinks times (3 बार पलक झपकाएं)"
+        remainingBlinks == 1 -> "Almost done! Blink 1 last time (1 बार और पलक झपकाएं)"
+        remainingBlinks > 1 -> "Blink ${blinkState.blinkCount}/$requiredBlinks done! Blink $remainingBlinks more times"
+        else -> "Hold steady • Auto-capturing..."
+    }
 
     Dialog(
         onDismissRequest = { if (!isVerifying) onDismiss() },
@@ -348,7 +505,7 @@ fun OnDutySelfieVerificationDialog(
                 modifier = Modifier
                     .fillMaxSize()
                     .windowInsetsPadding(WindowInsets.safeDrawing)
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 // Header
@@ -368,22 +525,28 @@ fun OnDutySelfieVerificationDialog(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.CameraFront,
-                                contentDescription = "Live Selfie Verification",
+                                contentDescription = headerTitle,
                                 tint = SawariEmerald,
-                                modifier = Modifier.padding(10.dp).size(22.dp)
+                                modifier = Modifier
+                                    .padding(9.dp)
+                                    .size(20.dp)
                             )
                         }
-                        Column {
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = strings.selfieVerificationTitle,
+                                text = headerTitle,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
-                                fontWeight = FontWeight.Bold
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "Live front camera only • Verifying $captainName",
+                                text = headerSubtitle,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary
+                                color = TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
@@ -395,7 +558,7 @@ fun OnDutySelfieVerificationDialog(
                     }
                 }
 
-                // Live Front Camera Viewport — strictly clamped inside remaining height so bottom CTA is never clipped
+                // Live Front Camera Viewport with Green Line Oval + Blink Sweep Arc
                 BoxWithConstraints(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -433,7 +596,9 @@ fun OnDutySelfieVerificationDialog(
                                         containerColor = SawariEmerald,
                                         contentColor = MaterialTheme.colorScheme.onSecondary
                                     ),
-                                    modifier = Modifier.fillMaxWidth().height(48.dp)
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
                                 ) {
                                     Text(strings.grantCameraPermission, fontWeight = FontWeight.Bold)
                                 }
@@ -441,7 +606,7 @@ fun OnDutySelfieVerificationDialog(
                         }
                     } else {
                         val previewWidth = minOf(maxWidth, maxHeight * 0.78f).coerceAtLeast(180.dp)
-                        val previewHeight = minOf(maxHeight, previewWidth / 0.75f).coerceAtLeast(200.dp)
+                        val previewHeight = minOf(maxHeight, previewWidth / 0.74f).coerceAtLeast(210.dp)
                         Box(
                             modifier = Modifier
                                 .width(previewWidth)
@@ -462,54 +627,135 @@ fun OnDutySelfieVerificationDialog(
                                 modifier = Modifier.fillMaxSize()
                             )
 
-                            // Face alignment oval guide
-                            val guideColor = when {
-                                liveStatus.isClearFrontalFace && blinkObserved -> SawariEmerald
-                                liveStatus.isClearFrontalFace -> SawariBlue
-                                else -> SawariAmber
-                            }
+                            // Green alignment oval + live pulsing glow + sweeping blink-progress green ring
                             Canvas(modifier = Modifier.fillMaxSize()) {
-                                val ovalW = size.width * 0.66f
-                                val ovalH = size.height * 0.56f
-                                val topLeft = Offset((size.width - ovalW) / 2f, (size.height - ovalH) / 2.2f)
+                                val ovalW = size.width * 0.68f
+                                val ovalH = size.height * 0.58f
+                                val ovalTopLeft = Offset(
+                                    x = (size.width - ovalW) / 2f,
+                                    y = (size.height - ovalH) / 2.25f
+                                )
+                                val ovalSize = ComposeSize(ovalW, ovalH)
+
+                                // Outer emerald glow halo when face is clearly visible in green zone
+                                if (isFaceLockedGreen) {
+                                    drawOval(
+                                        color = SawariEmerald.copy(alpha = greenGlowAlpha),
+                                        topLeft = Offset(ovalTopLeft.x - 5.dp.toPx(), ovalTopLeft.y - 5.dp.toPx()),
+                                        size = ComposeSize(ovalW + 10.dp.toPx(), ovalH + 10.dp.toPx()),
+                                        style = Stroke(width = 10.dp.toPx())
+                                    )
+                                }
+
+                                // Base alignment line (Amber when aligning -> Bright Green when face is properly visible)
                                 drawOval(
-                                    color = guideColor,
-                                    topLeft = topLeft,
-                                    size = ComposeSize(ovalW, ovalH),
-                                    style = Stroke(width = 6.dp.toPx())
+                                    color = animatedGuideColor.copy(alpha = if (isFaceLockedGreen) 0.55f else 0.90f),
+                                    topLeft = ovalTopLeft,
+                                    size = ovalSize,
+                                    style = Stroke(width = 4.5.dp.toPx())
+                                )
+
+                                // Bright sweeping Green Liveness Arc filling as blinks complete (33% -> 66% -> 100%)
+                                val sweepAngle = if (isFaceLockedGreen && animatedBlinkProgress == 0f) {
+                                    360f
+                                } else {
+                                    animatedBlinkProgress * 360f
+                                }
+                                if (isFaceLockedGreen && sweepAngle > 0f) {
+                                    drawArc(
+                                        color = if (animatedBlinkProgress > 0f) SawariEmeraldBright else SawariEmerald,
+                                        startAngle = -90f,
+                                        sweepAngle = sweepAngle,
+                                        useCenter = false,
+                                        topLeft = ovalTopLeft,
+                                        size = ovalSize,
+                                        style = Stroke(
+                                            width = if (animatedBlinkProgress > 0f) 7.dp.toPx() else 5.dp.toPx(),
+                                            cap = StrokeCap.Round
+                                        )
+                                    )
+                                }
+                            }
+
+                            // Brief emerald shutter flash when auto-capture fires
+                            if (showCaptureFlash) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(SawariEmerald.copy(alpha = 0.28f))
                                 )
                             }
 
-                            // Live Liveness Status Pill
+                            // Top live badge showing Green Lock / Hands-Free Auto-Capture status
+                            Surface(
+                                shape = CircleShape,
+                                color = CharcoalSurface.copy(alpha = 0.90f),
+                                border = BorderStroke(1.dp, animatedGuideColor.copy(alpha = 0.85f)),
+                                modifier = Modifier
+                                    .align(Alignment.TopCenter)
+                                    .padding(top = 12.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if (isFaceLockedGreen) Icons.Rounded.VerifiedUser else Icons.Rounded.FaceRetouchingNatural,
+                                        contentDescription = null,
+                                        tint = animatedGuideColor,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = when {
+                                            isVerifying -> "AUTO-CAPTURED"
+                                            isFaceLockedGreen -> "FACE LOCKED • AUTO-CAPTURE ON"
+                                            else -> "ALIGN FACE IN FRAME"
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = if (isFaceLockedGreen) SawariEmeraldBright else SawariAmberBright,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+
+                            // Bottom overlay live instruction pill inside preview
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = CharcoalSurface.copy(alpha = 0.94f),
-                                border = BorderStroke(1.dp, guideColor),
+                                border = BorderStroke(1.dp, animatedGuideColor),
                                 modifier = Modifier
                                     .align(Alignment.BottomCenter)
-                                    .padding(14.dp)
+                                    .padding(horizontal = 12.dp, vertical = 12.dp)
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = if (blinkObserved) Icons.Rounded.CheckCircle else Icons.Rounded.FaceRetouchingNatural,
-                                        contentDescription = null,
-                                        tint = guideColor,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    if (isVerifying) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            color = SawariEmeraldBright,
+                                            strokeWidth = 2.dp
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = if (isFaceLockedGreen) Icons.Rounded.RemoveRedEye else Icons.Rounded.FaceRetouchingNatural,
+                                            contentDescription = null,
+                                            tint = animatedGuideColor,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                     Text(
-                                        text = when {
-                                            isVerifying -> strings.matchingFaceWithKyc
-                                            !isCameraReady -> strings.startingFrontCamera
-                                            liveStatus.isClearFrontalFace && blinkObserved -> strings.livenessVerifiedTapBelow
-                                            else -> liveStatus.hintMessage
-                                        },
+                                        text = primaryGuidanceText,
                                         style = MaterialTheme.typography.labelMedium,
                                         color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -517,12 +763,12 @@ fun OnDutySelfieVerificationDialog(
                     }
                 }
 
-                // Bottom Controls & Security Notice — pinned cleanly with generous bottom padding
+                // Hands-Free Blink Progress & Auto-Verification Footer (NO manual capture button)
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(bottom = 12.dp),
+                        .padding(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     inlineError?.let { err ->
@@ -533,59 +779,145 @@ fun OnDutySelfieVerificationDialog(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(10.dp),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                Icon(Icons.Rounded.Warning, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(18.dp))
-                                Text(err, style = MaterialTheme.typography.labelMedium, color = SawariCoral)
+                                Icon(
+                                    Icons.Rounded.Warning,
+                                    contentDescription = null,
+                                    tint = SawariCoral,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SawariCoral
+                                )
                             }
                         }
                     }
 
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = CharcoalSurface,
-                        border = BorderStroke(1.dp, GlassBorder),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Text(
-                            text = strings.selfieSecurityNote,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
-                        )
-                    }
-
-                    Button(
-                        onClick = ::captureAndVerify,
-                        enabled = hasCameraPermission && isCameraReady && !isVerifying,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SawariEmerald,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        ),
-                        shape = RoundedCornerShape(16.dp),
+                    // 3-Blink Liveness Progress Pills
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(54.dp)
-                            .testTag("onduty_selfie_capture_verify_button")
+                            .testTag("live_selfie_blink_progress"),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        if (isVerifying) {
-                            CircularProgressIndicator(
-                                Modifier.size(22.dp),
-                                color = MaterialTheme.colorScheme.onSecondary,
-                                strokeWidth = 2.5.dp
-                            )
-                            Spacer(Modifier.size(10.dp))
-                            Text(strings.verifyingCaptainFace, fontWeight = FontWeight.Bold)
-                        } else {
-                            Icon(Icons.Rounded.CameraFront, contentDescription = null, modifier = Modifier.size(20.dp))
-                            Spacer(Modifier.size(8.dp))
-                            Text(
-                                text = strings.captureSelfieGoOnDuty,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.ExtraBold
-                            )
+                        for (step in 1..requiredBlinks) {
+                            val completed = blinkState.blinkCount >= step || isVerifying
+                            val isActive = !completed && isFaceLockedGreen && blinkState.blinkCount == step - 1
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = when {
+                                    completed -> SawariEmeraldSurface
+                                    isActive -> CharcoalSurface
+                                    else -> ElevatedCard
+                                },
+                                border = BorderStroke(
+                                    width = if (completed || isActive) 1.5.dp else 1.dp,
+                                    color = when {
+                                        completed -> SawariEmerald
+                                        isActive -> SawariEmerald.copy(alpha = 0.65f)
+                                        else -> GlassBorder
+                                    }
+                                ),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 8.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = if (completed) Icons.Rounded.CheckCircle else Icons.Rounded.RemoveRedEye,
+                                        contentDescription = "Blink $step",
+                                        tint = when {
+                                            completed -> SawariEmeraldBright
+                                            isActive -> SawariEmerald
+                                            else -> TextSecondary
+                                        },
+                                        modifier = Modifier.size(15.dp)
+                                    )
+                                    Spacer(Modifier.width(5.dp))
+                                    Text(
+                                        text = "Blink $step",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (completed) SawariEmeraldBright else TextPrimary,
+                                        fontWeight = if (completed || isActive) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Hands-Free Auto-Capture Info Strip
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (isFaceLockedGreen) SawariEmeraldSurface else CharcoalSurface,
+                        border = BorderStroke(
+                            1.dp,
+                            if (isFaceLockedGreen) SawariEmerald.copy(alpha = 0.65f) else GlassBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("live_selfie_auto_status")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 11.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            if (isVerifying) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(20.dp),
+                                    color = SawariEmeraldBright,
+                                    strokeWidth = 2.4.dp
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Rounded.AutoAwesome,
+                                    contentDescription = null,
+                                    tint = if (isFaceLockedGreen) SawariEmeraldBright else SawariAmberBright,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = when {
+                                        isVerifying -> if (mode == LiveSelfieMode.ON_DUTY_VERIFY) {
+                                            strings.verifyingCaptainFace
+                                        } else {
+                                            "Verifying Live Selfie..."
+                                        }
+                                        isFaceLockedGreen -> "Hands-Free Auto-Capture Active (${blinkState.blinkCount}/$requiredBlinks blinks)"
+                                        else -> "Hands-Free Auto-Capture • No button click needed"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (isFaceLockedGreen) SawariEmeraldBright else TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (isVerifying) {
+                                        "Live blink liveness verified. Checking clarity & identity..."
+                                    } else {
+                                        "Keep face inside green ring & blink $requiredBlinks times naturally. Photo captures automatically."
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }

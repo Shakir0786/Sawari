@@ -527,12 +527,12 @@ private fun SawariUserRoleHost(
         onDispose { userNativeAdLoader.dispose() }
     }
 
-    LaunchedEffect(spinAndWinEnabled, adMobConfig) {
-        // Wait for Firebase central config and strictly block AdMob init/load whenever spin_and_win_enabled == false
-        rewardedAdManager.syncConfig(
-            isFeatureEnabled = spinAndWinEnabled,
-            config = adMobConfig
-        )
+    LaunchedEffect(spinAndWinEnabled) {
+        // Defer AdMob/WebView initialization until user actually opens Spin & Win screen;
+        // if disabled remotely, immediately clear any previously cached ad.
+        if (!spinAndWinEnabled) {
+            rewardedAdManager.clearAd()
+        }
     }
 
     LaunchedEffect(userAdSettings) {
@@ -583,7 +583,9 @@ private fun SawariUserRoleHost(
             language = appLanguage,
             onToggleLanguage = viewModel::toggleAppLanguage,
             onAuthModeChange = viewModel::setUserAuthMode,
-            onSubmitLogin = { phone -> viewModel.submitDirectLogin(phone, isCaptainScreen = false) },
+            onSubmitLogin = { activity, phone ->
+                viewModel.submitDirectLogin(activity, phone, isCaptainScreen = false)
+            },
             onClearLoginError = viewModel::clearLoginError,
             onSwitchToCaptainLogin = { viewModel.openCaptainEntry(AuthMode.LOGIN) },
             onRequestOtp = viewModel::sendUserPhoneOtp,
@@ -1064,11 +1066,12 @@ private fun SawariCaptainRoleHost(
         onDispose { captainNativeAdLoader.dispose() }
     }
 
-    LaunchedEffect(captainSpinAndWinEnabled, adMobConfig) {
-        captainRewardedAdManager.syncConfig(
-            isFeatureEnabled = captainSpinAndWinEnabled,
-            config = adMobConfig
-        )
+    LaunchedEffect(captainSpinAndWinEnabled) {
+        // Defer AdMob/WebView initialization until captain actually opens Spin & Win screen;
+        // if disabled remotely, immediately clear any previously cached ad.
+        if (!captainSpinAndWinEnabled) {
+            captainRewardedAdManager.clearAd()
+        }
     }
 
     LaunchedEffect(captainAdSettings) {
@@ -1181,7 +1184,9 @@ private fun SawariCaptainRoleHost(
                 language = appLanguage,
                 onToggleLanguage = viewModel::toggleAppLanguage,
                 onAuthModeChange = viewModel::setCaptainAuthMode,
-                onSubmitLogin = { phone -> viewModel.submitDirectLogin(phone, isCaptainScreen = true) },
+                onSubmitLogin = { activity, phone ->
+                    viewModel.submitDirectLogin(activity, phone, isCaptainScreen = true)
+                },
                 onClearLoginError = viewModel::clearLoginError,
                 onSwitchToUserLogin = { viewModel.openUserEntry(AuthMode.LOGIN) },
                 onRequestOtp = viewModel::sendCaptainPhoneOtp,
@@ -1511,10 +1516,30 @@ private fun SawariCaptainRoleHost(
                             onAcceptChallenge = { challenge ->
                                 viewModel.captainAcceptChallenge(captain.userId, challenge)
                             },
+                            kycRequest = (currentKycState as? UiState.Success<KycRequest?>)?.data,
+                            onOpenKycCenter = viewModel::openCaptainKycCenter,
+                            captainReferrals = captainReferrals,
                             onLogout = viewModel::logoutCaptainSession,
                             onBack = { viewModel.navigateTo(AppRole.LANDING) }
                         )
                     }
+
+                    AppRole.CAPTAIN_KYC_CENTER -> Sawari.com.ui.screens.CaptainKycCenterScreen(
+                        captain = captain,
+                        kycRequest = (currentKycState as? UiState.Success<KycRequest?>)?.data,
+                        isBusy = isBusy,
+                        onCompressUri = viewModel::compressSelectedUri,
+                        onSubmitReKycDocuments = { uploadedDocs, updatedIdNumbers, onDone ->
+                            viewModel.submitCaptainReKycDocuments(
+                                captain = captain,
+                                uploadedDocs = uploadedDocs,
+                                updatedIdNumbers = updatedIdNumbers,
+                                onSuccessCallback = onDone
+                            )
+                        },
+                        onShowMessage = viewModel::showMessage,
+                        onBack = { viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD) }
+                    )
 
                     AppRole.CAPTAIN_ANALYTICS -> CaptainAnalyticsDashboardScreen(
                         captain = captain,
@@ -1591,8 +1616,8 @@ private fun SawariCaptainRoleHost(
                                 isCaptain = true,
                                 accountName = captain.name,
                                 accountPhoneOrUid = captain.phone.ifBlank { captain.userId },
-                                referredByUid = "",
-                                hasCompletedFirstRide = true,
+                                referredByUid = captain.referredByCaptainUid,
+                                hasCompletedFirstRide = captain.hasCompletedFirstRide,
                                 referralSettings = referralSettings,
                                 referrals = captainReferrals,
                                 isBusy = isBusy,

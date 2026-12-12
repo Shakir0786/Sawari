@@ -185,15 +185,9 @@ object SawariRazorpayHelper {
         require(scheme == "https") { "RAZORPAY_BACKEND_URL must use HTTPS." }
         val host = uri.host?.lowercase(Locale.ROOT).orEmpty()
         require(host.isNotBlank()) { "RAZORPAY_BACKEND_URL must include a valid host." }
-        val isBlockedHost = host == "localhost" ||
-            host == "0.0.0.0" ||
-            host == "::1" ||
-            host.startsWith("127.") ||
-            host.startsWith("10.") ||
-            host.startsWith("192.168.") ||
-            host.startsWith("169.254.") ||
-            host.endsWith(".local")
-        require(!isBlockedHost) { "Private or loopback hosts are not allowed for RAZORPAY_BACKEND_URL." }
+        require(!Sawari.com.util.SawariAntiFraudGuard.isPrivateOrInternalHost(host)) {
+            "Private or loopback hosts are not allowed for RAZORPAY_BACKEND_URL."
+        }
         return trimmed
     }
 
@@ -401,6 +395,13 @@ object SawariRazorpayHelper {
         return try {
             require(isValidRazorpayKeyId(keyId)) {
                 "Razorpay Key ID is missing or invalid. Please add your Razorpay Key ID (rzp_test_... or rzp_live_...) in Admin Panel or Secrets."
+            }
+            // Ensure Razorpay core runtime is initialized lazily on-demand (removed from cold-start provider)
+            runCatching {
+                val appInitializer = androidx.startup.AppInitializer.getInstance(activity.applicationContext)
+                @Suppress("UNCHECKED_CAST")
+                val coreInitClass = Class.forName("com.razorpay.CoreInitializer") as Class<out androidx.startup.Initializer<Any>>
+                appInitializer.initializeComponent(coreInitClass)
             }
             val checkout = Checkout()
             checkout.setKeyID(keyId.trim())

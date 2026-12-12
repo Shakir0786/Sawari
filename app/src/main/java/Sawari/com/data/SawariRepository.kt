@@ -18,11 +18,14 @@ import Sawari.com.model.FareSettings
 import Sawari.com.model.KycRequest
 import Sawari.com.model.KycStatus
 import Sawari.com.model.OperationsSettings
+import Sawari.com.model.REFERRAL_EXPIRY_WINDOW_MS
 import Sawari.com.model.REFERRAL_ROLE_CAPTAIN
 import Sawari.com.model.REFERRAL_ROLE_USER
+import Sawari.com.model.REFERRAL_STATUS_FAILED
 import Sawari.com.model.REFERRAL_STATUS_PENDING
 import Sawari.com.model.REFERRAL_STATUS_REWARDED
 import Sawari.com.model.ReferralRecord
+import Sawari.com.model.isReferralEligibleForFirstRideBonus
 import Sawari.com.model.RideChallenge
 import Sawari.com.model.RideCompletionOutcome
 import Sawari.com.model.RideStatus
@@ -44,6 +47,7 @@ import Sawari.com.model.VEHICLE_SUBTYPE_STANDARD
 import Sawari.com.model.VehicleType
 import Sawari.com.model.NOTIFICATION_CHANNEL_OTP
 import Sawari.com.model.RIDE_OTP_NOTIFICATION_TITLE
+import Sawari.com.model.calculateBonusAndMainWalletDeduction
 import Sawari.com.model.calculateRideSettlement
 import Sawari.com.model.calculateWalletPaymentSplit
 import Sawari.com.model.formatRideOtpNotificationBody
@@ -60,6 +64,7 @@ import Sawari.com.model.sortQueuedDutyPassesFifo
 import Sawari.com.model.validateApplyReferralCode
 import Sawari.com.model.validateCaptainKycSubmission
 import Sawari.com.model.validateFourDigitPickupOtp
+import Sawari.com.util.SawariAntiFraudGuard
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.DatabaseReference
@@ -89,7 +94,45 @@ class SawariRepository(
         runCatching { rtdb.goOnline() }
     }
 
-    private suspend fun fetchSnapshotOnce(ref: DatabaseReference): DataSnapshot =
+    /**
+     * Atomically claims a unique key in Firebase RTDB (such as a Razorpay payment ID or UTR)
+     * via `runTransaction`. Aborts if already present so replay attacks or double-taps cannot
+     * credit wallets or redeem proofs twice.
+     */
+    private suspend fun claimUniqueKeyAtomically(
+        ref: DatabaseReference,
+        payload: Map<String, Any>,
+        alreadyExistsMessage: String
+    ) {
+        withTimeout(12_000L) {
+            suspendCancellableCoroutine<Unit> { cont ->
+                ref.runTransaction(object : Transaction.Handler {
+                    override fun doTransaction(currentData: MutableData): Transaction.Result {
+                        if (currentData.value != null) {
+                            return Transaction.abort()
+                        }
+                        currentData.value = payload
+                        return Transaction.success(currentData)
+                    }
+
+                    override fun onComplete(
+                        error: DatabaseError?,
+                        committed: Boolean,
+                        currentData: DataSnapshot?
+                    ) {
+                        if (!cont.isActive) return
+                        when {
+                            error != null -> cont.resumeWithException(error.toException())
+                            !committed -> cont.resumeWithException(IllegalStateException(alreadyExistsMessage))
+                            else -> cont.resume(Unit)
+                        }
+                    }
+                })
+            }
+        }
+    }
+
+    private suspend fun fetchSnapshotOnce(ref: com.google.firebase.database.Query): DataSnapshot =
         withTimeout(10_000L) {
             suspendCancellableCoroutine { cont ->
                 val listener = object : ValueEventListener {
@@ -232,6 +275,7 @@ class SawariRepository(
             totalRides = lng("totalRides", 0L),
             walletBalance = wholeWallet,
             walletBalanceExact = exactWallet,
+            bonusWalletBalance = lng("bonusWalletBalance", 0L).coerceAtLeast(0L),
             lockedBonusBalance = lng("lockedBonusBalance", 0L).coerceAtLeast(0L),
             lockedBonusExpiresAt = lng("lockedBonusExpiresAt", 0L).coerceAtLeast(0L),
             hasCompletedFirstRide = bool("hasCompletedFirstRide", false),
@@ -244,6 +288,7 @@ class SawariRepository(
             suspendCount = lng("suspendCount", 0L).toInt().coerceAtLeast(0),
             suspensionHistory = toSuspensionHistory(),
             fcmToken = str("fcmToken"),
+            trustedDeviceId = str("trustedDeviceId"),
             createdAt = lng("createdAt", 0L),
             updatedAt = lng("updatedAt", 0L)
         )
@@ -332,6 +377,7 @@ class SawariRepository(
             promoWalletBalanceExact = dbl("promoWalletBalance", Double.NaN).let { parsed ->
                 if (parsed.isNaN()) lng("promoWalletBalance", 0L).toDouble() else parsed
             },
+            bonusWalletBalance = lng("bonusWalletBalance", 0L).coerceAtLeast(0L),
             topUpBlockedUntil = lng("topUpBlockedUntil", 0L).coerceAtLeast(0L),
             challengeId = str("challengeId"),
             challengeStartedAt = lng("challengeStartedAt", 0L),
@@ -341,9 +387,69 @@ class SawariRepository(
             lng = dbl("lng", BijnorGeoFence.DISTRICT_CENTER.longitude),
             selfieBase64 = str("selfieBase64"),
             fcmToken = str("fcmToken"),
+            trustedDeviceId = str("trustedDeviceId"),
+            hasCompletedFirstRide = bool("hasCompletedFirstRide", false),
+            referredByCaptainUid = str("referredByCaptainUid"),
+            referralBonusRewarded = bool("referralBonusRewarded", false),
+            reKycRequired = bool("reKycRequired", false) || bool("rekycRequired", false),
+            reKycStatus = str("reKycStatus").ifBlank { str("rekycStatus") },
+            reKycRequestedDocs = parseFlexibleDocIdList(
+                "reKycRequestedDocs",
+                "requestedKycDocs",
+                "reKycDocumentIds",
+                "requestedDocuments"
+            ),
+            reKycReason = str("reKycReason")
+                .ifBlank { str("reKycNote") }
+                .ifBlank { str("reKycMessage") },
+            reKycRequestedAt = lng("reKycRequestedAt", 0L),
+            reKycSubmittedAt = lng("reKycSubmittedAt", 0L),
             createdAt = lng("createdAt", 0L),
             updatedAt = lng("updatedAt", 0L)
         )
+    }
+
+    private fun DataSnapshot.parseFlexibleDocIdList(vararg childKeys: String): List<String> {
+        val collected = LinkedHashSet<String>()
+        childKeys.forEach { keyName ->
+            val node = child(keyName)
+            if (!node.exists()) return@forEach
+            if (node.hasChildren()) {
+                node.children.forEach { ch ->
+                    val rawVal = ch.value
+                    when (rawVal) {
+                        is Boolean -> if (rawVal && !ch.key.isNullOrBlank()) collected.add(ch.key!!.trim())
+                        is String -> rawVal.split(",", ";", "\n")
+                            .map { it.trim() }
+                            .filter { it.isNotBlank() && !it.equals("false", ignoreCase = true) }
+                            .forEach { collected.add(it) }
+                        is Number -> if (rawVal.toInt() != 0 && !ch.key.isNullOrBlank()) collected.add(ch.key!!.trim())
+                        else -> if (!ch.key.isNullOrBlank()) collected.add(ch.key!!.trim())
+                    }
+                }
+            } else {
+                val rawStr = node.value?.toString().orEmpty()
+                rawStr.split(",", ";", "\n")
+                    .map { it.trim() }
+                    .filter { it.isNotBlank() && !it.equals("false", ignoreCase = true) }
+                    .forEach { collected.add(it) }
+            }
+        }
+        return collected.toList()
+    }
+
+    private fun DataSnapshot.parseStringMap(childKey: String): Map<String, String> {
+        val node = child(childKey)
+        if (!node.exists() || !node.hasChildren()) return emptyMap()
+        val result = LinkedHashMap<String, String>()
+        node.children.forEach { ch ->
+            val k = ch.key?.trim().orEmpty()
+            val v = ch.value?.toString()?.trim().orEmpty()
+            if (k.isNotBlank() && v.isNotBlank()) {
+                result[k] = v
+            }
+        }
+        return result
     }
 
     private fun DataSnapshot.toDutyPassEntry(fallbackId: String = ""): CaptainDutyPassEntry? {
@@ -435,6 +541,21 @@ class SawariRepository(
             referredByCaptainUid = str("referredByCaptainUid"),
             actionByName = str("actionByName"),
             actionById = str("actionById"),
+            reKycRequired = bool("reKycRequired", false) || bool("rekycRequired", false),
+            reKycStatus = str("reKycStatus").ifBlank { str("rekycStatus") },
+            reKycRequestedDocs = parseFlexibleDocIdList(
+                "reKycRequestedDocs",
+                "requestedKycDocs",
+                "reKycDocumentIds",
+                "requestedDocuments"
+            ),
+            reKycReason = str("reKycReason")
+                .ifBlank { str("reKycNote") }
+                .ifBlank { str("reKycMessage") },
+            reKycRequestedAt = lng("reKycRequestedAt", 0L),
+            reKycSubmittedAt = lng("reKycSubmittedAt", 0L),
+            reKycUploads = parseStringMap("reKycUploads"),
+            trustedDeviceId = str("trustedDeviceId"),
             createdAt = lng("createdAt", 0L),
             updatedAt = lng("updatedAt", 0L)
         )
@@ -725,74 +846,104 @@ class SawariRepository(
             val cleanUid = userId.filter { it.isDigit() }.takeLast(10)
             require(cleanUid.length == 10) { "Please log in to play Spin & Win." }
 
-            val userSnap = fetchSnapshotOnce(rtdb.getReference("users").child(cleanUid))
-            val user = userSnap.toSawariUser()
-                ?: return Result.failure(IllegalStateException("User profile not found."))
-
-            val spinState = userSnap.child("spinAndWin").toUserSpinState()
             val nowMs = System.currentTimeMillis()
-            val freeRemaining = spinState.effectiveFreeSpinsRemaining(nowMs)
             val selectedSegment = selectWeightedSpinSegment()
+            var usedFreeSpin = false
+            var paidAmount = 0.0
+            var remainingFree = 0
+            var txError: String? = null
+            val userRef = rtdb.getReference("users").child(cleanUid)
 
-            if (freeRemaining > 0) {
-                val resetWindow = spinState.isWindowExpired(nowMs)
-                val newWindowStart = if (resetWindow) nowMs else spinState.windowStartAt
-                val newUsed = if (resetWindow) 1 else (spinState.freeSpinsUsedInWindow + 1).coerceAtMost(SPIN_FREE_DAILY_QUOTA)
-                val updates = mapOf<String, Any?>(
-                    "users/$cleanUid/spinAndWin/freeSpinsUsedInWindow" to newUsed,
-                    "users/$cleanUid/spinAndWin/windowStartAt" to newWindowStart,
-                    "users/$cleanUid/spinAndWin/totalSpins" to ServerValue.increment(1L),
-                    "users/$cleanUid/spinAndWin/lastSpinAt" to nowMs,
-                    "users/$cleanUid/updatedAt" to ServerValue.TIMESTAMP
-                )
-                withTimeout(12_000L) {
-                    rootRef.updateChildren(updates).await()
+            // Atomic RTDB transaction prevents double-tap free-spin overflow or negative wallet balance
+            withTimeout(12_000L) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    userRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val spinNode = currentData.child("spinAndWin")
+                            val prevUsed = (spinNode.child("freeSpinsUsedInWindow").value as? Number)?.toInt() ?: 0
+                            val prevStart = (spinNode.child("windowStartAt").value as? Number)?.toLong() ?: 0L
+                            val prevTotal = (spinNode.child("totalSpins").value as? Number)?.toLong() ?: 0L
+                            val spinState = UserSpinState(
+                                freeSpinsUsedInWindow = prevUsed,
+                                windowStartAt = prevStart,
+                                totalSpins = prevTotal
+                            )
+                            val freeRemaining = spinState.effectiveFreeSpinsRemaining(nowMs)
+                            if (freeRemaining > 0) {
+                                val resetWindow = spinState.isWindowExpired(nowMs)
+                                val newWindowStart = if (resetWindow) nowMs else spinState.windowStartAt
+                                val newUsed = if (resetWindow) 1 else (prevUsed + 1).coerceAtMost(SPIN_FREE_DAILY_QUOTA)
+                                spinNode.child("freeSpinsUsedInWindow").value = newUsed
+                                spinNode.child("windowStartAt").value = newWindowStart
+                                spinNode.child("totalSpins").value = prevTotal + 1L
+                                spinNode.child("lastSpinAt").value = nowMs
+                                spinNode.child("pendingRewardInr").value = selectedSegment.amountInr
+                                spinNode.child("pendingSegmentLabel").value = selectedSegment.label
+                                currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                                usedFreeSpin = true
+                                paidAmount = 0.0
+                                remainingFree = (SPIN_FREE_DAILY_QUOTA - newUsed).coerceAtLeast(0)
+                                return Transaction.success(currentData)
+                            } else {
+                                val liveBal = (currentData.child("walletBalance").value as? Number)?.toDouble() ?: 0.0
+                                if (liveBal + 1e-6 < SPIN_PAID_COST_INR) {
+                                    txError = "Insufficient wallet balance. Need ₹2 for a paid spin or wait for your 3 free spins reset."
+                                    return Transaction.abort()
+                                }
+                                currentData.child("walletBalance").value = (liveBal - SPIN_PAID_COST_INR).coerceAtLeast(0.0)
+                                spinNode.child("totalSpins").value = prevTotal + 1L
+                                spinNode.child("lastSpinAt").value = nowMs
+                                spinNode.child("pendingRewardInr").value = selectedSegment.amountInr
+                                spinNode.child("pendingSegmentLabel").value = selectedSegment.label
+                                currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                                usedFreeSpin = false
+                                paidAmount = SPIN_PAID_COST_INR
+                                remainingFree = 0
+                                return Transaction.success(currentData)
+                            }
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resumeWithException(
+                                    IllegalStateException(txError ?: "Unable to start spin right now.")
+                                )
+                                else -> cont.resume(Unit)
+                            }
+                        }
+                    })
                 }
-                Result.success(
-                    SpinDeductionOutcome(
-                        usedFreeSpin = true,
-                        paidAmountInr = 0.0,
-                        remainingFreeSpins = (SPIN_FREE_DAILY_QUOTA - newUsed).coerceAtLeast(0),
-                        segment = selectedSegment
-                    )
-                )
-            } else {
-                if (user.walletBalanceExact + 1e-6 < SPIN_PAID_COST_INR) {
-                    return Result.failure(
-                        IllegalStateException(
-                            "Insufficient wallet balance. Need ₹2 for a paid spin or wait for your 3 free spins reset."
-                        )
-                    )
-                }
+            }
+
+            if (!usedFreeSpin && paidAmount > 0.0) {
                 val txId = rtdb.getReference("users").child(cleanUid).child("walletTransactions").push().key
                     ?: "spinfee_$nowMs"
-                val updates = mapOf<String, Any?>(
-                    "users/$cleanUid/walletBalance" to ServerValue.increment(-SPIN_PAID_COST_INR),
-                    "users/$cleanUid/spinAndWin/totalSpins" to ServerValue.increment(1L),
-                    "users/$cleanUid/spinAndWin/lastSpinAt" to nowMs,
-                    "users/$cleanUid/updatedAt" to ServerValue.TIMESTAMP,
-                    "users/$cleanUid/walletTransactions/spin_fee_$txId" to mapOf(
-                        "type" to "SPIN_AND_WIN_FEE",
-                        "title" to "Spin & Win Entry",
-                        "direction" to "DEBIT",
-                        "amount" to SPIN_PAID_COST_INR,
-                        "description" to "Paid spin entry fee (₹2) on Sawari Spin & Win.",
-                        "referenceId" to txId,
-                        "createdAt" to ServerValue.TIMESTAMP
-                    )
-                )
-                withTimeout(12_000L) {
-                    rootRef.updateChildren(updates).await()
+                runCatching {
+                    rootRef.child("users/$cleanUid/walletTransactions/spin_fee_$txId").setValue(
+                        mapOf(
+                            "type" to "SPIN_AND_WIN_FEE",
+                            "title" to "Spin & Win Entry",
+                            "direction" to "DEBIT",
+                            "amount" to SPIN_PAID_COST_INR,
+                            "description" to "Paid spin entry fee (₹2) on Sawari Spin & Win.",
+                            "referenceId" to txId,
+                            "createdAt" to ServerValue.TIMESTAMP
+                        )
+                    ).await()
                 }
-                Result.success(
-                    SpinDeductionOutcome(
-                        usedFreeSpin = false,
-                        paidAmountInr = SPIN_PAID_COST_INR,
-                        remainingFreeSpins = 0,
-                        segment = selectedSegment
-                    )
-                )
             }
+
+            Result.success(
+                SpinDeductionOutcome(
+                    usedFreeSpin = usedFreeSpin,
+                    paidAmountInr = paidAmount,
+                    remainingFreeSpins = remainingFree,
+                    segment = selectedSegment
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -801,9 +952,9 @@ class SawariRepository(
     }
 
     /**
-     * Credits the won Spin & Win reward amount directly to the user's Sawari Wallet.
-     * MUST ONLY be invoked from Google AdMob's `onUserEarnedReward` callback after watching
-     * the full Rewarded Video Ad.
+     * Atomically verifies and consumes the server-recorded pending Spin & Win reward
+     * via RTDB `runTransaction` so a single spin can NEVER be claimed more than once
+     * and fabricated reward amounts are strictly rejected.
      */
     suspend fun creditSpinRewardToWallet(userId: String, segment: SpinWheelSegment): Result<Unit> {
         return try {
@@ -811,17 +962,51 @@ class SawariRepository(
             require(cleanUid.length == 10) { "Invalid user session." }
             require(segment.amountInr > 0.0) { "Invalid reward amount." }
 
+            val userRef = rtdb.getReference("users").child(cleanUid)
+            var creditedAmount = 0.0
+            withTimeout(12_000L) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    userRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val spinNode = currentData.child("spinAndWin")
+                            val pendingAmt = (spinNode.child("pendingRewardInr").value as? Number)?.toDouble() ?: 0.0
+                            if (!SawariAntiFraudGuard.isValidSpinRewardClaim(pendingAmt, segment.amountInr)) {
+                                return Transaction.abort()
+                            }
+                            val liveBal = (currentData.child("walletBalance").value as? Number)?.toDouble() ?: 0.0
+                            val prevWon = (spinNode.child("totalWonInr").value as? Number)?.toDouble() ?: 0.0
+                            creditedAmount = pendingAmt
+                            spinNode.child("pendingRewardInr").value = 0.0
+                            spinNode.child("pendingSegmentLabel").value = ""
+                            spinNode.child("totalWonInr").value = prevWon + pendingAmt
+                            currentData.child("walletBalance").value = liveBal + pendingAmt
+                            currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resumeWithException(
+                                    IllegalStateException("Reward already claimed or no valid spin reward pending.")
+                                )
+                                else -> cont.resume(Unit)
+                            }
+                        }
+                    })
+                }
+            }
+
             val txId = rtdb.getReference("users").child(cleanUid).child("walletTransactions").push().key
                 ?: "spinwin_${System.currentTimeMillis()}"
             val updates = mapOf<String, Any?>(
-                "users/$cleanUid/walletBalance" to ServerValue.increment(segment.amountInr),
-                "users/$cleanUid/spinAndWin/totalWonInr" to ServerValue.increment(segment.amountInr),
-                "users/$cleanUid/updatedAt" to ServerValue.TIMESTAMP,
                 "users/$cleanUid/walletTransactions/spin_win_$txId" to mapOf(
                     "type" to "SPIN_AND_WIN_REWARD",
                     "title" to "Spin & Win Reward (${segment.label})",
                     "direction" to "CREDIT",
-                    "amount" to segment.amountInr,
+                    "amount" to creditedAmount,
                     "description" to "Won ${segment.label} on Sawari Spin & Win after watching Rewarded Ad.",
                     "referenceId" to txId,
                     "createdAt" to ServerValue.TIMESTAMP
@@ -852,83 +1037,111 @@ class SawariRepository(
         }
 
     /**
-     * Immediately deducts 1 free spin (from the captain's 3-spins-per-24h rolling quota) OR
-     * deducts ₹2 from the captain's promoWalletBalance when free spins are exhausted,
-     * right as the captain taps the Spin button — before the wheel begins spinning.
+     * Atomically deducts 1 free spin (3/24h quota) OR ₹2 from Captain's promoWalletBalance
+     * via RTDB transaction and records a one-time `pendingRewardInr` token.
      */
     suspend fun deductForCaptainSpinAndSelectReward(captainId: String): Result<SpinDeductionOutcome> {
         return try {
             val cleanUid = captainId.filter { it.isDigit() }.takeLast(10)
             require(cleanUid.length == 10) { "Please log in as Captain to play Spin & Win." }
 
-            val capSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(cleanUid))
-            val captain = capSnap.toSawariCaptain()
-                ?: return Result.failure(IllegalStateException("Captain profile not found."))
-
-            val spinState = capSnap.child("spinAndWin").toUserSpinState()
             val nowMs = System.currentTimeMillis()
-            val freeRemaining = spinState.effectiveFreeSpinsRemaining(nowMs)
             val selectedSegment = selectWeightedSpinSegment()
+            var usedFreeSpin = false
+            var paidAmount = 0.0
+            var remainingFree = 0
+            var txError: String? = null
+            val capRef = rtdb.getReference("captains").child(cleanUid)
 
-            if (freeRemaining > 0) {
-                val resetWindow = spinState.isWindowExpired(nowMs)
-                val newWindowStart = if (resetWindow) nowMs else spinState.windowStartAt
-                val newUsed = if (resetWindow) 1 else (spinState.freeSpinsUsedInWindow + 1).coerceAtMost(SPIN_FREE_DAILY_QUOTA)
-                val updates = mapOf<String, Any?>(
-                    "captains/$cleanUid/spinAndWin/freeSpinsUsedInWindow" to newUsed,
-                    "captains/$cleanUid/spinAndWin/windowStartAt" to newWindowStart,
-                    "captains/$cleanUid/spinAndWin/totalSpins" to ServerValue.increment(1L),
-                    "captains/$cleanUid/spinAndWin/lastSpinAt" to nowMs,
-                    "captains/$cleanUid/updatedAt" to ServerValue.TIMESTAMP
-                )
-                withTimeout(12_000L) {
-                    rootRef.updateChildren(updates).await()
+            withTimeout(12_000L) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    capRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val spinNode = currentData.child("spinAndWin")
+                            val prevUsed = (spinNode.child("freeSpinsUsedInWindow").value as? Number)?.toInt() ?: 0
+                            val prevStart = (spinNode.child("windowStartAt").value as? Number)?.toLong() ?: 0L
+                            val prevTotal = (spinNode.child("totalSpins").value as? Number)?.toLong() ?: 0L
+                            val spinState = UserSpinState(
+                                freeSpinsUsedInWindow = prevUsed,
+                                windowStartAt = prevStart,
+                                totalSpins = prevTotal
+                            )
+                            val freeRemaining = spinState.effectiveFreeSpinsRemaining(nowMs)
+                            if (freeRemaining > 0) {
+                                val resetWindow = spinState.isWindowExpired(nowMs)
+                                val newWindowStart = if (resetWindow) nowMs else spinState.windowStartAt
+                                val newUsed = if (resetWindow) 1 else (prevUsed + 1).coerceAtMost(SPIN_FREE_DAILY_QUOTA)
+                                spinNode.child("freeSpinsUsedInWindow").value = newUsed
+                                spinNode.child("windowStartAt").value = newWindowStart
+                                spinNode.child("totalSpins").value = prevTotal + 1L
+                                spinNode.child("lastSpinAt").value = nowMs
+                                spinNode.child("pendingRewardInr").value = selectedSegment.amountInr
+                                spinNode.child("pendingSegmentLabel").value = selectedSegment.label
+                                currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                                usedFreeSpin = true
+                                paidAmount = 0.0
+                                remainingFree = (SPIN_FREE_DAILY_QUOTA - newUsed).coerceAtLeast(0)
+                                return Transaction.success(currentData)
+                            } else {
+                                val liveBal = (currentData.child("promoWalletBalance").value as? Number)?.toDouble() ?: 0.0
+                                if (liveBal + 1e-6 < SPIN_PAID_COST_INR) {
+                                    txError = "Insufficient Captain Wallet balance. Need ₹2 for a paid spin or wait for your 3 free spins reset."
+                                    return Transaction.abort()
+                                }
+                                currentData.child("promoWalletBalance").value = liveBal - SPIN_PAID_COST_INR
+                                spinNode.child("totalSpins").value = prevTotal + 1L
+                                spinNode.child("lastSpinAt").value = nowMs
+                                spinNode.child("pendingRewardInr").value = selectedSegment.amountInr
+                                spinNode.child("pendingSegmentLabel").value = selectedSegment.label
+                                currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                                usedFreeSpin = false
+                                paidAmount = SPIN_PAID_COST_INR
+                                remainingFree = 0
+                                return Transaction.success(currentData)
+                            }
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resumeWithException(
+                                    IllegalStateException(txError ?: "Unable to start Captain spin right now.")
+                                )
+                                else -> cont.resume(Unit)
+                            }
+                        }
+                    })
                 }
-                Result.success(
-                    SpinDeductionOutcome(
-                        usedFreeSpin = true,
-                        paidAmountInr = 0.0,
-                        remainingFreeSpins = (SPIN_FREE_DAILY_QUOTA - newUsed).coerceAtLeast(0),
-                        segment = selectedSegment
-                    )
-                )
-            } else {
-                if (captain.promoWalletBalanceExact + 1e-6 < SPIN_PAID_COST_INR) {
-                    return Result.failure(
-                        IllegalStateException(
-                            "Insufficient Captain Wallet balance. Need ₹2 for a paid spin or wait for your 3 free spins reset."
-                        )
-                    )
-                }
+            }
+
+            if (!usedFreeSpin && paidAmount > 0.0) {
                 val txId = rtdb.getReference("captains").child(cleanUid).child("promoTransactions").push().key
                     ?: "spinfee_$nowMs"
-                val updates = mapOf<String, Any?>(
-                    "captains/$cleanUid/promoWalletBalance" to ServerValue.increment(-SPIN_PAID_COST_INR),
-                    "captains/$cleanUid/spinAndWin/totalSpins" to ServerValue.increment(1L),
-                    "captains/$cleanUid/spinAndWin/lastSpinAt" to nowMs,
-                    "captains/$cleanUid/updatedAt" to ServerValue.TIMESTAMP,
-                    "captains/$cleanUid/promoTransactions/spin_fee_$txId" to mapOf(
-                        "type" to "SPIN_AND_WIN_FEE",
-                        "direction" to "DEBIT",
-                        "amount" to SPIN_PAID_COST_INR,
-                        "description" to "Paid spin entry fee (₹2) on Captain Spin & Win.",
-                        "referenceId" to txId,
-                        "status" to "completed",
-                        "createdAt" to ServerValue.TIMESTAMP
-                    )
-                )
-                withTimeout(12_000L) {
-                    rootRef.updateChildren(updates).await()
+                runCatching {
+                    rootRef.child("captains/$cleanUid/promoTransactions/spin_fee_$txId").setValue(
+                        mapOf(
+                            "type" to "SPIN_AND_WIN_FEE",
+                            "direction" to "DEBIT",
+                            "amount" to SPIN_PAID_COST_INR,
+                            "description" to "Paid spin entry fee (₹2) on Captain Spin & Win.",
+                            "referenceId" to txId,
+                            "status" to "completed",
+                            "createdAt" to ServerValue.TIMESTAMP
+                        )
+                    ).await()
                 }
-                Result.success(
-                    SpinDeductionOutcome(
-                        usedFreeSpin = false,
-                        paidAmountInr = SPIN_PAID_COST_INR,
-                        remainingFreeSpins = 0,
-                        segment = selectedSegment
-                    )
-                )
             }
+
+            Result.success(
+                SpinDeductionOutcome(
+                    usedFreeSpin = usedFreeSpin,
+                    paidAmountInr = paidAmount,
+                    remainingFreeSpins = remainingFree,
+                    segment = selectedSegment
+                )
+            )
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -937,9 +1150,8 @@ class SawariRepository(
     }
 
     /**
-     * Credits the won Spin & Win reward amount directly to the captain's Sawari Captain Wallet.
-     * MUST ONLY be invoked from Google AdMob's `onUserEarnedReward` callback after watching
-     * the full Rewarded Video Ad.
+     * Atomically verifies and consumes the Captain's pending Spin & Win reward via RTDB transaction
+     * so duplicate callbacks or spoofed reward claims can NEVER credit the wallet twice.
      */
     suspend fun creditCaptainSpinRewardToWallet(captainId: String, segment: SpinWheelSegment): Result<Unit> {
         return try {
@@ -947,16 +1159,50 @@ class SawariRepository(
             require(cleanUid.length == 10) { "Invalid captain session." }
             require(segment.amountInr > 0.0) { "Invalid reward amount." }
 
+            val capRef = rtdb.getReference("captains").child(cleanUid)
+            var creditedAmount = 0.0
+            withTimeout(12_000L) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    capRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val spinNode = currentData.child("spinAndWin")
+                            val pendingAmt = (spinNode.child("pendingRewardInr").value as? Number)?.toDouble() ?: 0.0
+                            if (!SawariAntiFraudGuard.isValidSpinRewardClaim(pendingAmt, segment.amountInr)) {
+                                return Transaction.abort()
+                            }
+                            val liveBal = (currentData.child("promoWalletBalance").value as? Number)?.toDouble() ?: 0.0
+                            val prevWon = (spinNode.child("totalWonInr").value as? Number)?.toDouble() ?: 0.0
+                            creditedAmount = pendingAmt
+                            spinNode.child("pendingRewardInr").value = 0.0
+                            spinNode.child("pendingSegmentLabel").value = ""
+                            spinNode.child("totalWonInr").value = prevWon + pendingAmt
+                            currentData.child("promoWalletBalance").value = liveBal + pendingAmt
+                            currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resumeWithException(
+                                    IllegalStateException("Reward already claimed or no valid spin reward pending.")
+                                )
+                                else -> cont.resume(Unit)
+                            }
+                        }
+                    })
+                }
+            }
+
             val txId = rtdb.getReference("captains").child(cleanUid).child("promoTransactions").push().key
                 ?: "spinwin_${System.currentTimeMillis()}"
             val updates = mapOf<String, Any?>(
-                "captains/$cleanUid/promoWalletBalance" to ServerValue.increment(segment.amountInr),
-                "captains/$cleanUid/spinAndWin/totalWonInr" to ServerValue.increment(segment.amountInr),
-                "captains/$cleanUid/updatedAt" to ServerValue.TIMESTAMP,
                 "captains/$cleanUid/promoTransactions/spin_win_$txId" to mapOf(
                     "type" to "SPIN_AND_WIN_REWARD",
                     "direction" to "CREDIT",
-                    "amount" to segment.amountInr,
+                    "amount" to creditedAmount,
                     "description" to "Won ${segment.label} on Captain Spin & Win after watching Rewarded Ad.",
                     "referenceId" to txId,
                     "status" to "completed",
@@ -1031,6 +1277,8 @@ class SawariRepository(
     private fun DataSnapshot.toReferralRecord(): ReferralRecord? {
         if (!exists()) return null
         val rid = key.orEmpty()
+        val created = lng("createdAt", 0L)
+        val rawExpires = lng("expiresAt", 0L)
         return ReferralRecord(
             id = rid,
             referrerUid = str("referrerUid"),
@@ -1041,22 +1289,57 @@ class SawariRepository(
             status = str("status", REFERRAL_STATUS_PENDING),
             rewardAmountInr = lng("rewardAmountInr", 0L),
             rewardHours = lng("rewardHours", 0L),
-            createdAt = lng("createdAt", 0L),
-            rewardedAt = lng("rewardedAt", 0L)
+            createdAt = created,
+            expiresAt = if (rawExpires > 0L) rawExpires else if (created > 0L) created + REFERRAL_EXPIRY_WINDOW_MS else 0L,
+            rewardedAt = lng("rewardedAt", 0L),
+            failedAt = lng("failedAt", 0L),
+            failedReason = str("failedReason")
         )
     }
 
     fun observeUserReferrals(userId: String): Flow<List<ReferralRecord>> =
         observeNode(rtdb.getReference("referrals").child("users").child(userId)) { snap ->
             snap.children.mapNotNull { it.toReferralRecord() }
-                .sortedByDescending { maxOf(it.rewardedAt, it.createdAt) }
+                .sortedByDescending { maxOf(it.rewardedAt, it.failedAt, it.createdAt) }
         }
 
     fun observeCaptainReferrals(captainId: String): Flow<List<ReferralRecord>> =
         observeNode(rtdb.getReference("referrals").child("captains").child(captainId)) { snap ->
             snap.children.mapNotNull { it.toReferralRecord() }
-                .sortedByDescending { maxOf(it.rewardedAt, it.createdAt) }
+                .sortedByDescending { maxOf(it.rewardedAt, it.failedAt, it.createdAt) }
         }
+
+    /**
+     * Persists 15-day expired PENDING referral records as FAILED in Firebase RTDB
+     * so both the App and Admin Panel consistently display them under Failed with zero payout.
+     */
+    suspend fun expireStalePendingReferrals(
+        roleNode: String,
+        referrerUid: String,
+        records: List<ReferralRecord>,
+        nowMillis: Long = System.currentTimeMillis()
+    ) {
+        val cleanReferrer = referrerUid.trim()
+        if (cleanReferrer.isBlank()) return
+        val stale = records.filter { it.isExpiredPending(nowMillis) }
+        if (stale.isEmpty()) return
+        val updates = mutableMapOf<String, Any?>()
+        stale.forEach { rec ->
+            val basePath = "referrals/$roleNode/$cleanReferrer/${rec.id}"
+            updates["$basePath/status"] = REFERRAL_STATUS_FAILED
+            updates["$basePath/rewardAmountInr"] = 0L
+            updates["$basePath/failedAt"] = ServerValue.TIMESTAMP
+            updates["$basePath/failedReason"] = "15-day window expired before 1st completed ride"
+            if (rec.effectiveExpiresAt > 0L) {
+                updates["$basePath/expiresAt"] = rec.effectiveExpiresAt
+            }
+        }
+        runCatching {
+            withTimeout(10_000L) {
+                rootRef.updateChildren(updates).await()
+            }
+        }
+    }
 
     /**
      * Allows a Passenger who skipped entering a referral code during signup
@@ -1092,7 +1375,23 @@ class SawariRepository(
             if (!referrerSnap.exists()) {
                 return Result.failure(IllegalArgumentException("No Sawari Passenger account found for referral code $cleanReferrer."))
             }
+            // Anti-Fraud: Block same-device referral farming & circular A<->B referral loops
+            val referrerDeviceId = referrerSnap.str("trustedDeviceId")
+            val referrerReferredBy = referrerSnap.str("referredByUid")
+            if (SawariAntiFraudGuard.isSameDeviceReferralAbuse(
+                    referrerUid = cleanReferrer,
+                    referredUid = cleanUid,
+                    referrerDeviceId = referrerDeviceId,
+                    referredDeviceId = user.trustedDeviceId
+                )
+            ) {
+                return Result.failure(IllegalArgumentException("Referral code from the same device is not allowed."))
+            }
+            if (referrerReferredBy == cleanUid) {
+                return Result.failure(IllegalArgumentException("Mutual circular referral is not allowed."))
+            }
 
+            val nowMs = System.currentTimeMillis()
             val updates = mapOf<String, Any?>(
                 "users/$cleanUid/referredByUid" to cleanReferrer,
                 "users/$cleanUid/updatedAt" to ServerValue.TIMESTAMP,
@@ -1106,7 +1405,10 @@ class SawariRepository(
                     "rewardAmountInr" to 0L,
                     "rewardHours" to 0L,
                     "createdAt" to ServerValue.TIMESTAMP,
-                    "rewardedAt" to 0L
+                    "expiresAt" to (nowMs + REFERRAL_EXPIRY_WINDOW_MS),
+                    "rewardedAt" to 0L,
+                    "failedAt" to 0L,
+                    "failedReason" to ""
                 )
             )
             withTimeout(12_000L) {
@@ -1180,11 +1482,15 @@ class SawariRepository(
     suspend fun upsertUserProfile(
         name: String,
         phone: String,
-        referralCode: String = ""
+        referralCode: String = "",
+        trustedDeviceId: String = "",
+        trustedDeviceModel: String = ""
     ): Result<SawariUser> {
         return try {
             val cleanName = name.trim().take(80)
             val cleanPhone = phone.filter { it.isDigit() }.take(15)
+            val cleanDeviceId = trustedDeviceId.trim().take(80)
+            val cleanDeviceModel = trustedDeviceModel.trim().take(60)
             require(cleanName.isNotBlank()) { "Name is required" }
             require(cleanPhone.length in 10..15) { "Valid 10-digit mobile number required" }
 
@@ -1192,16 +1498,28 @@ class SawariRepository(
             val existing = fetchSnapshotOnce(docRef)
             if (existing.exists()) {
                 val parsed = existing.toSawariUser()!!
-                withTimeout(12_000L) {
-                    docRef.updateChildren(
-                        mapOf(
-                            "name" to cleanName,
-                            "phone" to cleanPhone,
-                            "updatedAt" to ServerValue.TIMESTAMP
-                        )
-                    ).await()
+                val updates = mutableMapOf<String, Any>(
+                    "name" to cleanName,
+                    "phone" to cleanPhone,
+                    "updatedAt" to ServerValue.TIMESTAMP
+                )
+                if (cleanDeviceId.isNotBlank()) {
+                    updates["trustedDeviceId"] = cleanDeviceId
+                    updates["trustedDeviceUpdatedAt"] = ServerValue.TIMESTAMP
+                    if (cleanDeviceModel.isNotBlank()) {
+                        updates["trustedDeviceModel"] = cleanDeviceModel
+                    }
                 }
-                Result.success(parsed.copy(name = cleanName, phone = cleanPhone))
+                withTimeout(12_000L) {
+                    docRef.updateChildren(updates).await()
+                }
+                Result.success(
+                    parsed.copy(
+                        name = cleanName,
+                        phone = cleanPhone,
+                        trustedDeviceId = cleanDeviceId.ifBlank { parsed.trustedDeviceId }
+                    )
+                )
             } else {
                 val now = System.currentTimeMillis()
                 // Read appConfig/referralSettings for Welcome Bonus Lock configuration
@@ -1209,21 +1527,43 @@ class SawariRepository(
                     fetchSnapshotOnce(rtdb.getReference("appConfig").child("referralSettings"))
                 }.getOrNull()
                 val passengerRefEnabled = isPassengerReferralEnabled(refSnap)
-                val welcomeAmount = if (passengerRefEnabled) {
+                val rawWelcomeAmount = if (passengerRefEnabled) {
                     (refSnap?.lng("welcomeBonusAmount", 50L) ?: 50L).coerceAtLeast(0L)
                 } else {
                     0L
                 }
+                // Anti-Fraud: Limit Welcome Bonus to 1 claim per physical device so multi-SIM farming cannot mint free bonuses
+                val deviceKey = cleanDeviceId.replace(Regex("[^A-Za-z0-9_-]"), "_").take(80)
+                val deviceAlreadyClaimedWelcome = if (rawWelcomeAmount > 0L && deviceKey.isNotBlank()) {
+                    runCatching {
+                        fetchSnapshotOnce(rtdb.getReference("deviceWelcomeClaims").child(deviceKey)).exists()
+                    }.getOrDefault(false)
+                } else {
+                    false
+                }
+                val welcomeAmount = if (deviceAlreadyClaimedWelcome) 0L else rawWelcomeAmount
                 val validityHours = (refSnap?.lng("welcomeBonusValidityHours", 48L) ?: 48L).coerceAtLeast(1L)
                 val lockedExpiresAt = if (welcomeAmount > 0L) now + (validityHours * 3_600_000L) else 0L
 
-                // Optional referral phone check (must be another existing User, only when Passenger Refer & Earn is ON)
+                // Optional referral phone check: must be another existing User on a DIFFERENT physical device
                 val cleanRefPhone = referralCode.filter { it.isDigit() }.takeLast(10)
                 val validReferrerUid = if (passengerRefEnabled && cleanRefPhone.length == 10 && cleanRefPhone != cleanPhone) {
-                    val referrerExists = runCatching {
-                        fetchSnapshotOnce(rtdb.getReference("users").child(cleanRefPhone)).exists()
-                    }.getOrDefault(false)
-                    if (referrerExists) cleanRefPhone else ""
+                    val referrerSnap = runCatching {
+                        fetchSnapshotOnce(rtdb.getReference("users").child(cleanRefPhone))
+                    }.getOrNull()
+                    if (referrerSnap?.exists() == true &&
+                        !SawariAntiFraudGuard.isSameDeviceReferralAbuse(
+                            referrerUid = cleanRefPhone,
+                            referredUid = cleanPhone,
+                            referrerDeviceId = referrerSnap.str("trustedDeviceId"),
+                            referredDeviceId = cleanDeviceId
+                        ) &&
+                        referrerSnap.str("referredByUid") != cleanPhone
+                    ) {
+                        cleanRefPhone
+                    } else {
+                        ""
+                    }
                 } else {
                     ""
                 }
@@ -1250,6 +1590,7 @@ class SawariRepository(
                     "phone" to cleanPhone,
                     "totalRides" to 0L,
                     "walletBalance" to 0L,
+                    "bonusWalletBalance" to 0L,
                     "lockedBonusBalance" to welcomeAmount,
                     "lockedBonusExpiresAt" to lockedExpiresAt,
                     "hasCompletedFirstRide" to false,
@@ -1262,6 +1603,13 @@ class SawariRepository(
                     "createdAt" to ServerValue.TIMESTAMP,
                     "updatedAt" to ServerValue.TIMESTAMP
                 )
+                if (cleanDeviceId.isNotBlank()) {
+                    payload["trustedDeviceId"] = cleanDeviceId
+                    payload["trustedDeviceUpdatedAt"] = ServerValue.TIMESTAMP
+                    if (cleanDeviceModel.isNotBlank()) {
+                        payload["trustedDeviceModel"] = cleanDeviceModel
+                    }
+                }
                 if (initialTxMap.isNotEmpty()) {
                     payload["walletTransactions"] = initialTxMap
                 }
@@ -1270,6 +1618,13 @@ class SawariRepository(
                     val createUpdates = mutableMapOf<String, Any?>(
                         "users/$cleanPhone" to payload
                     )
+                    if (welcomeAmount > 0L && deviceKey.isNotBlank()) {
+                        createUpdates["deviceWelcomeClaims/$deviceKey"] = mapOf(
+                            "userId" to cleanPhone,
+                            "amount" to welcomeAmount,
+                            "createdAt" to ServerValue.TIMESTAMP
+                        )
+                    }
                     if (validReferrerUid.isNotBlank()) {
                         createUpdates["referrals/users/$validReferrerUid/$cleanPhone"] = mapOf(
                             "referrerUid" to validReferrerUid,
@@ -1281,7 +1636,10 @@ class SawariRepository(
                             "rewardAmountInr" to 0L,
                             "rewardHours" to 0L,
                             "createdAt" to ServerValue.TIMESTAMP,
-                            "rewardedAt" to 0L
+                            "expiresAt" to (now + REFERRAL_EXPIRY_WINDOW_MS),
+                            "rewardedAt" to 0L,
+                            "failedAt" to 0L,
+                            "failedReason" to ""
                         )
                     }
                     rootRef.updateChildren(createUpdates).await()
@@ -1301,6 +1659,7 @@ class SawariRepository(
                         referralBonusRewarded = false,
                         status = "active",
                         isSuspended = false,
+                        trustedDeviceId = cleanDeviceId,
                         createdAt = now,
                         updatedAt = now
                     )
@@ -1334,7 +1693,16 @@ class SawariRepository(
             val captainSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(cleanPhone))
             if (captainSnap.exists()) {
                 val parsed = captainSnap.toSawariCaptain()!!
-                return Result.success(CaptainLookupResult.Approved(parsed))
+                val resolvedCaptain = if (parsed.trustedDeviceId.isBlank()) {
+                    val kycDevice = runCatching {
+                        fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
+                            .str("trustedDeviceId")
+                    }.getOrDefault("")
+                    if (kycDevice.isNotBlank()) parsed.copy(trustedDeviceId = kycDevice) else parsed
+                } else {
+                    parsed
+                }
+                return Result.success(CaptainLookupResult.Approved(resolvedCaptain))
             }
 
             val kycSnap = fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
@@ -1344,6 +1712,81 @@ class SawariRepository(
             }
 
             Result.success(CaptainLookupResult.NotFound)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateUserTrustedDevice(
+        userId: String,
+        deviceId: String,
+        deviceModel: String = ""
+    ): Result<Unit> {
+        return try {
+            val cleanUid = userId.filter { it.isDigit() }.takeLast(10)
+            val cleanDeviceId = deviceId.trim().take(80)
+            if (cleanUid.length != 10 || cleanDeviceId.isBlank()) {
+                return Result.success(Unit)
+            }
+            val updates = mutableMapOf<String, Any>(
+                "trustedDeviceId" to cleanDeviceId,
+                "trustedDeviceUpdatedAt" to ServerValue.TIMESTAMP,
+                "updatedAt" to ServerValue.TIMESTAMP
+            )
+            val cleanModel = deviceModel.trim().take(60)
+            if (cleanModel.isNotBlank()) {
+                updates["trustedDeviceModel"] = cleanModel
+            }
+            withTimeout(10_000L) {
+                rtdb.getReference("users").child(cleanUid).updateChildren(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCaptainTrustedDevice(
+        captainId: String,
+        deviceId: String,
+        deviceModel: String = "",
+        updateCaptainNode: Boolean,
+        updateKycNode: Boolean
+    ): Result<Unit> {
+        return try {
+            val cleanUid = captainId.filter { it.isDigit() }.takeLast(10)
+            val cleanDeviceId = deviceId.trim().take(80)
+            if (cleanUid.length != 10 || cleanDeviceId.isBlank()) {
+                return Result.success(Unit)
+            }
+            val cleanModel = deviceModel.trim().take(60)
+            val updates = mutableMapOf<String, Any?>()
+            if (updateCaptainNode) {
+                updates["captains/$cleanUid/trustedDeviceId"] = cleanDeviceId
+                updates["captains/$cleanUid/trustedDeviceUpdatedAt"] = ServerValue.TIMESTAMP
+                updates["captains/$cleanUid/updatedAt"] = ServerValue.TIMESTAMP
+                if (cleanModel.isNotBlank()) {
+                    updates["captains/$cleanUid/trustedDeviceModel"] = cleanModel
+                }
+            }
+            if (updateKycNode) {
+                updates["kyc_requests/$cleanUid/trustedDeviceId"] = cleanDeviceId
+                updates["kyc_requests/$cleanUid/trustedDeviceUpdatedAt"] = ServerValue.TIMESTAMP
+                updates["kyc_requests/$cleanUid/updatedAt"] = ServerValue.TIMESTAMP
+                if (cleanModel.isNotBlank()) {
+                    updates["kyc_requests/$cleanUid/trustedDeviceModel"] = cleanModel
+                }
+            }
+            if (updates.isNotEmpty()) {
+                withTimeout(10_000L) {
+                    rootRef.updateChildren(updates).await()
+                }
+            }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -1373,7 +1816,18 @@ class SawariRepository(
                 val capSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(cleanPhone))
                 if (capSnap.exists()) {
                     val captain = capSnap.toSawariCaptain()
-                    if (captain != null) return captain to null
+                    if (captain != null) {
+                        val resolvedCaptain = if (captain.trustedDeviceId.isBlank()) {
+                            val kycDevice = runCatching {
+                                fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
+                                    .str("trustedDeviceId")
+                            }.getOrDefault("")
+                            if (kycDevice.isNotBlank()) captain.copy(trustedDeviceId = kycDevice) else captain
+                        } else {
+                            captain
+                        }
+                        return resolvedCaptain to null
+                    }
                 }
                 val kycSnap = fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
                 if (kycSnap.exists()) {
@@ -1447,7 +1901,9 @@ class SawariRepository(
         evPurchaseBillBase64: String = "",
         captainWithEvPhotoBase64: String = "",
         selfieBase64: String,
-        referredByCaptainPhone: String = ""
+        referredByCaptainPhone: String = "",
+        trustedDeviceId: String = "",
+        trustedDeviceModel: String = ""
     ): Result<Unit> {
         return try {
             require(captainId.isNotBlank()) { "Captain session missing." }
@@ -1490,21 +1946,35 @@ class SawariRepository(
                 fetchSnapshotOnce(rtdb.getReference("appConfig").child("referralSettings"))
             }.getOrNull()
             val captainRefEnabled = isCaptainReferralEnabled(refSettingsSnap)
+            val cleanDeviceId = trustedDeviceId.trim().take(80)
+            val cleanDeviceModel = trustedDeviceModel.trim().take(60)
             val candidateRefCap = normalizeReferralCode(referredByCaptainPhone)
                 .takeIf { captainRefEnabled && it.length == 10 && it != captainId }
                 .orEmpty()
             val cleanRefCap = if (candidateRefCap.isNotBlank()) {
-                val refExists = runCatching {
-                    fetchSnapshotOnce(rtdb.getReference("captains").child(candidateRefCap)).exists()
-                }.getOrDefault(false)
-                if (refExists) candidateRefCap else ""
+                val refSnap = runCatching {
+                    fetchSnapshotOnce(rtdb.getReference("captains").child(candidateRefCap))
+                }.getOrNull()
+                if (refSnap?.exists() == true &&
+                    !SawariAntiFraudGuard.isSameDeviceReferralAbuse(
+                        referrerUid = candidateRefCap,
+                        referredUid = captainId,
+                        referrerDeviceId = refSnap.str("trustedDeviceId"),
+                        referredDeviceId = cleanDeviceId
+                    ) &&
+                    refSnap.str("referredByCaptainUid") != captainId
+                ) {
+                    candidateRefCap
+                } else {
+                    ""
+                }
             } else {
                 ""
             }
 
             // Deferred Captain Profile Creation: write ONLY to /kyc_requests/{id}.
             // Do NOT create /captains/{id} until Admin explicitly approves the KYC request.
-            val kycMap = mapOf(
+            val kycMap = mutableMapOf<String, Any>(
                 "captainId" to captainId,
                 "userId" to captainId,
                 "name" to cleanName,
@@ -1531,12 +2001,20 @@ class SawariRepository(
                 "createdAt" to ServerValue.TIMESTAMP,
                 "updatedAt" to ServerValue.TIMESTAMP
             )
+            if (cleanDeviceId.isNotBlank()) {
+                kycMap["trustedDeviceId"] = cleanDeviceId
+                kycMap["trustedDeviceUpdatedAt"] = ServerValue.TIMESTAMP
+                if (cleanDeviceModel.isNotBlank()) {
+                    kycMap["trustedDeviceModel"] = cleanDeviceModel
+                }
+            }
 
             withTimeout(15_000L) {
                 val kycUpdates = mutableMapOf<String, Any?>(
                     "kyc_requests/$captainId" to kycMap
                 )
                 if (cleanRefCap.isNotBlank()) {
+                    val nowMs = System.currentTimeMillis()
                     kycUpdates["referrals/captains/$cleanRefCap/$captainId"] = mapOf(
                         "referrerUid" to cleanRefCap,
                         "referredUid" to captainId,
@@ -1547,10 +2025,114 @@ class SawariRepository(
                         "rewardAmountInr" to 0L,
                         "rewardHours" to 0L,
                         "createdAt" to ServerValue.TIMESTAMP,
-                        "rewardedAt" to 0L
+                        "expiresAt" to (nowMs + REFERRAL_EXPIRY_WINDOW_MS),
+                        "rewardedAt" to 0L,
+                        "failedAt" to 0L,
+                        "failedReason" to ""
                     )
                 }
                 rootRef.updateChildren(kycUpdates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * Submits Captain's re-uploaded KYC document(s) requested by Admin.
+     * Updates standard Base64 fields on `kyc_requests/{captainId}`, mirrors custom/diff uploads under
+     * `reKycUploads/{docId}`, updates optional ID numbers, and marks `reKycStatus = "submitted"`
+     * on both `kyc_requests/{captainId}` and `captains/{captainId}` for immediate Admin visibility.
+     */
+    suspend fun submitCaptainReKycDocuments(
+        captain: SawariCaptain,
+        uploadedDocs: Map<String, String>,
+        updatedIdNumbers: Map<String, String> = emptyMap()
+    ): Result<Unit> {
+        return try {
+            val captainId = captain.userId.ifBlank { captain.id }.trim()
+            require(captainId.isNotBlank()) { "Captain session missing." }
+            val validDocs = uploadedDocs.entries
+                .mapNotNull { (rawKey, b64) ->
+                    val cleanB64 = b64.trim()
+                    if (cleanB64.isBlank()) null else Sawari.com.model.sanitizeFirebaseKycDocKey(rawKey) to cleanB64
+                }
+                .toMap()
+            require(validDocs.isNotEmpty()) { "Please upload at least one requested KYC document." }
+
+            val updates = mutableMapOf<String, Any?>(
+                "kyc_requests/$captainId/captainId" to captainId,
+                "kyc_requests/$captainId/userId" to captainId,
+                "kyc_requests/$captainId/name" to captain.name.trim().take(80),
+                "kyc_requests/$captainId/phone" to captain.phone.trim().take(15),
+                "kyc_requests/$captainId/vehicleType" to captain.vehicleType,
+                "kyc_requests/$captainId/vehicleSubType" to captain.vehicleSubType,
+                "kyc_requests/$captainId/reKycRequired" to false,
+                "kyc_requests/$captainId/reKycStatus" to "submitted",
+                "kyc_requests/$captainId/reKycSubmittedDocs" to validDocs.keys.toList(),
+                "kyc_requests/$captainId/reKycSubmittedAt" to ServerValue.TIMESTAMP,
+                "kyc_requests/$captainId/updatedAt" to ServerValue.TIMESTAMP,
+                "captains/$captainId/reKycRequired" to false,
+                "captains/$captainId/reKycStatus" to "submitted",
+                "captains/$captainId/reKycSubmittedDocs" to validDocs.keys.toList(),
+                "captains/$captainId/reKycSubmittedAt" to ServerValue.TIMESTAMP,
+                "captains/$captainId/updatedAt" to ServerValue.TIMESTAMP
+            )
+
+            validDocs.forEach { (safeKey, base64Data) ->
+                val knownType = Sawari.com.model.KycDocumentType.fromRawOrNull(safeKey)
+                if (knownType != null) {
+                    updates["kyc_requests/$captainId/${knownType.firebaseBase64Field}"] = base64Data
+                    if (knownType == Sawari.com.model.KycDocumentType.SELFIE) {
+                        updates["captains/$captainId/selfieBase64"] = base64Data
+                    }
+                }
+                updates["kyc_requests/$captainId/reKycUploads/$safeKey"] = base64Data
+            }
+
+            updatedIdNumbers.forEach { (fieldKey, rawVal) ->
+                val cleaned = rawVal.trim()
+                if (cleaned.isBlank()) return@forEach
+                when (fieldKey) {
+                    "aadhaarNumber" -> {
+                        val digits = cleaned.filter { it.isDigit() }.take(16)
+                        if (digits.isNotBlank()) {
+                            updates["kyc_requests/$captainId/aadhaarNumber"] = digits
+                        }
+                    }
+                    "panNumber" -> {
+                        val pan = cleaned.uppercase().take(16)
+                        updates["kyc_requests/$captainId/panNumber"] = pan
+                        updates["captains/$captainId/panNumber"] = pan
+                    }
+                    "dlNumber" -> {
+                        updates["kyc_requests/$captainId/dlNumber"] = cleaned.uppercase().take(24)
+                    }
+                    "vehicleNumber" -> {
+                        val veh = cleaned.uppercase().take(24)
+                        updates["kyc_requests/$captainId/vehicleNumber"] = veh
+                        updates["captains/$captainId/vehicleNumber"] = veh
+                    }
+                    "chassisNumber" -> {
+                        val ch = cleaned.uppercase().take(32)
+                        updates["kyc_requests/$captainId/chassisNumber"] = ch
+                        updates["captains/$captainId/chassisNumber"] = ch
+                    }
+                }
+            }
+
+            if (KycStatus.fromRaw(captain.kycStatus) == KycStatus.REJECTED) {
+                updates["kyc_requests/$captainId/status"] = KycStatus.PENDING.wireValue
+                updates["kyc_requests/$captainId/rejectionReason"] = ""
+                updates["captains/$captainId/kycStatus"] = KycStatus.PENDING.wireValue
+                updates["captains/$captainId/rejectionReason"] = ""
+            }
+
+            withTimeout(15_000L) {
+                rootRef.updateChildren(updates).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -1735,6 +2317,35 @@ class SawariRepository(
     ): Result<String> {
         return try {
             require(!passenger.isEffectivelySuspended) { "Your account is temporarily suspended." }
+            val nowMs = System.currentTimeMillis()
+            // Anti-Fraud: Prevent duplicate active bookings & rapid book-and-cancel farming loops
+            runCatching {
+                val userRidesSnap = fetchSnapshotOnce(
+                    rtdb.getReference("rides").orderByChild("passengerUid").equalTo(passenger.userId)
+                )
+                val recentCancelTimestamps = mutableListOf<Long>()
+                userRidesSnap.children.forEach { child ->
+                    val r = child.toSawariRide() ?: return@forEach
+                    if (r.isRideInProgress()) {
+                        throw IllegalStateException("You already have an active ride in progress.")
+                    }
+                    if (r.status == RideStatus.CANCELLED.wireValue &&
+                        r.cancelledBy.equals("USER", ignoreCase = true)
+                    ) {
+                        val cancelTs = maxOf(r.cancelledAt, r.updatedAt, r.createdAt)
+                        if (cancelTs > 0L) recentCancelTimestamps += cancelTs
+                    }
+                }
+                SawariAntiFraudGuard.evaluateCancelFarmingCooldown(
+                    recentCancelledTimestampsMs = recentCancelTimestamps,
+                    nowMillis = nowMs
+                )?.let { cooldownErr ->
+                    throw IllegalStateException(cooldownErr)
+                }
+            }.onFailure { err ->
+                if (err is IllegalStateException) throw err
+            }
+
             val liveOpsSnap = runCatching {
                 fetchSnapshotOnce(rtdb.getReference("appConfig").child("operationsSettings"))
             }.getOrNull()
@@ -1766,16 +2377,36 @@ class SawariRepository(
                 platformFeeInr = livePlatformFeeInr
             )
             val baseRideFareInr = detailedFare.rideSubtotalInr
-            val discountInr = appliedPromo?.calculateDiscount(baseRideFareInr) ?: 0L
+            // Re-verify applied promo live in Firebase RTDB so disabled/expired promos cannot be used from stale UI
+            val verifiedPromo = if (appliedPromo != null && appliedPromo.id.isNotBlank()) {
+                runCatching {
+                    val livePromoSnap = fetchSnapshotOnce(rtdb.getReference("userPromos").child(appliedPromo.id))
+                    if (livePromoSnap.exists() && livePromoSnap.bool("isActive", false)) {
+                        UserPromo(
+                            id = appliedPromo.id,
+                            code = livePromoSnap.str("code", appliedPromo.code),
+                            discountType = livePromoSnap.str("discountType", appliedPromo.discountType),
+                            discountValue = livePromoSnap.lng("discountValue", appliedPromo.discountValue).coerceAtLeast(0L),
+                            maxDiscountInr = livePromoSnap.lng("maxDiscountInr", appliedPromo.maxDiscountInr).coerceAtLeast(0L),
+                            minRideFare = livePromoSnap.lng("minRideFare", appliedPromo.minRideFare).coerceAtLeast(0L),
+                            description = livePromoSnap.str("description", appliedPromo.description),
+                            isActive = true
+                        )
+                    } else null
+                }.getOrNull()
+            } else null
+            val discountInr = verifiedPromo?.calculateDiscount(baseRideFareInr) ?: 0L
             val originalTotalFareInr = baseRideFareInr + livePlatformFeeInr
             val finalPayableFare = (baseRideFareInr - discountInr).coerceAtLeast(0L) + livePlatformFeeInr
-            val appliedCode = if (discountInr > 0L) appliedPromo?.code.orEmpty() else ""
+            val appliedCode = if (discountInr > 0L) verifiedPromo?.code.orEmpty() else ""
             val etaMinutes = BijnorGeoFence.calculateEtaMinutes(bookingCategory.captainVehicleType, distanceKm)
 
-            // Verify live usable walletBalance from Firebase to calculate planned split (deducted only on OTP verification)
+            // Verify live usable balance (Bonus Wallet + Main Wallet) from Firebase to calculate planned split (deducted only on OTP verification)
             val (plannedWalletAmount, cashToPay) = if (useWallet && finalPayableFare > 0L) {
                 val userSnap = fetchSnapshotOnce(rtdb.getReference("users").child(passenger.userId))
-                val liveUsableBalance = userSnap.lng("walletBalance", 0L).coerceAtLeast(0L)
+                val liveMainBalance = userSnap.lng("walletBalance", 0L).coerceAtLeast(0L)
+                val liveBonusBalance = userSnap.lng("bonusWalletBalance", 0L).coerceAtLeast(0L)
+                val liveUsableBalance = liveMainBalance + liveBonusBalance
                 calculateWalletPaymentSplit(
                     payableFareInr = finalPayableFare,
                     usableWalletBalanceInr = liveUsableBalance,
@@ -1866,9 +2497,38 @@ class SawariRepository(
     suspend fun cancelDispatchRequest(requestId: String): Result<Long> {
         return try {
             val reqRef = rtdb.getReference("dispatch_requests").child(requestId)
-            val snap = fetchSnapshotOnce(reqRef)
-            val dispatch = snap.toDispatchRequest()
             reqRef.onDisconnect().cancel()
+
+            // Atomically claim cancellation via RTDB transaction so a simultaneous Captain accept
+            // can NEVER both create a ride AND trigger a duplicate wallet refund.
+            val claimedSnap: DataSnapshot? = withTimeout(12_000L) {
+                suspendCancellableCoroutine { cont ->
+                    reqRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val claimedBy = currentData.child("claimedBy").getValue(String::class.java).orEmpty()
+                            if (claimedBy.isNotBlank()) {
+                                return Transaction.abort()
+                            }
+                            currentData.child("claimedBy").value = "CANCELLED_BY_USER"
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, currentData: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resume(null)
+                                else -> cont.resume(currentData)
+                            }
+                        }
+                    })
+                }
+            }
+            if (claimedSnap == null || !claimedSnap.exists()) {
+                return Result.success(0L)
+            }
+            val dispatch = claimedSnap.toDispatchRequest()
 
             val refundAmount = if (dispatch != null && dispatch.passengerUid.isNotBlank()) {
                 resolvePreOtpCancelWalletRefundInr(
@@ -1911,6 +2571,7 @@ class SawariRepository(
     /**
      * Atomically claims an open dispatch request and ONLY THEN initializes the ride
      * record under /rides/{rideId} in ACCEPTED state while carrying walletPaidAmount & cashToPay.
+     * Blocks self-booking by the same user phone OR same physical device.
      */
     suspend fun acceptDispatchRequest(
         request: DispatchRequest,
@@ -1926,6 +2587,28 @@ class SawariRepository(
             }
             require(captain.kycStatus == KycStatus.APPROVED.wireValue && captain.canGoOnline(globalFreePassActive = globalFreePassActive)) {
                 "Verified KYC and active Duty Pass required."
+            }
+            // Anti-Fraud: Block Captain from accepting their own ride (same phone OR same physical device)
+            val passengerDeviceId = if (request.passengerUid.isNotBlank()) {
+                runCatching {
+                    fetchSnapshotOnce(
+                        rtdb.getReference("users").child(request.passengerUid).child("trustedDeviceId")
+                    ).value?.toString().orEmpty().trim()
+                }.getOrDefault("")
+            } else {
+                ""
+            }
+            require(
+                !SawariAntiFraudGuard.isSelfBookingAttempt(
+                    passengerUid = request.passengerUid,
+                    passengerPhone = request.passengerPhone,
+                    passengerDeviceId = passengerDeviceId,
+                    captainUid = captain.userId,
+                    captainPhone = captain.phone,
+                    captainDeviceId = captain.trustedDeviceId
+                )
+            ) {
+                "Self-booking from your own account or device is not allowed."
             }
             val reqRef = rtdb.getReference("dispatch_requests").child(request.id)
             suspendCancellableCoroutine { cont ->
@@ -2129,12 +2812,17 @@ class SawariRepository(
         waitingChargePerMin: Long = ride.waitingChargeRatePerMin
     ): Result<OtpRideStartOutcome> {
         return try {
-            val liveRideSnap = fetchSnapshotOnce(rtdb.getReference("rides").child(ride.id))
+            val rideRef = rtdb.getReference("rides").child(ride.id)
+            val liveRideSnap = fetchSnapshotOnce(rideRef)
             val liveRide = liveRideSnap.toSawariRide() ?: ride
 
             val expectedOtp = liveRide.rideOtp.trim().ifBlank { ride.rideOtp.trim() }
             require(validateFourDigitPickupOtp(expectedOtp, enteredOtp)) {
                 "Invalid OTP"
+            }
+
+            if (liveRide.status == RideStatus.CANCELLED.wireValue) {
+                return Result.failure(IllegalStateException("This ride was cancelled and cannot be started."))
             }
 
             // Idempotency guard: never double-deduct wallet if ride was already started
@@ -2152,7 +2840,46 @@ class SawariRepository(
                 )
             }
 
+            // Atomically lock transition ACCEPTED -> ONGOING via RTDB transaction so concurrent calls
+            // can NEVER deduct the passenger's wallet twice.
             val nowMillis = System.currentTimeMillis()
+            val lockCommitted: Boolean = withTimeout(12_000L) {
+                suspendCancellableCoroutine { cont ->
+                    rideRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val st = currentData.child("status").getValue(String::class.java).orEmpty()
+                            if (st != RideStatus.ACCEPTED.wireValue) {
+                                return Transaction.abort()
+                            }
+                            currentData.child("status").value = RideStatus.ONGOING.wireValue
+                            currentData.child("rideStartedAt").value = nowMillis
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                else -> cont.resume(committed)
+                            }
+                        }
+                    })
+                }
+            }
+            if (!lockCommitted) {
+                val refreshed = fetchSnapshotOnce(rideRef).toSawariRide() ?: liveRide
+                if (refreshed.status == RideStatus.CANCELLED.wireValue) {
+                    return Result.failure(IllegalStateException("This ride was cancelled and cannot be started."))
+                }
+                return Result.success(
+                    OtpRideStartOutcome(
+                        waitingChargeInr = refreshed.waitingChargeInr,
+                        walletDeductedInr = 0L,
+                        cashToPayInr = refreshed.effectiveCashToPayInr
+                    )
+                )
+            }
             val lockedWaitingCharge = if (liveRide.arrivedAtPickupAt > 0L && liveRide.waitingChargeInr == 0L) {
                 liveRide.calculateLiveWaitingCharge(
                     nowMillis = nowMillis,
@@ -2169,9 +2896,13 @@ class SawariRepository(
             val wantsDeferredWallet = (liveRide.useWallet || liveRide.walletPaidAmount > 0L) &&
                 !liveRide.walletDeducted &&
                 liveRide.passengerUid.isNotBlank()
+            var liveMainBalance = 0L
+            var liveBonusBalance = 0L
             val liveUsableBalance = if (wantsDeferredWallet) {
                 val userSnap = fetchSnapshotOnce(rtdb.getReference("users").child(liveRide.passengerUid))
-                userSnap.lng("walletBalance", 0L).coerceAtLeast(0L)
+                liveMainBalance = userSnap.lng("walletBalance", 0L).coerceAtLeast(0L)
+                liveBonusBalance = userSnap.lng("bonusWalletBalance", 0L).coerceAtLeast(0L)
+                liveMainBalance + liveBonusBalance
             } else {
                 0L
             }
@@ -2203,15 +2934,36 @@ class SawariRepository(
                 } else {
                     ""
                 }
-                startUpdates["users/${liveRide.passengerUid}/walletBalance"] =
-                    ServerValue.increment(-walletPlan.walletPaidAmountInr)
+                val walletSplit = calculateBonusAndMainWalletDeduction(
+                    amountToDeductInr = walletPlan.walletPaidAmountInr,
+                    bonusWalletBalanceInr = liveBonusBalance,
+                    mainWalletBalanceInr = liveMainBalance
+                )
+                if (walletSplit.bonusDeductedInr > 0L) {
+                    startUpdates["users/${liveRide.passengerUid}/bonusWalletBalance"] =
+                        ServerValue.increment(-walletSplit.bonusDeductedInr)
+                }
+                if (walletSplit.mainDeductedInr > 0L) {
+                    startUpdates["users/${liveRide.passengerUid}/walletBalance"] =
+                        ServerValue.increment(-walletSplit.mainDeductedInr)
+                }
+                val sourceSummary = when {
+                    walletSplit.bonusDeductedInr > 0L && walletSplit.mainDeductedInr > 0L ->
+                        "Bonus Wallet ₹${walletSplit.bonusDeductedInr} + Main Wallet ₹${walletSplit.mainDeductedInr}"
+                    walletSplit.bonusDeductedInr > 0L ->
+                        "Bonus Wallet ₹${walletSplit.bonusDeductedInr}"
+                    else ->
+                        "Main Wallet ₹${walletSplit.mainDeductedInr}"
+                }
                 startUpdates["users/${liveRide.passengerUid}/updatedAt"] = ServerValue.TIMESTAMP
                 startUpdates["users/${liveRide.passengerUid}/walletTransactions/ride_${ride.id}"] = mapOf(
                     "type" to "RIDE_BOOKING_PAYMENT",
                     "title" to "Ride Payment",
                     "direction" to "DEBIT",
                     "amount" to walletPlan.walletPaidAmountInr,
-                    "description" to "Wallet fare deducted on OTP start$feeNote • ${liveRide.pickupAddress} -> ${liveRide.dropAddress}",
+                    "bonusAmountUsed" to walletSplit.bonusDeductedInr,
+                    "mainAmountUsed" to walletSplit.mainDeductedInr,
+                    "description" to "$sourceSummary deducted on OTP start$feeNote • ${liveRide.pickupAddress} -> ${liveRide.dropAddress}",
                     "referenceId" to ride.id,
                     "createdAt" to ServerValue.TIMESTAMP
                 )
@@ -2293,29 +3045,50 @@ class SawariRepository(
     ): Result<RideCompletionOutcome> {
         return try {
             require(rideId.isNotBlank()) { "Ride ID missing." }
-            require(amountInr > 0L) { "Online payment amount must be greater than ₹0." }
             val cleanPaymentId = razorpayPaymentId.trim()
             require(cleanPaymentId.isNotBlank()) { "Missing Razorpay Payment ID." }
             val paymentKey = Sawari.com.payment.SawariRazorpayHelper.sanitizePaymentKey(cleanPaymentId)
             require(paymentKey.isNotBlank()) { "Invalid Razorpay Payment ID." }
 
-            // Replay-protection guard
-            val existingPaymentSnap = fetchSnapshotOnce(rtdb.getReference("razorpayPayments").child(paymentKey))
-            require(!existingPaymentSnap.exists()) {
-                "Payment $cleanPaymentId has already been applied."
-            }
-
             val rideSnap = fetchSnapshotOnce(rtdb.getReference("rides").child(rideId))
             val ride = rideSnap.toSawariRide()
                 ?: return Result.failure(IllegalStateException("Ride not found."))
-            require(ride.status != RideStatus.COMPLETED.wireValue) {
-                "This ride is already completed."
+            require(SawariAntiFraudGuard.canTransitionRideToCompleted(ride.status)) {
+                "Online payment can only be applied to an active started ride."
             }
             if (ride.passengerUid.isNotBlank() && user.userId.isNotBlank()) {
                 require(ride.passengerUid == user.userId) {
                     "Only the passenger who booked this ride can pay online."
                 }
             }
+            SawariAntiFraudGuard.validateOnlineRidePaymentAmount(
+                amountInr = amountInr,
+                remainingDueInr = ride.effectiveCashToPayInr
+            )?.let { err ->
+                throw IllegalArgumentException(err)
+            }
+
+            // Atomic replay-protection lock via RTDB transaction
+            claimUniqueKeyAtomically(
+                ref = rtdb.getReference("razorpayPayments").child(paymentKey),
+                payload = mapOf(
+                    "paymentId" to cleanPaymentId,
+                    "orderId" to razorpayOrderId.trim(),
+                    "role" to "USER",
+                    "uid" to user.userId,
+                    "name" to user.name.take(80),
+                    "phone" to user.phone.take(20),
+                    "purpose" to "RIDE_ONLINE_PAYMENT",
+                    "rideId" to rideId,
+                    "captainUid" to ride.captainUid,
+                    "amountInr" to amountInr,
+                    "gateway" to "RAZORPAY",
+                    "verificationMode" to verificationMode,
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                ),
+                alreadyExistsMessage = "Payment $cleanPaymentId has already been applied."
+            )
 
             val newOnlinePaid = ride.onlinePaidAmount + amountInr
             val remainingCashDue = (ride.effectiveCashToPayInr - amountInr).coerceAtLeast(0L)
@@ -2323,22 +3096,6 @@ class SawariRepository(
             withTimeout(15_000L) {
                 rootRef.updateChildren(
                     mapOf(
-                        "razorpayPayments/$paymentKey" to mapOf(
-                            "paymentId" to cleanPaymentId,
-                            "orderId" to razorpayOrderId.trim(),
-                            "role" to "USER",
-                            "uid" to user.userId,
-                            "name" to user.name.take(80),
-                            "phone" to user.phone.take(20),
-                            "purpose" to "RIDE_ONLINE_PAYMENT",
-                            "rideId" to rideId,
-                            "captainUid" to ride.captainUid,
-                            "amountInr" to amountInr,
-                            "gateway" to "RAZORPAY",
-                            "verificationMode" to verificationMode,
-                            "status" to "captured",
-                            "createdAt" to ServerValue.TIMESTAMP
-                        ),
                         "rides/$rideId/onlinePaidAmount" to newOnlinePaid,
                         "rides/$rideId/onlinePaymentId" to cleanPaymentId,
                         "rides/$rideId/onlinePaymentGateway" to "RAZORPAY",
@@ -2366,7 +3123,6 @@ class SawariRepository(
     ): Result<RideCompletionOutcome> {
         return try {
             require(rideId.isNotBlank()) { "Ride ID missing." }
-            require(amountInr > 0L) { "Online QR payment amount must be greater than ₹0." }
 
             val rideSnap = fetchSnapshotOnce(rtdb.getReference("rides").child(rideId))
             val ride = rideSnap.toSawariRide()
@@ -2374,30 +3130,44 @@ class SawariRepository(
             if (ride.status == RideStatus.COMPLETED.wireValue) {
                 return completeRide(rideId)
             }
+            require(SawariAntiFraudGuard.canTransitionRideToCompleted(ride.status)) {
+                "QR payment can only be confirmed on an active started ride."
+            }
+            SawariAntiFraudGuard.validateOnlineRidePaymentAmount(
+                amountInr = amountInr,
+                remainingDueInr = ride.effectiveCashToPayInr
+            )?.let { err ->
+                throw IllegalArgumentException(err)
+            }
 
-            val nowMillis = System.currentTimeMillis()
-            val qrPaymentId = "sawari_qr_${rideId.takeLast(8)}_$nowMillis"
+            val qrPaymentId = "sawari_qr_ride_$rideId"
+            // Atomic lock prevents duplicate QR payment confirmation on the same ride
+            claimUniqueKeyAtomically(
+                ref = rtdb.getReference("razorpayPayments").child(qrPaymentId),
+                payload = mapOf(
+                    "paymentId" to qrPaymentId,
+                    "role" to "USER",
+                    "uid" to ride.passengerUid,
+                    "name" to ride.passengerName.take(80),
+                    "phone" to ride.passengerPhone.take(20),
+                    "purpose" to "RIDE_QR_ONLINE_PAYMENT",
+                    "rideId" to rideId,
+                    "captainUid" to ride.captainUid,
+                    "amountInr" to amountInr,
+                    "gateway" to "SAWARI_QR",
+                    "verificationMode" to "CAPTAIN_QR_CONFIRMED",
+                    "status" to "captured",
+                    "createdAt" to ServerValue.TIMESTAMP
+                ),
+                alreadyExistsMessage = "QR online payment for this ride was already recorded."
+            )
+
             val newOnlinePaid = ride.onlinePaidAmount + amountInr
             val remainingCashDue = (ride.effectiveCashToPayInr - amountInr).coerceAtLeast(0L)
 
             withTimeout(15_000L) {
                 rootRef.updateChildren(
                     mapOf(
-                        "razorpayPayments/$qrPaymentId" to mapOf(
-                            "paymentId" to qrPaymentId,
-                            "role" to "USER",
-                            "uid" to ride.passengerUid,
-                            "name" to ride.passengerName.take(80),
-                            "phone" to ride.passengerPhone.take(20),
-                            "purpose" to "RIDE_QR_ONLINE_PAYMENT",
-                            "rideId" to rideId,
-                            "captainUid" to ride.captainUid,
-                            "amountInr" to amountInr,
-                            "gateway" to "SAWARI_QR",
-                            "verificationMode" to "CAPTAIN_QR_CONFIRMED",
-                            "status" to "captured",
-                            "createdAt" to ServerValue.TIMESTAMP
-                        ),
                         "rides/$rideId/onlinePaidAmount" to newOnlinePaid,
                         "rides/$rideId/onlinePaymentId" to qrPaymentId,
                         "rides/$rideId/onlinePaymentGateway" to "SAWARI_QR",
@@ -2421,29 +3191,92 @@ class SawariRepository(
         emergencyReason: String = ""
     ): Result<RideCompletionOutcome> {
         return try {
-            val rideSnap = fetchSnapshotOnce(rtdb.getReference("rides").child(rideId))
-            val ride = rideSnap.toSawariRide()
+            val rideRef = rtdb.getReference("rides").child(rideId)
+            val preSnap = fetchSnapshotOnce(rideRef)
+            val preRide = preSnap.toSawariRide()
                 ?: return Result.failure(IllegalStateException("Ride not found."))
 
-            // Idempotency guard so promo wallet, user wallet settlement & challenge counts are never double-credited
-            if (ride.status == RideStatus.COMPLETED.wireValue) {
+            // Fast-path idempotency return if already completed
+            if (preRide.status == RideStatus.COMPLETED.wireValue) {
                 return Result.success(
                     RideCompletionOutcome(
-                        ride = ride,
-                        promoCreditedInr = ride.discountInr,
-                        walletCreditedInr = ride.captainOnlineCreditInr.takeIf { it > 0L } ?: ride.walletPaidAmount,
-                        cashToCollectInr = ride.effectiveCashToPayInr,
-                        platformFeeAdjustedInr = ride.captainCashDebitInr,
-                        sawariRetainedInr = ride.sawariCommissionInr.takeIf { it > 0L } ?: ride.platformFeeInr,
-                        captainEarningInr = ride.effectiveCaptainEarningInr,
-                        captainNetRideEarningInr = ride.netSettledCaptainEarningInr,
-                        isOnlineSettled = ride.isOnlinePaidRide,
-                        paymentMethodLabel = ride.paymentMethodDisplayLabel,
-                        emergencyEnded = ride.emergencyEnded
+                        ride = preRide,
+                        promoCreditedInr = preRide.discountInr,
+                        walletCreditedInr = preRide.captainOnlineCreditInr.takeIf { it > 0L } ?: preRide.walletPaidAmount,
+                        cashToCollectInr = preRide.effectiveCashToPayInr,
+                        platformFeeAdjustedInr = preRide.captainCashDebitInr,
+                        sawariRetainedInr = preRide.sawariCommissionInr.takeIf { it > 0L } ?: preRide.platformFeeInr,
+                        captainEarningInr = preRide.effectiveCaptainEarningInr,
+                        captainNetRideEarningInr = preRide.netSettledCaptainEarningInr,
+                        isOnlineSettled = preRide.isOnlinePaidRide,
+                        paymentMethodLabel = preRide.paymentMethodDisplayLabel,
+                        emergencyEnded = preRide.emergencyEnded
                     )
                 )
             }
 
+            require(SawariAntiFraudGuard.canTransitionRideToCompleted(preRide.status)) {
+                "Ride cannot be completed before OTP verification or after cancellation."
+            }
+
+            // Atomic settlement lock via RTDB transaction: guarantees ONLY ONE caller can ever transition
+            // ONGOING/REACHED_DROP/AWAITING_PAYMENT -> COMPLETED and trigger wallet/bonus/referral payouts!
+            var alreadyCompletedByConcurrentCall = false
+            val committedRideSnap: DataSnapshot? = withTimeout(12_000L) {
+                suspendCancellableCoroutine { cont ->
+                    rideRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val st = currentData.child("status").getValue(String::class.java).orEmpty()
+                            val settledAt = (currentData.child("walletSettledAt").value as? Number)?.toLong() ?: 0L
+                            if (st == RideStatus.COMPLETED.wireValue || settledAt > 0L) {
+                                alreadyCompletedByConcurrentCall = true
+                                return Transaction.abort()
+                            }
+                            if (!SawariAntiFraudGuard.canTransitionRideToCompleted(st)) {
+                                return Transaction.abort()
+                            }
+                            currentData.child("status").value = RideStatus.COMPLETED.wireValue
+                            currentData.child("walletSettledAt").value = ServerValue.TIMESTAMP
+                            currentData.child("completedAt").value = ServerValue.TIMESTAMP
+                            currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resume(null)
+                                else -> cont.resume(snapshot)
+                            }
+                        }
+                    })
+                }
+            }
+            if (committedRideSnap == null) {
+                val refreshed = fetchSnapshotOnce(rideRef).toSawariRide() ?: preRide
+                if (alreadyCompletedByConcurrentCall || refreshed.status == RideStatus.COMPLETED.wireValue) {
+                    return Result.success(
+                        RideCompletionOutcome(
+                            ride = refreshed,
+                            promoCreditedInr = refreshed.discountInr,
+                            walletCreditedInr = refreshed.captainOnlineCreditInr.takeIf { it > 0L } ?: refreshed.walletPaidAmount,
+                            cashToCollectInr = refreshed.effectiveCashToPayInr,
+                            platformFeeAdjustedInr = refreshed.captainCashDebitInr,
+                            sawariRetainedInr = refreshed.sawariCommissionInr.takeIf { it > 0L } ?: refreshed.platformFeeInr,
+                            captainEarningInr = refreshed.effectiveCaptainEarningInr,
+                            captainNetRideEarningInr = refreshed.netSettledCaptainEarningInr,
+                            isOnlineSettled = refreshed.isOnlinePaidRide,
+                            paymentMethodLabel = refreshed.paymentMethodDisplayLabel,
+                            emergencyEnded = refreshed.emergencyEnded
+                        )
+                    )
+                }
+                return Result.failure(IllegalStateException("Ride state changed before completion could be settled."))
+            }
+
+            val ride = committedRideSnap.toSawariRide() ?: preRide
             val nowMillis = System.currentTimeMillis()
             val cleanEmergencyReason = emergencyReason.trim().ifBlank { "Captain initiated emergency early trip end" }.take(240)
             val resolvedPaymentMethod = when {
@@ -2456,7 +3289,7 @@ class SawariRepository(
             val updates = mutableMapOf<String, Any?>(
                 "rides/$rideId/status" to RideStatus.COMPLETED.wireValue,
                 "rides/$rideId/paymentMethod" to resolvedPaymentMethod,
-                "rides/$rideId/completedAt" to ServerValue.TIMESTAMP,
+                "rides/$rideId/captainSelfieBase64" to "",
                 "rides/$rideId/updatedAt" to ServerValue.TIMESTAMP
             )
             if (ride.passengerUid.isNotBlank()) {
@@ -2623,6 +3456,19 @@ class SawariRepository(
                 // 2. Auto Off-Duty Check + Automated Ride Challenge Progress
                 val capSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(captainUid))
                 val cap = capSnap.toSawariCaptain()
+                val passengerSnapForFraud = if (ride.passengerUid.isNotBlank()) {
+                    runCatching { fetchSnapshotOnce(rtdb.getReference("users").child(ride.passengerUid)) }.getOrNull()
+                } else null
+                val passengerDeviceForFraud = passengerSnapForFraud?.str("trustedDeviceId").orEmpty()
+                val rideEligibleForIncentives = SawariAntiFraudGuard.isRideEligibleForIncentives(
+                    passengerUid = ride.passengerUid,
+                    passengerPhone = ride.passengerPhone,
+                    passengerDeviceId = passengerDeviceForFraud,
+                    captainUid = captainUid,
+                    captainPhone = cap?.phone ?: ride.captainPhone,
+                    captainDeviceId = cap?.trustedDeviceId.orEmpty(),
+                    totalRideFareInr = ride.totalRideFareInr
+                )
                 if (cap != null) {
                     projectedCaptainWalletBalance = cap.promoWalletBalance + settlement.captainNetWalletDeltaInr
                     if (cap.onlineActive && shouldAutoOffDutyAfterSettlement(projectedCaptainWalletBalance, maxNegativeLimitInr)) {
@@ -2643,7 +3489,7 @@ class SawariRepository(
                     var runningPassExpiry = maxOf(nowMillis, cap.dutyPassExpiresAt)
                     val progressNotes = mutableListOf<String>()
 
-                    if (joinedNode.exists() && joinedNode.childrenCount > 0L) {
+                    if (rideEligibleForIncentives && joinedNode.exists() && joinedNode.childrenCount > 0L) {
                         joinedNode.children.forEach { child ->
                             val cid = child.str("challengeId", child.key.orEmpty()).ifBlank { child.key.orEmpty() }
                             if (cid.isBlank()) return@forEach
@@ -2744,6 +3590,111 @@ class SawariRepository(
                             }
                         }
                     }
+
+                    // 2b. Captain 1st Completed Ride Referral Settlement (15-Day Pending -> Success or Failed)
+                    if (rideEligibleForIncentives && !cap.hasCompletedFirstRide) {
+                        updates["captains/$captainUid/hasCompletedFirstRide"] = true
+                        updates["captains/$captainUid/updatedAt"] = ServerValue.TIMESTAMP
+                    }
+                    if (rideEligibleForIncentives && !cap.referralBonusRewarded) {
+                        val kycRefUid = if (cap.referredByCaptainUid.isBlank()) {
+                            runCatching {
+                                fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(captainUid))
+                                    .str("referredByCaptainUid")
+                            }.getOrDefault("")
+                        } else {
+                            ""
+                        }
+                        val referrerCaptainUid = cap.referredByCaptainUid.ifBlank { kycRefUid }.trim()
+                        if (referrerCaptainUid.isNotBlank() && referrerCaptainUid != captainUid) {
+                            val existingRefRec = runCatching {
+                                fetchSnapshotOnce(
+                                    rtdb.getReference("referrals")
+                                        .child("captains")
+                                        .child(referrerCaptainUid)
+                                        .child(captainUid)
+                                ).toReferralRecord()
+                            }.getOrNull()
+                            val alreadySettled = existingRefRec?.isRewarded == true || existingRefRec?.isExplicitlyFailed == true
+                            updates["captains/$captainUid/referredByCaptainUid"] = referrerCaptainUid
+                            updates["captains/$captainUid/referralBonusRewarded"] = true
+                            updates["captains/$captainUid/updatedAt"] = ServerValue.TIMESTAMP
+
+                            if (!alreadySettled) {
+                                val refCreatedAt = existingRefRec?.createdAt?.takeIf { it > 0L }
+                                    ?: cap.createdAt.takeIf { it > 0L }
+                                    ?: nowMillis
+                                val refExpiresAt = existingRefRec?.effectiveExpiresAt?.takeIf { it > 0L }
+                                    ?: (refCreatedAt + REFERRAL_EXPIRY_WINDOW_MS)
+                                val within15Days = isReferralEligibleForFirstRideBonus(
+                                    referralCreatedAt = refCreatedAt,
+                                    referralExpiresAt = refExpiresAt,
+                                    nowMillis = nowMillis
+                                )
+
+                                if (within15Days) {
+                                    val refSettingsSnap = runCatching {
+                                        fetchSnapshotOnce(rtdb.getReference("appConfig").child("referralSettings"))
+                                    }.getOrNull()
+                                    val captainRefEnabled = isCaptainReferralEnabled(refSettingsSnap)
+                                    val captainRefBonus = captainRewardAmountInr(refSettingsSnap)
+                                    if (captainRefEnabled && captainRefBonus > 0L) {
+                                        updates["captains/$referrerCaptainUid/bonusWalletBalance"] =
+                                            ServerValue.increment(captainRefBonus)
+                                        updates["captains/$referrerCaptainUid/updatedAt"] = ServerValue.TIMESTAMP
+                                        updates["captains/$referrerCaptainUid/promoTransactions/ref_$captainUid"] = mapOf(
+                                            "type" to "REFERRAL_BONUS",
+                                            "walletType" to "BONUS_WALLET",
+                                            "title" to "Referral Bonus",
+                                            "direction" to "CREDIT",
+                                            "amount" to captainRefBonus,
+                                            "description" to "Bonus Wallet (Duty Pass Only • Non-Withdrawable): Referred Captain ${cap.name.ifBlank { captainUid }} completed 1st ride within 15 days!",
+                                            "referenceId" to rideId,
+                                            "status" to "completed",
+                                            "createdAt" to ServerValue.TIMESTAMP
+                                        )
+                                        updates["referrals/captains/$referrerCaptainUid/$captainUid"] = mapOf(
+                                            "referrerUid" to referrerCaptainUid,
+                                            "referredUid" to captainUid,
+                                            "referredName" to cap.name.take(80),
+                                            "referredPhone" to cap.phone.ifBlank { captainUid },
+                                            "role" to REFERRAL_ROLE_CAPTAIN,
+                                            "status" to REFERRAL_STATUS_REWARDED,
+                                            "rewardAmountInr" to captainRefBonus,
+                                            "rewardHours" to 0L,
+                                            "createdAt" to refCreatedAt,
+                                            "expiresAt" to refExpiresAt,
+                                            "rewardedAt" to ServerValue.TIMESTAMP,
+                                            "failedAt" to 0L,
+                                            "failedReason" to ""
+                                        )
+                                        updates["pushNotifications/captains/$referrerCaptainUid/ref_reward_$captainUid"] = buildPushEventMap(
+                                            type = "referral_reward",
+                                            title = "₹$captainRefBonus Referral Bonus Credited!",
+                                            body = "Captain ${cap.name.ifBlank { captainUid }} completed their 1st ride within 15 days. ₹$captainRefBonus added to your Bonus Wallet!",
+                                            channelId = Sawari.com.model.NOTIFICATION_CHANNEL_GENERAL
+                                        )
+                                    }
+                                } else {
+                                    updates["referrals/captains/$referrerCaptainUid/$captainUid"] = mapOf(
+                                        "referrerUid" to referrerCaptainUid,
+                                        "referredUid" to captainUid,
+                                        "referredName" to cap.name.take(80),
+                                        "referredPhone" to cap.phone.ifBlank { captainUid },
+                                        "role" to REFERRAL_ROLE_CAPTAIN,
+                                        "status" to REFERRAL_STATUS_FAILED,
+                                        "rewardAmountInr" to 0L,
+                                        "rewardHours" to 0L,
+                                        "createdAt" to refCreatedAt,
+                                        "expiresAt" to refExpiresAt,
+                                        "rewardedAt" to 0L,
+                                        "failedAt" to ServerValue.TIMESTAMP,
+                                        "failedReason" to "15-day window expired before 1st completed ride"
+                                    )
+                                }
+                            }
+                        }
+                    }
                 }
             }
 
@@ -2754,7 +3705,22 @@ class SawariRepository(
                     fetchSnapshotOnce(rtdb.getReference("users").child(passengerUid))
                 }.getOrNull()
                 val passenger = userSnap?.toSawariUser()
-                if (passenger != null && !passenger.hasCompletedFirstRide) {
+                val captainDeviceForPassengerCheck = if (captainUid.isNotBlank()) {
+                    runCatching {
+                        fetchSnapshotOnce(rtdb.getReference("captains").child(captainUid).child("trustedDeviceId"))
+                            .value?.toString().orEmpty().trim()
+                    }.getOrDefault("")
+                } else ""
+                val passengerRideGenuine = passenger != null && SawariAntiFraudGuard.isRideEligibleForIncentives(
+                    passengerUid = passengerUid,
+                    passengerPhone = passenger.phone,
+                    passengerDeviceId = passenger.trustedDeviceId,
+                    captainUid = captainUid,
+                    captainPhone = ride.captainPhone,
+                    captainDeviceId = captainDeviceForPassengerCheck,
+                    totalRideFareInr = ride.totalRideFareInr
+                )
+                if (passenger != null && passengerRideGenuine && !passenger.hasCompletedFirstRide) {
                     updates["users/$passengerUid/hasCompletedFirstRide"] = true
                     updates["users/$passengerUid/updatedAt"] = ServerValue.TIMESTAMP
 
@@ -2786,44 +3752,88 @@ class SawariRepository(
                         }
                     }
 
-                    // Credit referring user on referred friend's 1st completed ride (only if Passenger Refer & Earn is ON)
+                    // Credit referring user on referred friend's 1st completed ride ONLY within 15 days
                     if (passenger.referredByUid.isNotBlank() && !passenger.referralBonusRewarded) {
-                        val refSnap = runCatching {
-                            fetchSnapshotOnce(rtdb.getReference("appConfig").child("referralSettings"))
+                        val existingUserRef = runCatching {
+                            fetchSnapshotOnce(
+                                rtdb.getReference("referrals")
+                                    .child("users")
+                                    .child(passenger.referredByUid)
+                                    .child(passengerUid)
+                            ).toReferralRecord()
                         }.getOrNull()
-                        val passengerRefEnabled = isPassengerReferralEnabled(refSnap)
-                        val refBonus = passengerRewardAmountInr(refSnap)
-                        if (passengerRefEnabled && refBonus > 0L) {
-                            updates["users/$passengerUid/referralBonusRewarded"] = true
-                            updates["users/${passenger.referredByUid}/walletBalance"] = ServerValue.increment(refBonus)
-                            updates["users/${passenger.referredByUid}/updatedAt"] = ServerValue.TIMESTAMP
-                            updates["users/${passenger.referredByUid}/walletTransactions/ref_$passengerUid"] = mapOf(
-                                "type" to "REFERRAL_BONUS",
-                                "title" to "Referral Bonus",
-                                "direction" to "CREDIT",
-                                "amount" to refBonus,
-                                "description" to "Friend ${passenger.name.ifBlank { passengerUid }} completed their 1st ride!",
-                                "referenceId" to rideId,
-                                "createdAt" to ServerValue.TIMESTAMP
-                            )
-                            updates["referrals/users/${passenger.referredByUid}/$passengerUid"] = mapOf(
-                                "referrerUid" to passenger.referredByUid,
-                                "referredUid" to passengerUid,
-                                "referredName" to passenger.name.take(80),
-                                "referredPhone" to passenger.phone.ifBlank { passengerUid },
-                                "role" to REFERRAL_ROLE_USER,
-                                "status" to REFERRAL_STATUS_REWARDED,
-                                "rewardAmountInr" to refBonus,
-                                "rewardHours" to 0L,
-                                "createdAt" to (passenger.createdAt.takeIf { it > 0L } ?: nowMillis),
-                                "rewardedAt" to ServerValue.TIMESTAMP
-                            )
-                            updates["pushNotifications/users/${passenger.referredByUid}/ref_reward_$passengerUid"] = buildPushEventMap(
-                                type = "referral_reward",
-                                title = "₹$refBonus Referral Bonus Credited!",
-                                body = "${passenger.name.ifBlank { "Your friend" }} completed their 1st Sawari ride. ₹$refBonus added to your Sawari Wallet!",
-                                channelId = Sawari.com.model.NOTIFICATION_CHANNEL_GENERAL
-                            )
+                        val alreadySettled = existingUserRef?.isRewarded == true || existingUserRef?.isExplicitlyFailed == true
+                        val refCreatedAt = existingUserRef?.createdAt?.takeIf { it > 0L }
+                            ?: passenger.createdAt.takeIf { it > 0L }
+                            ?: nowMillis
+                        val refExpiresAt = existingUserRef?.effectiveExpiresAt?.takeIf { it > 0L }
+                            ?: (refCreatedAt + REFERRAL_EXPIRY_WINDOW_MS)
+                        val within15Days = isReferralEligibleForFirstRideBonus(
+                            referralCreatedAt = refCreatedAt,
+                            referralExpiresAt = refExpiresAt,
+                            nowMillis = nowMillis
+                        )
+                        updates["users/$passengerUid/referralBonusRewarded"] = true
+
+                        if (!alreadySettled) {
+                            if (within15Days) {
+                                val refSnap = runCatching {
+                                    fetchSnapshotOnce(rtdb.getReference("appConfig").child("referralSettings"))
+                                }.getOrNull()
+                                val passengerRefEnabled = isPassengerReferralEnabled(refSnap)
+                                val refBonus = passengerRewardAmountInr(refSnap)
+                                if (passengerRefEnabled && refBonus > 0L) {
+                                    updates["users/${passenger.referredByUid}/bonusWalletBalance"] = ServerValue.increment(refBonus)
+                                    updates["users/${passenger.referredByUid}/updatedAt"] = ServerValue.TIMESTAMP
+                                    updates["users/${passenger.referredByUid}/walletTransactions/ref_$passengerUid"] = mapOf(
+                                        "type" to "REFERRAL_BONUS",
+                                        "walletType" to "BONUS_WALLET",
+                                        "title" to "Referral Bonus",
+                                        "direction" to "CREDIT",
+                                        "amount" to refBonus,
+                                        "description" to "Bonus Wallet (Ride Booking Only • Non-Withdrawable): Friend ${passenger.name.ifBlank { passengerUid }} completed 1st ride within 15 days!",
+                                        "referenceId" to rideId,
+                                        "createdAt" to ServerValue.TIMESTAMP
+                                    )
+                                    updates["referrals/users/${passenger.referredByUid}/$passengerUid"] = mapOf(
+                                        "referrerUid" to passenger.referredByUid,
+                                        "referredUid" to passengerUid,
+                                        "referredName" to passenger.name.take(80),
+                                        "referredPhone" to passenger.phone.ifBlank { passengerUid },
+                                        "role" to REFERRAL_ROLE_USER,
+                                        "status" to REFERRAL_STATUS_REWARDED,
+                                        "rewardAmountInr" to refBonus,
+                                        "rewardHours" to 0L,
+                                        "createdAt" to refCreatedAt,
+                                        "expiresAt" to refExpiresAt,
+                                        "rewardedAt" to ServerValue.TIMESTAMP,
+                                        "failedAt" to 0L,
+                                        "failedReason" to ""
+                                    )
+                                    updates["pushNotifications/users/${passenger.referredByUid}/ref_reward_$passengerUid"] = buildPushEventMap(
+                                        type = "referral_reward",
+                                        title = "₹$refBonus Referral Bonus Credited!",
+                                        body = "${passenger.name.ifBlank { "Your friend" }} completed their 1st Sawari ride within 15 days. ₹$refBonus added to your Bonus Wallet!",
+                                        channelId = Sawari.com.model.NOTIFICATION_CHANNEL_GENERAL
+                                    )
+                                }
+                            } else {
+                                updates["referrals/users/${passenger.referredByUid}/$passengerUid"] = mapOf(
+                                    "referrerUid" to passenger.referredByUid,
+                                    "referredUid" to passengerUid,
+                                    "referredName" to passenger.name.take(80),
+                                    "referredPhone" to passenger.phone.ifBlank { passengerUid },
+                                    "role" to REFERRAL_ROLE_USER,
+                                    "status" to REFERRAL_STATUS_FAILED,
+                                    "rewardAmountInr" to 0L,
+                                    "rewardHours" to 0L,
+                                    "createdAt" to refCreatedAt,
+                                    "expiresAt" to refExpiresAt,
+                                    "rewardedAt" to 0L,
+                                    "failedAt" to ServerValue.TIMESTAMP,
+                                    "failedReason" to "15-day window expired before 1st completed ride"
+                                )
+                            }
                         }
                     }
                 }
@@ -2905,27 +3915,58 @@ class SawariRepository(
             val cleanReason = reason.trim().ifBlank { "Ride cancelled" }.take(180)
             val nowMillis = System.currentTimeMillis()
 
-            val rideSnap = fetchSnapshotOnce(rtdb.getReference("rides").child(rideId))
-            val ride = rideSnap.toSawariRide()
+            val rideRef = rtdb.getReference("rides").child(rideId)
+            val rideSnap = fetchSnapshotOnce(rideRef)
+            val preRide = rideSnap.toSawariRide()
                 ?: return Result.failure(IllegalStateException("Ride not found."))
 
-            if (ride.status == RideStatus.ONGOING.wireValue ||
-                ride.status == RideStatus.REACHED_DROP.wireValue ||
-                ride.status == RideStatus.AWAITING_PAYMENT.wireValue ||
-                ride.status == RideStatus.COMPLETED.wireValue
-            ) {
+            if (preRide.status == RideStatus.CANCELLED.wireValue) {
+                return Result.success(null)
+            }
+            if (!SawariAntiFraudGuard.canCancelActiveRide(preRide.status)) {
                 return Result.failure(IllegalStateException("Cannot cancel after ride has started (OTP verified)."))
             }
+
+            // Atomically transition ACCEPTED/SEARCHING -> CANCELLED so double-taps cannot double-refund
+            // or spawn duplicate reassignment requests.
+            val committedCancelSnap: DataSnapshot? = withTimeout(12_000L) {
+                suspendCancellableCoroutine { cont ->
+                    rideRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val st = currentData.child("status").getValue(String::class.java).orEmpty()
+                            if (!SawariAntiFraudGuard.canCancelActiveRide(st)) {
+                                return Transaction.abort()
+                            }
+                            currentData.child("status").value = RideStatus.CANCELLED.wireValue
+                            currentData.child("cancelledBy").value = cleanRole
+                            currentData.child("cancellationReason").value = cleanReason
+                            currentData.child("cancelledAt").value = nowMillis
+                            currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resume(null)
+                                else -> cont.resume(snapshot)
+                            }
+                        }
+                    })
+                }
+            }
+            if (committedCancelSnap == null) {
+                return Result.failure(IllegalStateException("Ride was already started or cancelled."))
+            }
+            val ride = committedCancelSnap.toSawariRide() ?: preRide
 
             val cancelLogId = rtdb.getReference("cancellation_logs").push().key ?: "cancel_$nowMillis"
             val adminLogId = rtdb.getReference("admin_logs").push().key ?: "log_$nowMillis"
 
             val updates = mutableMapOf<String, Any?>(
-                "rides/$rideId/status" to RideStatus.CANCELLED.wireValue,
-                "rides/$rideId/cancelledBy" to cleanRole,
-                "rides/$rideId/cancellationReason" to cleanReason,
-                "rides/$rideId/cancelledAt" to nowMillis,
-                "rides/$rideId/updatedAt" to ServerValue.TIMESTAMP,
+                "rides/$rideId/captainSelfieBase64" to "",
                 "cancellation_logs/$cancelLogId" to mapOf(
                     "rideId" to rideId,
                     "passengerUid" to ride.passengerUid,
@@ -3060,21 +4101,90 @@ class SawariRepository(
                 updates["rides/$rideId/updatedAt"] = ServerValue.TIMESTAMP
             }
             if (safeTip > 0L) {
-                val rideSnap = fetchSnapshotOnce(rtdb.getReference("rides").child(rideId))
-                val existingTip = rideSnap.lng("tipInr", 0L)
-                val captainUid = rideSnap.str("captainUid")
-                val passengerName = rideSnap.str("passengerName").ifBlank { "Passenger" }
-                if (existingTip == 0L && captainUid.isNotBlank()) {
-                    updates["rides/$rideId/tipInr"] = safeTip
+                val rideRef = rtdb.getReference("rides").child(rideId)
+                val rideSnap = fetchSnapshotOnce(rideRef)
+                val ride = rideSnap.toSawariRide()
+                    ?: return Result.failure(IllegalStateException("Ride not found."))
+                require(ride.status == RideStatus.COMPLETED.wireValue) {
+                    "Tips can only be sent for completed rides."
+                }
+                val passengerUid = ride.passengerUid
+                val captainUid = ride.captainUid
+                require(passengerUid.isNotBlank() && captainUid.isNotBlank() && passengerUid != captainUid) {
+                    "Invalid tip recipient."
+                }
+
+                // 1. Atomically claim one-time tip slot on the ride (prevents double-tipping)
+                val tipSlotClaimed = withTimeout(10_000L) {
+                    suspendCancellableCoroutine<Boolean> { cont ->
+                        rideRef.child("tipInr").runTransaction(object : Transaction.Handler {
+                            override fun doTransaction(currentData: MutableData): Transaction.Result {
+                                val existing = (currentData.value as? Number)?.toLong() ?: 0L
+                                if (existing > 0L) return Transaction.abort()
+                                currentData.value = safeTip
+                                return Transaction.success(currentData)
+                            }
+
+                            override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                                if (!cont.isActive) return
+                                if (error != null) cont.resumeWithException(error.toException())
+                                else cont.resume(committed)
+                            }
+                        })
+                    }
+                }
+                if (tipSlotClaimed) {
+                    // 2. Atomically deduct tip from passenger's Main Wallet (Bonus Wallet cannot be converted to Captain cash)
+                    val userBalRef = rtdb.getReference("users").child(passengerUid).child("walletBalance")
+                    val deducted = withTimeout(10_000L) {
+                        suspendCancellableCoroutine<Boolean> { cont ->
+                            userBalRef.runTransaction(object : Transaction.Handler {
+                                override fun doTransaction(currentData: MutableData): Transaction.Result {
+                                    val liveBal = (currentData.value as? Number)?.toDouble() ?: 0.0
+                                    if (liveBal + 1e-6 < safeTip.toDouble()) {
+                                        return Transaction.abort()
+                                    }
+                                    currentData.value = (liveBal - safeTip.toDouble()).coerceAtLeast(0.0)
+                                    return Transaction.success(currentData)
+                                }
+
+                                override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                                    if (!cont.isActive) return
+                                    if (error != null) cont.resumeWithException(error.toException())
+                                    else cont.resume(committed)
+                                }
+                            })
+                        }
+                    }
+                    if (!deducted) {
+                        // Roll back tip slot on ride if passenger lacks Main Wallet balance
+                        runCatching { rideRef.child("tipInr").setValue(0L).await() }
+                        return Result.failure(
+                            IllegalStateException("Insufficient Main Wallet balance to send ₹$safeTip tip. Add money to your wallet first.")
+                        )
+                    }
+
+                    val passengerName = ride.passengerName.ifBlank { "Passenger" }
+                    updates["users/$passengerUid/updatedAt"] = ServerValue.TIMESTAMP
+                    updates["users/$passengerUid/walletTransactions/tip_$rideId"] = mapOf(
+                        "type" to "CAPTAIN_TIP_PAID",
+                        "title" to "Tip Paid to Captain",
+                        "direction" to "DEBIT",
+                        "amount" to safeTip,
+                        "description" to "100% tip sent to ${ride.captainName.ifBlank { "Captain" }} • Ride #${rideId.takeLast(6)}",
+                        "referenceId" to rideId,
+                        "createdAt" to ServerValue.TIMESTAMP
+                    )
                     updates["captains/$captainUid/promoWalletBalance"] = ServerValue.increment(safeTip)
                     updates["captains/$captainUid/updatedAt"] = ServerValue.TIMESTAMP
-                    updates["captainPromoTransactions/$captainUid/tip_$rideId"] = mapOf(
+                    updates["captains/$captainUid/promoTransactions/tip_$rideId"] = mapOf(
                         "type" to "CAPTAIN_TIP",
                         "title" to "Passenger Tip Received",
                         "direction" to "CREDIT",
                         "amount" to safeTip,
                         "description" to "100% passenger tip from $passengerName • Ride #${rideId.takeLast(6)}",
                         "referenceId" to rideId,
+                        "status" to "completed",
                         "createdAt" to ServerValue.TIMESTAMP
                     )
                 }
@@ -3119,9 +4229,10 @@ class SawariRepository(
     // ---- CAPTAIN ON-DUTY SELFIE VERIFICATION LOGS ----
 
     /**
-     * Records an On-Duty live selfie verification attempt in Firebase:
-     * - Matched: stores under captains/{uid}/dutySelfieLogs/{dateKey}/{logId} AND duty_selfie_logs/{logId}
-     * - Failed: stores under duty_selfie_logs/{logId} AND logs ON_DUTY_FACE_VERIFY_FAILED
+     * Records an On-Duty live selfie verification attempt in Firebase WITHOUT duplicating
+     * the heavy Base64 image across two nodes:
+     * - Full Base64 image is stored ONCE under `duty_selfie_logs/{logId}`
+     * - Lightweight metadata index is stored under `captains/{uid}/dutySelfieLogs/{dateKey}/{logId}`
      */
     suspend fun recordOnDutySelfieLog(
         captain: SawariCaptain,
@@ -3136,7 +4247,7 @@ class SawariRepository(
             val dateKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                 .format(java.util.Date(nowMillis))
             val logId = rtdb.getReference("duty_selfie_logs").push().key ?: "selfie_$nowMillis"
-            val payload = mapOf(
+            val fullPayload = mapOf(
                 "captainUid" to captain.userId,
                 "captainName" to captain.name.take(80),
                 "captainPhone" to captain.phone.take(15),
@@ -3149,9 +4260,19 @@ class SawariRepository(
                 "selfieBase64" to selfieBase64,
                 "createdAt" to ServerValue.TIMESTAMP
             )
+            // Lightweight captain index without duplicating Base64 blob
+            val lightweightSummary = mapOf(
+                "logId" to logId,
+                "dateKey" to dateKey,
+                "matched" to matched,
+                "livenessPassed" to livenessPassed,
+                "confidenceScore" to confidenceScore,
+                "failureReason" to failureReason.take(240),
+                "createdAt" to ServerValue.TIMESTAMP
+            )
             val updates = mutableMapOf<String, Any?>(
-                "duty_selfie_logs/$logId" to payload,
-                "captains/${captain.userId}/dutySelfieLogs/$dateKey/$logId" to payload
+                "duty_selfie_logs/$logId" to fullPayload,
+                "captains/${captain.userId}/dutySelfieLogs/$dateKey/$logId" to lightweightSummary
             )
             if (!matched) {
                 val adminLogKey = rtdb.getReference("admin_logs").push().key ?: "log_$nowMillis"
@@ -3181,7 +4302,7 @@ class SawariRepository(
 
     /**
      * Instant one-time Free Trial activation (offerPrice == 0) without UPI payment.
-     * Queues in standby if the Captain already has an active pass; otherwise activates immediately.
+     * Atomically locks `freeTrialUsed` via RTDB transaction so double-taps cannot claim twice.
      */
     suspend fun activateCaptainFreeTrial(
         captain: SawariCaptain,
@@ -3191,18 +4312,46 @@ class SawariRepository(
             require(plan.isActive && plan.offerPrice == 0L) {
                 "Selected plan is not an active Free Trial."
             }
-            val capSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(captain.userId))
+            val capRef = rtdb.getReference("captains").child(captain.userId)
+            var txError: String? = null
+            val capSnap = withTimeout(12_000L) {
+                suspendCancellableCoroutine<DataSnapshot> { cont ->
+                    capRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val kyc = currentData.child("kycStatus").getValue(String::class.java).orEmpty()
+                            if (kyc != KycStatus.APPROVED.wireValue) {
+                                txError = "Captain KYC must be approved first."
+                                return Transaction.abort()
+                            }
+                            if (currentData.child("dutyPassPaused").getValue(Boolean::class.java) == true) {
+                                txError = "Your Duty Pass has been paused by Admin. Please contact Support."
+                                return Transaction.abort()
+                            }
+                            if (currentData.child("freeTrialUsed").getValue(Boolean::class.java) == true) {
+                                txError = "You have already used your one-time Free Trial pass."
+                                return Transaction.abort()
+                            }
+                            currentData.child("freeTrialUsed").value = true
+                            currentData.child("updatedAt").value = ServerValue.TIMESTAMP
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(error: DatabaseError?, committed: Boolean, snapshot: DataSnapshot?) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed || snapshot == null -> cont.resumeWithException(
+                                    IllegalStateException(txError ?: "You have already used your one-time Free Trial pass.")
+                                )
+                                else -> cont.resume(snapshot)
+                            }
+                        }
+                    })
+                }
+            }
             val latest = capSnap.toSawariCaptain()
                 ?: return Result.failure(IllegalStateException("Captain profile not found."))
-            if (latest.kycStatus != KycStatus.APPROVED.wireValue) {
-                return Result.failure(IllegalStateException("Captain KYC must be approved first."))
-            }
-            if (latest.dutyPassPaused) {
-                return Result.failure(IllegalStateException("Your Duty Pass has been paused by Admin. Please contact Support."))
-            }
-            if (latest.freeTrialUsed) {
-                return Result.failure(IllegalStateException("You have already used your one-time Free Trial pass."))
-            }
 
             val nowMillis = System.currentTimeMillis()
             val passKey = rtdb.getReference("duty_passes").push().key ?: "trial_$nowMillis"
@@ -3285,7 +4434,7 @@ class SawariRepository(
 
     /**
      * Submits a Captain's UPI payment proof (12-digit UTR + optional Base64 screenshot)
-     * into dutyPassRequests/{requestId} for Admin verification.
+     * into dutyPassRequests/{requestId} with global duplicate-UTR atomic lock & 1-pending-request guard.
      */
     suspend fun submitDutyPassRequest(
         captain: SawariCaptain,
@@ -3298,8 +4447,32 @@ class SawariRepository(
             require(cleanUtr.length == 12) { "Please enter a valid 12-digit UTR / Transaction ID." }
             require(plan.isActive && plan.activePrice > 0L) { "Selected pass plan is not available for UPI payment." }
 
+            // Enforce 1 pending Duty Pass request per Captain
+            val existingReqs = runCatching {
+                fetchSnapshotOnce(rtdb.getReference("dutyPassRequests"))
+            }.getOrNull()
+            val hasPendingPassReq = existingReqs?.children?.any {
+                it.str("captainUid") == captain.userId && it.str("status").equals("pending", ignoreCase = true)
+            } == true
+            require(!hasPendingPassReq) {
+                "You already have a pending Duty Pass request. Wait for Admin verification first."
+            }
+
             val reqRef = rtdb.getReference("dutyPassRequests").push()
             val requestId = reqRef.key ?: "dpr_${System.currentTimeMillis()}"
+
+            // Atomic global duplicate-UTR lock across top-ups and duty pass requests
+            claimUniqueKeyAtomically(
+                ref = rtdb.getReference("usedUtrNumbers").child(cleanUtr),
+                payload = mapOf(
+                    "requestId" to requestId,
+                    "captainUid" to captain.userId,
+                    "purpose" to "DUTY_PASS",
+                    "amount" to plan.activePrice,
+                    "createdAt" to ServerValue.TIMESTAMP
+                ),
+                alreadyExistsMessage = "Duplicate UTR detected: UTR $cleanUtr has already been submitted."
+            )
 
             val payload = mapOf(
                 "captainUid" to captain.userId,

@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -77,6 +78,7 @@ import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.SupportAgent
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Badge
@@ -174,6 +176,7 @@ import Sawari.com.model.validateCaptainKycSubmission
 import Sawari.com.ui.components.Base64ImageThumbnail
 import Sawari.com.ui.components.BijnorDistrictMapView
 import Sawari.com.ui.components.CancelRideReasonDialog
+import Sawari.com.ui.components.CaptainLiveSelfieCaptureDialog
 import Sawari.com.ui.components.FullScreenBase64ViewerDialog
 import Sawari.com.ui.components.OnDutySelfieVerificationDialog
 import Sawari.com.ui.components.OtpInputField
@@ -235,7 +238,7 @@ fun CaptainAuthScreen(
     language: Sawari.com.ui.i18n.SawariLanguage = Sawari.com.ui.i18n.SawariLanguage.ENGLISH,
     onToggleLanguage: () -> Unit = {},
     onAuthModeChange: (AuthMode) -> Unit,
-    onSubmitLogin: (String) -> Unit,
+    onSubmitLogin: (Activity?, String) -> Unit,
     onClearLoginError: () -> Unit,
     onSwitchToUserLogin: () -> Unit = {},
     onRequestOtp: (Activity?, String, String, VehicleType, AuthMode, Boolean, String, String) -> Unit,
@@ -396,7 +399,7 @@ fun CaptainAuthScreen(
                         phone = raw.filter { it.isDigit() }.take(10)
                         if (isLogin) onClearLoginError()
                     },
-                    enabled = (isLogin || !phoneAuthState.otpSent) && !isBusy,
+                    enabled = !phoneAuthState.otpSent && !isBusy,
                     isError = hasLoginError,
                     label = { Text(strings.mobileNumberLabel) },
                     prefix = { Text("+91 ", color = TextSecondary, fontWeight = FontWeight.Bold) },
@@ -496,52 +499,168 @@ fun CaptainAuthScreen(
                         }
                     }
 
-                    Button(
-                        onClick = { onSubmitLogin(phone) },
-                        enabled = phone.length == 10 && !isBusy,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(52.dp)
-                            .testTag("captain_login_submit_button"),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SawariEmerald,
-                            contentColor = MaterialTheme.colorScheme.onSecondary
-                        )
-                    ) {
-                        if (isBusy) {
-                            CircularProgressIndicator(
-                                Modifier.size(20.dp),
-                                color = MaterialTheme.colorScheme.onSecondary
+                    if (!phoneAuthState.otpSent) {
+                        Button(
+                            onClick = { onSubmitLogin(activity, phone) },
+                            enabled = phone.length == 10 && !isBusy,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(52.dp)
+                                .testTag("captain_login_submit_button"),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = SawariEmerald,
+                                contentColor = MaterialTheme.colorScheme.onSecondary
                             )
-                        } else {
-                            Text(
-                                text = strings.submitLogin,
-                                fontWeight = FontWeight.Bold
-                            )
+                        ) {
+                            if (isBusy) {
+                                CircularProgressIndicator(
+                                    Modifier.size(20.dp),
+                                    color = MaterialTheme.colorScheme.onSecondary
+                                )
+                            } else {
+                                Text(
+                                    text = strings.submitLogin,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
-                    }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = strings.newToSawariPrompt,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = TextSecondary
-                        )
-                        TextButton(
-                            onClick = { onAuthModeChange(AuthMode.SIGNUP) },
-                            enabled = !isBusy,
-                            modifier = Modifier.testTag("captain_switch_to_signup_link")
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = strings.signUp,
-                                color = SawariEmerald,
-                                fontWeight = FontWeight.Bold
+                                text = strings.newToSawariPrompt,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
                             )
+                            TextButton(
+                                onClick = { onAuthModeChange(AuthMode.SIGNUP) },
+                                enabled = !isBusy,
+                                modifier = Modifier.testTag("captain_switch_to_signup_link")
+                            ) {
+                                Text(
+                                    text = strings.signUp,
+                                    color = SawariEmerald,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = SawariAmberSurface,
+                            border = BorderStroke(1.2.dp, SawariAmber.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("captain_new_device_otp_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Lock,
+                                            contentDescription = null,
+                                            tint = SawariAmberBright,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = strings.newDeviceOtpTitle,
+                                            style = MaterialTheme.typography.labelLarge,
+                                            color = SawariAmberBright,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    TextButton(
+                                        onClick = onChangePhone,
+                                        enabled = !isBusy
+                                    ) {
+                                        Text(strings.changeAction, color = SawariEmerald, fontWeight = FontWeight.Bold)
+                                    }
+                                }
+                                Text(
+                                    text = strings.newDeviceOtpDesc,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = TextPrimary
+                                )
+                                Text(
+                                    text = "${strings.otpSentPrefix} ${phoneAuthState.phoneNumber}",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = SawariAmberBright,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+
+                        OtpInputField(
+                            otpValue = otpInput,
+                            onOtpChange = { otpInput = it },
+                            testTag = "captain_login_otp_input"
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedButton(
+                                onClick = {
+                                    onRequestOtp(
+                                        activity,
+                                        "",
+                                        phone,
+                                        selectedVehicle,
+                                        AuthMode.LOGIN,
+                                        true,
+                                        "",
+                                        resolvedVehicleSubType
+                                    )
+                                },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(50.dp)
+                            ) {
+                                Text(strings.resendAction, color = TextPrimary, maxLines = 1, softWrap = false)
+                            }
+                            Button(
+                                onClick = { onVerifyOtp(otpInput, AuthMode.LOGIN) },
+                                enabled = otpInput.length == 6 && !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier
+                                    .weight(1.6f)
+                                    .height(50.dp)
+                                    .testTag("captain_login_verify_otp_button"),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = SawariAmber,
+                                    contentColor = OnAmberText
+                                )
+                            ) {
+                                if (isBusy) {
+                                    CircularProgressIndicator(Modifier.size(20.dp), color = OnAmberText)
+                                } else {
+                                    Text(
+                                        text = strings.loginAndContinue,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
                         }
                     }
                 } else {
@@ -812,6 +931,7 @@ fun CaptainKycScreen(
 
     var activeSlot by remember { mutableStateOf("") }
     var activeCameraSlot by remember { mutableStateOf("selfie") }
+    var showLiveSelfieDialog by remember { mutableStateOf(false) }
     var previewDialogData by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun assignSlot(slot: String, b64: String) {
@@ -1180,24 +1300,23 @@ fun CaptainKycScreen(
                         modifier = Modifier.fillMaxWidth().height(150.dp)
                     )
                 }
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Button(
-                        onClick = { launchLiveCameraFor("selfie") },
-                        colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("kyc_selfie_camera_button")
-                    ) {
-                        Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.cameraSelfie)
-                    }
-                    OutlinedButton(
-                        onClick = { launchPhotoPicker("selfie") },
-                        modifier = Modifier.weight(1f).height(48.dp).testTag("kyc_selfie_picker_button")
-                    ) {
-                        Icon(Icons.Rounded.PhotoLibrary, contentDescription = null, tint = TextPrimary, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(strings.galleryAction, color = TextPrimary)
-                    }
+                Button(
+                    onClick = { showLiveSelfieDialog = true },
+                    colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("kyc_selfie_camera_button")
+                ) {
+                    Icon(Icons.Rounded.CameraAlt, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.cameraSelfie,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -1249,6 +1368,17 @@ fun CaptainKycScreen(
 
     previewDialogData?.let { (title, b64) ->
         FullScreenBase64ViewerDialog(title = title, base64 = b64, onDismiss = { previewDialogData = null })
+    }
+
+    if (showLiveSelfieDialog) {
+        CaptainLiveSelfieCaptureDialog(
+            captainName = captain.name.ifBlank { "Captain" },
+            onSelfieCaptured = { b64 ->
+                selfie = b64
+                showLiveSelfieDialog = false
+            },
+            onDismiss = { showLiveSelfieDialog = false }
+        )
     }
 }
 
@@ -1537,6 +1667,9 @@ fun CaptainDashboardScreen(
     allRideChallenges: List<RideChallenge> = emptyList(),
     joinedChallenges: List<Sawari.com.model.CaptainChallengeProgress> = emptyList(),
     onAcceptChallenge: (RideChallenge) -> Unit = {},
+    kycRequest: KycRequest? = null,
+    onOpenKycCenter: () -> Unit = {},
+    captainReferrals: List<Sawari.com.model.ReferralRecord> = emptyList(),
     onLogout: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -1816,10 +1949,11 @@ fun CaptainDashboardScreen(
 
     val capStrings = Sawari.com.ui.i18n.LocalSawariStrings.current
     val localizedCaptainVehicle = VehicleType.fromRaw(captain.vehicleType).localizedName(capStrings.language)
-    val captainVehicleLine = if (captain.isLowSpeedEv) {
-        "$localizedCaptainVehicle • EV"
-    } else {
-        "$localizedCaptainVehicle • ${captain.vehicleNumber}"
+    val captainDisplayName = captain.name.trim().ifBlank { "Captain" }
+    val captainVehicleLine = when {
+        captain.isLowSpeedEv -> "$localizedCaptainVehicle • EV"
+        captain.vehicleNumber.isNotBlank() -> "$localizedCaptainVehicle • ${captain.vehicleNumber.trim()}"
+        else -> localizedCaptainVehicle
     }
 
     ModalNavigationDrawer(
@@ -1829,7 +1963,9 @@ fun CaptainDashboardScreen(
             ModalDrawerSheet(
                 drawerContainerColor = CharcoalSurface,
                 drawerContentColor = TextPrimary,
-                modifier = Modifier.width(310.dp)
+                modifier = Modifier
+                    .fillMaxWidth(0.84f)
+                    .widthIn(max = 300.dp)
             ) {
                 Column(
                     modifier = Modifier
@@ -1907,29 +2043,56 @@ fun CaptainDashboardScreen(
                                 ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = capStrings.captainWallet,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = if (isNegativeWallet) SawariCoral else TextSecondary,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = captain.formattedPromoWalletBalance,
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = if (isNegativeWallet) SawariCoral else SawariEmeraldBright,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                                            Text(
+                                                text = "Main Wallet",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = if (isNegativeWallet) SawariCoral else TextSecondary,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = captain.formattedPromoWalletBalance,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = if (isNegativeWallet) SawariCoral else SawariEmeraldBright,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                        Column(
+                                            horizontalAlignment = Alignment.End,
+                                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                                        ) {
+                                            Text(
+                                                text = "Bonus Wallet",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = TextSecondary,
+                                                fontWeight = FontWeight.Bold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                            Text(
+                                                text = captain.formattedBonusWalletBalance,
+                                                style = MaterialTheme.typography.titleMedium,
+                                                color = SawariAmberBright,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 1,
+                                                softWrap = false
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
-                    }
 
                     Spacer(Modifier.height(4.dp))
 
@@ -2067,33 +2230,54 @@ fun CaptainDashboardScreen(
                         modifier = Modifier.testTag("captain_drawer_all_challenges")
                     )
 
+                    HorizontalDivider(color = GlassBorder, modifier = Modifier.padding(vertical = 2.dp))
+
+                    val drawerKycSummary = remember(captain, kycRequest) {
+                        Sawari.com.model.resolveCaptainKycUiSummary(captain = captain, kycRequest = kycRequest)
+                    }
+                    val drawerKycAccent = when (drawerKycSummary.status) {
+                        Sawari.com.model.CaptainKycUiStatus.VERIFIED -> SawariEmerald
+                        Sawari.com.model.CaptainKycUiStatus.PENDING,
+                        Sawari.com.model.CaptainKycUiStatus.RE_KYC_SUBMITTED -> SawariAmberDark
+                        Sawari.com.model.CaptainKycUiStatus.RE_KYC_REQUESTED,
+                        Sawari.com.model.CaptainKycUiStatus.REJECTED -> SawariCoral
+                    }
+                    val drawerKycSurface = when (drawerKycSummary.status) {
+                        Sawari.com.model.CaptainKycUiStatus.VERIFIED -> SawariEmeraldSurface
+                        Sawari.com.model.CaptainKycUiStatus.PENDING,
+                        Sawari.com.model.CaptainKycUiStatus.RE_KYC_SUBMITTED -> SawariAmberSurface
+                        Sawari.com.model.CaptainKycUiStatus.RE_KYC_REQUESTED,
+                        Sawari.com.model.CaptainKycUiStatus.REJECTED -> SawariCoralSurface
+                    }
                     NavigationDrawerItem(
                         selected = false,
                         onClick = {
                             drawerScope.launch { drawerState.close() }
-                            onOpenMyChallenges()
+                            onOpenKycCenter()
                         },
-                        icon = { Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SawariEmerald) },
-                        label = { Text(capStrings.myChallengesTab, fontWeight = FontWeight.ExtraBold, color = TextPrimary) },
+                        icon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = drawerKycAccent) },
+                        label = { Text("KYC & Documents", fontWeight = FontWeight.ExtraBold, color = TextPrimary) },
                         badge = {
-                            if (joinedChallengesCount > 0) {
-                                Surface(shape = CircleShape, color = SawariEmeraldSurface) {
-                                    Text(
-                                        text = "$joinedChallengesCount",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SawariEmeraldBright,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                    )
-                                }
+                            Surface(shape = CircleShape, color = drawerKycSurface) {
+                                Text(
+                                    text = drawerKycSummary.badgeLabel,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = drawerKycAccent,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
                             }
                         },
-                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = ElevatedCard),
+                        colors = NavigationDrawerItemDefaults.colors(
+                            unselectedContainerColor = if (drawerKycSummary.showReUploadButton) {
+                                SawariCoralSurface.copy(alpha = 0.65f)
+                            } else {
+                                ElevatedCard
+                            }
+                        ),
                         shape = RoundedCornerShape(14.dp),
-                        modifier = Modifier.testTag("captain_drawer_my_challenges")
+                        modifier = Modifier.testTag("captain_drawer_kyc_button")
                     )
-
-                    HorizontalDivider(color = GlassBorder, modifier = Modifier.padding(vertical = 2.dp))
 
                     NavigationDrawerItem(
                         selected = false,
@@ -2103,21 +2287,6 @@ fun CaptainDashboardScreen(
                         },
                         icon = { Icon(Icons.Rounded.Timer, contentDescription = null, tint = SawariAmberDark) },
                         label = { Text(capStrings.dutyPassAndPlans, fontWeight = FontWeight.Bold, color = TextPrimary) },
-                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = ElevatedCard),
-                        shape = RoundedCornerShape(14.dp)
-                    )
-
-                    NavigationDrawerItem(
-                        selected = false,
-                        onClick = {
-                            drawerScope.launch { drawerState.close() }
-                            onOpenPromoWallet()
-                        },
-                        icon = { Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = SawariEmerald) },
-                        label = { Text(capStrings.walletAndPayouts, fontWeight = FontWeight.Bold, color = TextPrimary) },
-                        badge = {
-                            Text(captain.formattedPromoWalletBalance, color = SawariEmeraldBright, fontWeight = FontWeight.ExtraBold)
-                        },
                         colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = ElevatedCard),
                         shape = RoundedCornerShape(14.dp)
                     )
@@ -2254,7 +2423,7 @@ fun CaptainDashboardScreen(
                         modifier = Modifier
                             .statusBarsPadding()
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -2271,7 +2440,7 @@ fun CaptainDashboardScreen(
                                         imageVector = Icons.Rounded.Menu,
                                         contentDescription = "Open Captain Menu",
                                         tint = TextPrimary,
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                                 if (unreadSupportCount > 0) {
@@ -2279,15 +2448,15 @@ fun CaptainDashboardScreen(
                                         modifier = Modifier
                                             .align(Alignment.TopEnd)
                                             .padding(top = 8.dp, end = 8.dp)
-                                            .size(10.dp)
+                                            .size(9.dp)
                                             .background(SawariCoral, CircleShape)
                                     )
                                 }
                             }
-                            Spacer(Modifier.width(4.dp))
-                            Column(modifier = Modifier.weight(1f)) {
+                            Spacer(Modifier.width(2.dp))
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
-                                    text = captain.name,
+                                    text = captainDisplayName,
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
@@ -2325,9 +2494,11 @@ fun CaptainDashboardScreen(
 
                             Text(
                                 text = if (captain.onlineActive) capStrings.dutyOnShort else capStrings.dutyOffShort,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.labelMedium,
                                 color = if (captain.onlineActive) SawariEmeraldBright else TextSecondary,
                                 fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.testTag("captain_duty_status_label")
                             )
                             Switch(
@@ -2490,6 +2661,11 @@ fun CaptainDashboardScreen(
                                 joinedChallenges = joinedChallenges,
                                 nowMillis = nowMillis,
                                 onAcceptChallenge = onAcceptChallenge,
+                                kycRequest = kycRequest,
+                                onOpenKycCenter = onOpenKycCenter,
+                                referralSettings = referralSettings,
+                                captainReferrals = captainReferrals,
+                                onOpenReferral = onOpenReferral,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -2529,7 +2705,7 @@ fun CaptainDashboardScreen(
                                                         .clip(CircleShape)
                                                         .background(if (captain.onlineActive) SawariEmerald else SawariCoral)
                                                 )
-                                                Column {
+                                                Column(modifier = Modifier.weight(1f)) {
                                                     Text(
                                                         text = if (captain.onlineActive) {
                                                             capStrings.captainSeekingRidesTitle
@@ -2538,17 +2714,21 @@ fun CaptainDashboardScreen(
                                                         },
                                                         style = MaterialTheme.typography.titleSmall,
                                                         color = if (captain.onlineActive) SawariEmeraldBright else TextPrimary,
-                                                        fontWeight = FontWeight.ExtraBold
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                     val totalOpenNearby = nearbyMatchingDispatchesCount + matchingOpenParcels.size
                                                     Text(
                                                         text = if (captain.onlineActive) {
                                                             "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km • $totalOpenNearby open (${nearbyMatchingDispatchesCount} ride • ${matchingOpenParcels.size} parcel)"
                                                         } else {
-                                                            "Go On-Duty to actively receive passenger ride & parcel requests on this radar."
+                                                            "Go On-Duty to receive live ride & parcel requests."
                                                         },
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = TextSecondary
+                                                        color = TextSecondary,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
                                                     )
                                                 }
                                             }
@@ -2564,13 +2744,15 @@ fun CaptainDashboardScreen(
                                                     shape = RoundedCornerShape(12.dp),
                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                                     modifier = Modifier
-                                                        .height(48.dp)
+                                                        .height(44.dp)
                                                         .testTag("captain_search_go_online_button")
                                                 ) {
                                                     Text(
                                                         text = capStrings.dutyOnShort,
                                                         style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = FontWeight.ExtraBold
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        maxLines = 1,
+                                                        softWrap = false
                                                     )
                                                 }
                                             } else if (activeParcel != null) {
@@ -2584,13 +2766,15 @@ fun CaptainDashboardScreen(
                                                     shape = RoundedCornerShape(12.dp),
                                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
                                                     modifier = Modifier
-                                                        .height(48.dp)
+                                                        .height(44.dp)
                                                         .testTag("captain_active_parcel_shortcut_button")
                                                 ) {
                                                     Text(
                                                         text = "Active Parcel",
                                                         style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = FontWeight.ExtraBold
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        maxLines = 1,
+                                                        softWrap = false
                                                     )
                                                 }
                                             }
@@ -2669,9 +2853,6 @@ fun CaptainDashboardScreen(
                 }
 
                 // 3. Persistent 4-Tab Material 3 Bottom Navigation Bar (Home, Search Ride, Wallet, Ride History)
-                val unreadHomeAlerts = remember(unreadNotificationCount, unreadSupportCount, unseenChallengesCount) {
-                    unreadNotificationCount + unreadSupportCount + unseenChallengesCount
-                }
                 HorizontalDivider(color = GlassBorder)
                 NavigationBar(
                     containerColor = CharcoalSurface,
@@ -2686,28 +2867,17 @@ fun CaptainDashboardScreen(
                         selected = activeTab == CaptainMainTab.HOME,
                         onClick = { onSelectTab(CaptainMainTab.HOME) },
                         icon = {
-                            BadgedBox(
-                                badge = {
-                                    if (unreadHomeAlerts > 0) {
-                                        Badge(containerColor = SawariCoral, contentColor = Color.White) {
-                                            Text(
-                                                text = if (unreadHomeAlerts > 9) "9+" else unreadHomeAlerts.toString(),
-                                                style = MaterialTheme.typography.labelSmall
-                                            )
-                                        }
-                                    }
-                                }
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Home,
-                                    contentDescription = capStrings.navHomeTab
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Rounded.Home,
+                                contentDescription = capStrings.navHomeTab
+                            )
                         },
                         label = {
                             Text(
                                 text = capStrings.navHomeTab,
+                                style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (activeTab == CaptainMainTab.HOME) FontWeight.ExtraBold else FontWeight.Medium
                             )
@@ -2742,7 +2912,9 @@ fun CaptainDashboardScreen(
                         label = {
                             Text(
                                 text = capStrings.navSearchRideTab,
+                                style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (activeTab == CaptainMainTab.SEARCH_RIDE) FontWeight.ExtraBold else FontWeight.Medium
                             )
@@ -2777,7 +2949,9 @@ fun CaptainDashboardScreen(
                         label = {
                             Text(
                                 text = capStrings.navWalletTab,
+                                style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (activeTab == CaptainMainTab.WALLET) FontWeight.ExtraBold else FontWeight.Medium
                             )
@@ -2804,7 +2978,9 @@ fun CaptainDashboardScreen(
                         label = {
                             Text(
                                 text = capStrings.navRideHistoryTab,
+                                style = MaterialTheme.typography.labelSmall,
                                 maxLines = 1,
+                                softWrap = false,
                                 overflow = TextOverflow.Ellipsis,
                                 fontWeight = if (activeTab == CaptainMainTab.RIDE_HISTORY) FontWeight.ExtraBold else FontWeight.Medium
                             )

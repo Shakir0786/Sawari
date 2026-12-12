@@ -7,6 +7,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,6 +24,7 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -57,6 +59,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import Sawari.com.geo.BijnorGeoFence
 import Sawari.com.model.AnalyticsPeriod
 import Sawari.com.model.CaptainPerformanceSnapshot
@@ -138,16 +141,21 @@ fun CaptainAnalyticsDashboardScreen(
                         text = strings.analyticsTitle,
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "${captain.name} • ${captain.vehicleNumber.ifBlank { captain.vehicleType }}",
+                        text = "${captain.name.ifBlank { "Captain" }} • ${captain.vehicleNumber.ifBlank { captain.vehicleType }}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
+                Spacer(Modifier.width(6.dp))
                 Surface(
-                    shape = RoundedCornerShape(10.dp),
+                    shape = CircleShape,
                     color = if (captain.onlineActive) SawariEmeraldSurface else ElevatedCard,
                     border = BorderStroke(1.dp, if (captain.onlineActive) SawariEmerald else GlassBorder)
                 ) {
@@ -156,7 +164,9 @@ fun CaptainAnalyticsDashboardScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = if (captain.onlineActive) SawariEmerald else TextSecondary,
                         fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
                     )
                 }
                 Spacer(Modifier.width(8.dp))
@@ -165,45 +175,56 @@ fun CaptainAnalyticsDashboardScreen(
 
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            contentPadding = PaddingValues(14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            // 1. Period Selector Chips (Daily / Weekly / Monthly / All-Time)
+            // 1. Compact Single-Line Period Selector Tabs (Daily / Weekly / Monthly / All-Time)
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = CharcoalSurface,
+                    border = BorderStroke(1.dp, GlassBorder),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    val periodOptions = listOf(
-                        AnalyticsPeriod.DAILY to strings.periodDaily,
-                        AnalyticsPeriod.WEEKLY to strings.periodWeekly,
-                        AnalyticsPeriod.MONTHLY to strings.periodMonthly,
-                        AnalyticsPeriod.ALL_TIME to strings.periodAllTime
-                    )
-                    periodOptions.forEach { (period, label) ->
-                        val isSelected = selectedPeriod == period
-                        Surface(
-                            onClick = { selectedPeriod = period },
-                            shape = RoundedCornerShape(12.dp),
-                            color = if (isSelected) SawariEmerald else CharcoalSurface,
-                            border = BorderStroke(
-                                1.5.dp,
-                                if (isSelected) SawariEmerald else GlassBorder
-                            ),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .testTag("analytics_period_${period.name.lowercase()}")
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 4.dp)) {
-                                Text(
-                                    text = label,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = if (isSelected) MaterialTheme.colorScheme.onSecondary else TextPrimary,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val periodOptions = listOf(
+                            AnalyticsPeriod.DAILY to strings.periodDaily,
+                            AnalyticsPeriod.WEEKLY to strings.periodWeekly,
+                            AnalyticsPeriod.MONTHLY to strings.periodMonthly,
+                            AnalyticsPeriod.ALL_TIME to strings.periodAllTime
+                        )
+                        periodOptions.forEach { (period, label) ->
+                            val isSelected = selectedPeriod == period
+                            Surface(
+                                onClick = { selectedPeriod = period },
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (isSelected) SawariEmerald else Color.Transparent,
+                                border = if (isSelected) BorderStroke(1.dp, SawariEmerald) else null,
+                                modifier = Modifier
+                                    .height(38.dp)
+                                    .testTag("analytics_period_${period.name.lowercase()}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                ) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 11.sp,
+                                        color = if (isSelected) MaterialTheme.colorScheme.onSecondary else TextSecondary,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
                             }
                         }
                     }

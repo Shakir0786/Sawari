@@ -258,16 +258,16 @@ fun UserWalletTabContent(
             .fillMaxSize()
             .background(ObsidianBg)
             .verticalScroll(rememberScrollState())
-            .padding(horizontal = 16.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+            .padding(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Usable Wallet Balance Hero Card + Prominent Instant Razorpay Add Money CTA
+        // Compact Main Sawari Wallet Card + Instant Razorpay Add Money CTA
         Sawari3DGlassCard(highlighted = true, accentColor = SawariEmerald) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -280,8 +280,8 @@ fun UserWalletTabContent(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
+                                .size(36.dp)
+                                .clip(RoundedCornerShape(10.dp))
                                 .background(SawariEmeraldSurface),
                             contentAlignment = Alignment.Center
                         ) {
@@ -289,53 +289,153 @@ fun UserWalletTabContent(
                                 imageVector = Icons.Rounded.AccountBalanceWallet,
                                 contentDescription = null,
                                 tint = SawariEmeraldBright,
-                                modifier = Modifier.size(22.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
+                        Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
+                            Text(
+                                text = "Main Sawari Wallet",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextSecondary,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                text = user.formattedWalletBalance,
+                                style = MaterialTheme.typography.headlineSmall,
+                                color = SawariEmeraldBright,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.testTag("user_usable_wallet_balance")
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = SawariEmeraldSurface,
+                        border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f))
+                    ) {
                         Text(
-                            text = "Usable Sawari Wallet Balance",
-                            style = MaterialTheme.typography.titleSmall,
-                            color = TextSecondary,
-                            fontWeight = FontWeight.SemiBold
+                            text = "Razorpay Instant",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SawariEmeraldBright,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                         )
                     }
                 }
-                Text(
-                    text = user.formattedWalletBalance,
-                    style = MaterialTheme.typography.displaySmall,
-                    color = SawariEmeraldBright,
-                    fontWeight = FontWeight.ExtraBold,
-                    modifier = Modifier.testTag("user_usable_wallet_balance")
-                )
-                Text(
-                    text = "Add money instantly via Razorpay (UPI, Cards, NetBanking). Ride fare is deducted only when OTP is verified and your trip starts.",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = TextSecondary
-                )
                 Button(
                     onClick = { showAddMoneySheet = true },
                     enabled = !isBusy,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(12.dp),
                     colors = ButtonDefaults.buttonColors(
                         containerColor = SawariEmerald,
                         contentColor = Color.White
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(50.dp)
+                        .height(48.dp)
                         .testTag("user_wallet_add_money_button")
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Add,
                         contentDescription = null,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(18.dp)
                     )
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(6.dp))
                     Text(
                         text = "Add Money (Razorpay)",
-                        style = MaterialTheme.typography.titleSmall,
+                        style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.ExtraBold
                     )
+                }
+            }
+        }
+
+        // Compact Dedicated Separate Bonus Wallet Card (Non-Withdrawable • Ride Booking Only)
+        Sawari3DGlassCard(
+            highlighted = true,
+            accentColor = SawariAmber,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("user_bonus_wallet_card")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(34.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(SawariAmberSurface),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.CardGiftcard,
+                            contentDescription = "Bonus Wallet",
+                            tint = SawariAmberBright,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Bonus Wallet",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = SawariAmberBright,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = "Ride booking only • Non-withdrawable",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary
+                        )
+                    }
+                }
+
+                Spacer(Modifier.width(8.dp))
+
+                Column(
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Text(
+                        text = user.formattedBonusWalletBalance,
+                        style = MaterialTheme.typography.titleLarge,
+                        color = SawariAmberBright,
+                        fontWeight = FontWeight.ExtraBold,
+                        modifier = Modifier.testTag("user_bonus_wallet_balance")
+                    )
+                    Surface(
+                        shape = CircleShape,
+                        color = SawariAmberSurface,
+                        border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.55f))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(3.dp),
+                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = null,
+                                tint = SawariAmberBright,
+                                modifier = Modifier.size(10.dp)
+                            )
+                            Text(
+                                text = "No Withdraw",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariAmberBright,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
                 }
             }
         }

@@ -208,6 +208,7 @@ data class SawariUser(
     val totalRides: Long = 0L,
     val walletBalance: Long = 0L,
     val walletBalanceExact: Double = walletBalance.toDouble(),
+    val bonusWalletBalance: Long = 0L,
     val lockedBonusBalance: Long = 0L,
     val lockedBonusExpiresAt: Long = 0L,
     val hasCompletedFirstRide: Boolean = false,
@@ -220,11 +221,22 @@ data class SawariUser(
     val suspendCount: Int = 0,
     val suspensionHistory: List<SuspensionHistoryEntry> = emptyList(),
     val fcmToken: String = "",
+    val trustedDeviceId: String = "",
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
     val formattedWalletBalance: String
         get() = formatWalletInr(walletBalanceExact)
+
+    val formattedBonusWalletBalance: String
+        get() = formatWalletInr(bonusWalletBalance.coerceAtLeast(0L).toDouble())
+
+    /**
+     * Combined usable balance for Ride Bookings: Main Wallet + Non-Withdrawable Bonus Wallet.
+     * Bonus Wallet is deducted first on OTP start.
+     */
+    val totalRideUsableWalletBalance: Long
+        get() = walletBalance.coerceAtLeast(0L) + bonusWalletBalance.coerceAtLeast(0L)
 
     val isEffectivelySuspended: Boolean
         get() = isSuspended || status.equals("blocked", ignoreCase = true) || status.equals("suspended", ignoreCase = true)
@@ -497,6 +509,7 @@ data class SawariCaptain(
     val freeTrialUsed: Boolean = false,
     val promoWalletBalance: Long = 0L,
     val promoWalletBalanceExact: Double = promoWalletBalance.toDouble(),
+    val bonusWalletBalance: Long = 0L,
     val topUpBlockedUntil: Long = 0L,
     val challengeId: String = "",
     val challengeStartedAt: Long = 0L,
@@ -506,6 +519,16 @@ data class SawariCaptain(
     val lng: Double = 78.3700,
     val selfieBase64: String = "",
     val fcmToken: String = "",
+    val trustedDeviceId: String = "",
+    val hasCompletedFirstRide: Boolean = false,
+    val referredByCaptainUid: String = "",
+    val referralBonusRewarded: Boolean = false,
+    val reKycRequired: Boolean = false,
+    val reKycStatus: String = "",
+    val reKycRequestedDocs: List<String> = emptyList(),
+    val reKycReason: String = "",
+    val reKycRequestedAt: Long = 0L,
+    val reKycSubmittedAt: Long = 0L,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
@@ -585,6 +608,16 @@ data class SawariCaptain(
     val formattedPromoWalletBalance: String
         get() = formatWalletInr(effectivePromoWalletBalanceExact)
 
+    val formattedBonusWalletBalance: String
+        get() = formatWalletInr(bonusWalletBalance.coerceAtLeast(0L).toDouble())
+
+    /**
+     * Combined usable balance for buying Duty Pass plans: Non-Withdrawable Bonus Wallet + positive Main Wallet.
+     * Bonus Wallet is deducted first; Bonus Wallet can NEVER be withdrawn to UPI.
+     */
+    val totalDutyPassUsableBalance: Long
+        get() = bonusWalletBalance.coerceAtLeast(0L) + promoWalletBalance.coerceAtLeast(0L)
+
     val hasNegativeWalletBalance: Boolean
         get() = effectivePromoWalletBalanceExact < -1e-6 || promoWalletBalance < 0L
 
@@ -648,11 +681,358 @@ data class KycRequest(
     val referredByCaptainUid: String = "",
     val actionByName: String = "",
     val actionById: String = "",
+    val reKycRequired: Boolean = false,
+    val reKycStatus: String = "",
+    val reKycRequestedDocs: List<String> = emptyList(),
+    val reKycReason: String = "",
+    val reKycRequestedAt: Long = 0L,
+    val reKycSubmittedAt: Long = 0L,
+    val reKycUploads: Map<String, String> = emptyMap(),
+    val trustedDeviceId: String = "",
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
     val isLowSpeedEv: Boolean
         get() = vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true)
+}
+
+enum class KycDocumentType(
+    val wireKey: String,
+    val firebaseBase64Field: String,
+    val displayTitle: String,
+    val subtitle: String,
+    val optionalIdFieldKey: String? = null,
+    val optionalIdLabel: String? = null,
+    val aliases: Set<String> = emptySet()
+) {
+    AADHAAR_FRONT(
+        wireKey = "aadhaar_front",
+        firebaseBase64Field = "aadhaarFrontBase64",
+        displayTitle = "Aadhaar Card (Front)",
+        subtitle = "Clear front photo of Aadhaar Card",
+        optionalIdFieldKey = "aadhaarNumber",
+        optionalIdLabel = "Aadhaar Number (12 digits)",
+        aliases = setOf("aadhaar_front", "aadhaarfront", "aadhaarfrontbase64", "aadhaar", "aadhar", "aadhar_front", "aadharfront")
+    ),
+    AADHAAR_BACK(
+        wireKey = "aadhaar_back",
+        firebaseBase64Field = "aadhaarBackBase64",
+        displayTitle = "Aadhaar Card (Back)",
+        subtitle = "Clear back photo of Aadhaar Card with address",
+        optionalIdFieldKey = "aadhaarNumber",
+        optionalIdLabel = "Aadhaar Number (12 digits)",
+        aliases = setOf("aadhaar_back", "aadhaarback", "aadhaarbackbase64", "aadhar_back", "aadharback")
+    ),
+    PAN_CARD(
+        wireKey = "pan_card",
+        firebaseBase64Field = "panPhotoBase64",
+        displayTitle = "PAN Card",
+        subtitle = "Clear photo of original PAN Card",
+        optionalIdFieldKey = "panNumber",
+        optionalIdLabel = "PAN Card Number",
+        aliases = setOf("pan_card", "pancard", "pan", "pan_photo", "panphoto", "panphotobase64")
+    ),
+    DL_FRONT(
+        wireKey = "dl_front",
+        firebaseBase64Field = "dlFrontBase64",
+        displayTitle = "Driving Licence (Front)",
+        subtitle = "Clear front photo of valid Driving Licence",
+        optionalIdFieldKey = "dlNumber",
+        optionalIdLabel = "Driving Licence Number",
+        aliases = setOf("dl_front", "dlfront", "dlfrontbase64", "dl", "driving_license", "driving_licence", "license", "licence")
+    ),
+    DL_BACK(
+        wireKey = "dl_back",
+        firebaseBase64Field = "dlBackBase64",
+        displayTitle = "Driving Licence (Back)",
+        subtitle = "Clear back photo of Driving Licence",
+        optionalIdFieldKey = "dlNumber",
+        optionalIdLabel = "Driving Licence Number",
+        aliases = setOf("dl_back", "dlback", "dlbackbase64")
+    ),
+    RC_PHOTO(
+        wireKey = "rc_photo",
+        firebaseBase64Field = "rcPhotoBase64",
+        displayTitle = "Vehicle RC / Registration",
+        subtitle = "Clear photo of Vehicle Registration Certificate",
+        optionalIdFieldKey = "vehicleNumber",
+        optionalIdLabel = "Vehicle Registration Number",
+        aliases = setOf("rc_photo", "rcphoto", "rcphotobase64", "rc", "vehicle_rc", "registration_certificate")
+    ),
+    EV_PURCHASE_BILL(
+        wireKey = "ev_purchase_bill",
+        firebaseBase64Field = "evPurchaseBillBase64",
+        displayTitle = "EV Purchase Bill / Invoice",
+        subtitle = "Clear photo of Low-Speed EV purchase invoice",
+        optionalIdFieldKey = "chassisNumber",
+        optionalIdLabel = "EV Chassis Number",
+        aliases = setOf("ev_purchase_bill", "evpurchasebill", "evpurchasebillbase64", "ev_bill", "purchase_bill")
+    ),
+    CAPTAIN_WITH_EV(
+        wireKey = "captain_with_ev",
+        firebaseBase64Field = "captainWithEvPhotoBase64",
+        displayTitle = "Captain with Vehicle Photo",
+        subtitle = "Photo of Captain standing beside the vehicle",
+        optionalIdFieldKey = null,
+        optionalIdLabel = null,
+        aliases = setOf("captain_with_ev", "captainwithev", "captainwithevphoto", "captainwithevphotobase64", "vehicle_photo")
+    ),
+    SELFIE(
+        wireKey = "selfie",
+        firebaseBase64Field = "selfieBase64",
+        displayTitle = "Captain Live Selfie",
+        subtitle = "Clear front-facing selfie of the Captain",
+        optionalIdFieldKey = null,
+        optionalIdLabel = null,
+        aliases = setOf("selfie", "selfiebase64", "live_selfie", "captain_selfie", "photo", "profile_photo")
+    );
+
+    fun readExistingBase64(kycRequest: KycRequest?, captain: SawariCaptain?): String = when (this) {
+        AADHAAR_FRONT -> kycRequest?.aadhaarFrontBase64.orEmpty()
+        AADHAAR_BACK -> kycRequest?.aadhaarBackBase64.orEmpty()
+        PAN_CARD -> kycRequest?.panPhotoBase64.orEmpty()
+        DL_FRONT -> kycRequest?.dlFrontBase64.orEmpty()
+        DL_BACK -> kycRequest?.dlBackBase64.orEmpty()
+        RC_PHOTO -> kycRequest?.rcPhotoBase64.orEmpty()
+        EV_PURCHASE_BILL -> kycRequest?.evPurchaseBillBase64.orEmpty()
+        CAPTAIN_WITH_EV -> kycRequest?.captainWithEvPhotoBase64.orEmpty()
+        SELFIE -> kycRequest?.selfieBase64?.ifBlank { captain?.selfieBase64.orEmpty() }
+            ?: captain?.selfieBase64.orEmpty()
+    }
+
+    companion object {
+        fun fromRawOrNull(raw: String?): KycDocumentType? {
+            val normalized = raw?.trim()?.lowercase()?.replace("-", "_")?.replace(" ", "_")
+                ?.takeIf { it.isNotBlank() } ?: return null
+            val compact = normalized.replace("_", "")
+            return entries.firstOrNull { entry ->
+                entry.wireKey == normalized ||
+                    entry.name.lowercase() == normalized ||
+                    entry.firebaseBase64Field.lowercase() == compact ||
+                    normalized in entry.aliases ||
+                    compact in entry.aliases
+            }
+        }
+    }
+}
+
+data class RequestedKycDocItem(
+    val docId: String,
+    val knownType: KycDocumentType?,
+    val displayTitle: String,
+    val subtitle: String,
+    val optionalIdFieldKey: String? = null,
+    val optionalIdLabel: String? = null
+)
+
+fun formatCustomKycDocTitle(rawDocId: String): String {
+    val tokens = rawDocId.trim()
+        .replace("-", " ")
+        .replace("_", " ")
+        .split(Regex("\\s+"))
+        .filter { it.isNotBlank() }
+    if (tokens.isEmpty()) return "Requested Document"
+    return tokens.joinToString(" ") { token ->
+        token.lowercase().replaceFirstChar { ch -> ch.titlecase() }
+    }
+}
+
+fun sanitizeFirebaseKycDocKey(rawDocId: String): String {
+    val known = KycDocumentType.fromRawOrNull(rawDocId)
+    if (known != null) return known.wireKey
+    val cleaned = rawDocId.trim()
+        .lowercase()
+        .replace(Regex("[^a-z0-9_]+"), "_")
+        .trim('_')
+        .take(48)
+    return cleaned.ifBlank { "custom_document" }
+}
+
+fun parseRequestedKycDocItems(
+    rawDocIds: List<String>,
+    isLowSpeedEv: Boolean = false,
+    fallbackWhenEmptyAndRequired: Boolean = false
+): List<RequestedKycDocItem> {
+    val parsed = LinkedHashMap<String, RequestedKycDocItem>()
+    rawDocIds.forEach { raw ->
+        val trimmed = raw.trim()
+        if (trimmed.isBlank()) return@forEach
+        val known = KycDocumentType.fromRawOrNull(trimmed)
+        if (known != null) {
+            parsed.putIfAbsent(
+                known.wireKey,
+                RequestedKycDocItem(
+                    docId = known.wireKey,
+                    knownType = known,
+                    displayTitle = known.displayTitle,
+                    subtitle = known.subtitle,
+                    optionalIdFieldKey = known.optionalIdFieldKey,
+                    optionalIdLabel = known.optionalIdLabel
+                )
+            )
+        } else {
+            val safeKey = sanitizeFirebaseKycDocKey(trimmed)
+            parsed.putIfAbsent(
+                safeKey,
+                RequestedKycDocItem(
+                    docId = safeKey,
+                    knownType = null,
+                    displayTitle = formatCustomKycDocTitle(trimmed),
+                    subtitle = "Requested by Admin (ID: $trimmed)"
+                )
+            )
+        }
+    }
+    if (parsed.isEmpty() && fallbackWhenEmptyAndRequired) {
+        val defaultTypes = if (isLowSpeedEv) {
+            listOf(
+                KycDocumentType.AADHAAR_FRONT,
+                KycDocumentType.AADHAAR_BACK,
+                KycDocumentType.EV_PURCHASE_BILL,
+                KycDocumentType.CAPTAIN_WITH_EV,
+                KycDocumentType.SELFIE
+            )
+        } else {
+            listOf(
+                KycDocumentType.AADHAAR_FRONT,
+                KycDocumentType.AADHAAR_BACK,
+                KycDocumentType.DL_FRONT,
+                KycDocumentType.RC_PHOTO,
+                KycDocumentType.SELFIE
+            )
+        }
+        defaultTypes.forEach { type ->
+            parsed[type.wireKey] = RequestedKycDocItem(
+                docId = type.wireKey,
+                knownType = type,
+                displayTitle = type.displayTitle,
+                subtitle = type.subtitle,
+                optionalIdFieldKey = type.optionalIdFieldKey,
+                optionalIdLabel = type.optionalIdLabel
+            )
+        }
+    }
+    return parsed.values.toList()
+}
+
+enum class CaptainKycUiStatus {
+    VERIFIED,
+    PENDING,
+    RE_KYC_REQUESTED,
+    RE_KYC_SUBMITTED,
+    REJECTED
+}
+
+data class CaptainKycUiSummary(
+    val status: CaptainKycUiStatus,
+    val badgeLabel: String,
+    val headline: String,
+    val description: String,
+    val adminReason: String,
+    val showReUploadButton: Boolean,
+    val requestedDocs: List<RequestedKycDocItem>
+)
+
+fun resolveCaptainKycUiSummary(
+    captain: SawariCaptain,
+    kycRequest: KycRequest?
+): CaptainKycUiSummary {
+    val capReStatus = captain.reKycStatus.trim().lowercase()
+    val kycReStatus = kycRequest?.reKycStatus?.trim()?.lowercase().orEmpty()
+    val mergedRawDocs = (captain.reKycRequestedDocs + (kycRequest?.reKycRequestedDocs ?: emptyList()))
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+        .distinct()
+    val adminReason = captain.reKycReason.ifBlank {
+        kycRequest?.reKycReason.orEmpty()
+    }.ifBlank {
+        captain.rejectionReason.ifBlank { kycRequest?.rejectionReason.orEmpty() }
+    }
+
+    val isReKycSubmitted = (capReStatus == "submitted" || kycReStatus == "submitted") &&
+        !captain.reKycRequired &&
+        !(kycRequest?.reKycRequired ?: false) &&
+        capReStatus != "requested" &&
+        kycReStatus != "requested"
+
+    val isReKycRequested = captain.reKycRequired ||
+        (kycRequest?.reKycRequired == true) ||
+        capReStatus == "requested" ||
+        kycReStatus == "requested" ||
+        (mergedRawDocs.isNotEmpty() &&
+            capReStatus != "submitted" && kycReStatus != "submitted" &&
+            capReStatus != "approved" && kycReStatus != "approved")
+
+    if (isReKycRequested) {
+        val docs = parseRequestedKycDocItems(
+            rawDocIds = mergedRawDocs,
+            isLowSpeedEv = captain.isLowSpeedEv || (kycRequest?.isLowSpeedEv == true),
+            fallbackWhenEmptyAndRequired = true
+        )
+        return CaptainKycUiSummary(
+            status = CaptainKycUiStatus.RE_KYC_REQUESTED,
+            badgeLabel = "Re-KYC Required",
+            headline = "Admin Requested KYC Documents",
+            description = "Please upload the requested document(s) below so Admin can re-verify your Captain profile.",
+            adminReason = adminReason,
+            showReUploadButton = true,
+            requestedDocs = docs
+        )
+    }
+
+    if (isReKycSubmitted) {
+        return CaptainKycUiSummary(
+            status = CaptainKycUiStatus.RE_KYC_SUBMITTED,
+            badgeLabel = "Pending Review",
+            headline = "Re-KYC Documents Submitted",
+            description = "Your updated KYC document(s) have been sent to Admin and are currently pending approval.",
+            adminReason = adminReason,
+            showReUploadButton = false,
+            requestedDocs = emptyList()
+        )
+    }
+
+    val primaryStatus = when {
+        KycStatus.fromRaw(captain.kycStatus) == KycStatus.APPROVED ||
+            KycStatus.fromRaw(kycRequest?.status) == KycStatus.APPROVED -> KycStatus.APPROVED
+        KycStatus.fromRaw(captain.kycStatus) == KycStatus.REJECTED ||
+            KycStatus.fromRaw(kycRequest?.status) == KycStatus.REJECTED -> KycStatus.REJECTED
+        else -> KycStatus.PENDING
+    }
+
+    return when (primaryStatus) {
+        KycStatus.APPROVED -> CaptainKycUiSummary(
+            status = CaptainKycUiStatus.VERIFIED,
+            badgeLabel = "Approved",
+            headline = "KYC Verified & Approved",
+            description = "Your identity and vehicle documents are verified by Sawari Admin.",
+            adminReason = "",
+            showReUploadButton = false,
+            requestedDocs = emptyList()
+        )
+        KycStatus.REJECTED -> CaptainKycUiSummary(
+            status = CaptainKycUiStatus.REJECTED,
+            badgeLabel = "Rejected",
+            headline = "KYC Verification Rejected",
+            description = "Your KYC documents were rejected. Please upload clear documents for review.",
+            adminReason = adminReason,
+            showReUploadButton = true,
+            requestedDocs = parseRequestedKycDocItems(
+                rawDocIds = mergedRawDocs,
+                isLowSpeedEv = captain.isLowSpeedEv || (kycRequest?.isLowSpeedEv == true),
+                fallbackWhenEmptyAndRequired = true
+            )
+        )
+        else -> CaptainKycUiSummary(
+            status = CaptainKycUiStatus.PENDING,
+            badgeLabel = "Pending",
+            headline = "KYC Pending Approval",
+            description = "Your submitted documents are currently under Admin verification.",
+            adminReason = adminReason,
+            showReUploadButton = false,
+            requestedDocs = emptyList()
+        )
+    }
 }
 
 /**
@@ -1490,6 +1870,15 @@ const val REFERRAL_ROLE_USER = "USER"
 const val REFERRAL_ROLE_CAPTAIN = "CAPTAIN"
 const val REFERRAL_STATUS_PENDING = "PENDING"
 const val REFERRAL_STATUS_REWARDED = "REWARDED"
+const val REFERRAL_STATUS_FAILED = "FAILED"
+const val REFERRAL_EXPIRY_DAYS = 15L
+const val REFERRAL_EXPIRY_WINDOW_MS = REFERRAL_EXPIRY_DAYS * 24L * 60L * 60L * 1000L
+
+enum class ReferralUiStatus {
+    SUCCESS,
+    PENDING,
+    FAILED
+}
 
 @Keep
 @IgnoreExtraProperties
@@ -1504,16 +1893,78 @@ data class ReferralRecord(
     val rewardAmountInr: Long = 0L,
     val rewardHours: Long = 0L,
     val createdAt: Long = 0L,
-    val rewardedAt: Long = 0L
+    val expiresAt: Long = 0L,
+    val rewardedAt: Long = 0L,
+    val failedAt: Long = 0L,
+    val failedReason: String = ""
 ) {
     val isRewarded: Boolean
-        get() = status.equals(REFERRAL_STATUS_REWARDED, ignoreCase = true)
+        get() = status.equals(REFERRAL_STATUS_REWARDED, ignoreCase = true) ||
+            status.equals("SUCCESS", ignoreCase = true)
+
+    val isExplicitlyFailed: Boolean
+        get() = status.equals(REFERRAL_STATUS_FAILED, ignoreCase = true) ||
+            status.equals("EXPIRED", ignoreCase = true)
+
+    val effectiveExpiresAt: Long
+        get() = when {
+            expiresAt > 0L -> expiresAt
+            createdAt > 0L -> createdAt + REFERRAL_EXPIRY_WINDOW_MS
+            else -> 0L
+        }
+
+    fun effectiveStatus(nowMillis: Long = System.currentTimeMillis()): ReferralUiStatus = when {
+        isRewarded -> ReferralUiStatus.SUCCESS
+        isExplicitlyFailed -> ReferralUiStatus.FAILED
+        effectiveExpiresAt > 0L && nowMillis > effectiveExpiresAt -> ReferralUiStatus.FAILED
+        else -> ReferralUiStatus.PENDING
+    }
+
+    fun isExpiredPending(nowMillis: Long = System.currentTimeMillis()): Boolean =
+        !isRewarded && !isExplicitlyFailed && effectiveExpiresAt > 0L && nowMillis > effectiveExpiresAt
+
+    fun remainingMs(nowMillis: Long = System.currentTimeMillis()): Long {
+        val deadline = effectiveExpiresAt
+        if (deadline <= 0L) return REFERRAL_EXPIRY_WINDOW_MS
+        return (deadline - nowMillis).coerceAtLeast(0L)
+    }
+
+    fun remainingWindowLabel(nowMillis: Long = System.currentTimeMillis()): String {
+        val rem = remainingMs(nowMillis)
+        if (rem <= 0L) return "Expired"
+        val days = rem / 86_400_000L
+        val hours = (rem % 86_400_000L) / 3_600_000L
+        return when {
+            days >= 1L -> "${days}d ${hours}h left"
+            hours >= 1L -> "${hours}h left"
+            else -> "<1h left"
+        }
+    }
+}
+
+/**
+ * Pure 15-day eligibility rule:
+ * Returns true ONLY if the referred user/captain completes their 1st successful ride
+ * on or before the 15-day referral expiry deadline.
+ */
+fun isReferralEligibleForFirstRideBonus(
+    referralCreatedAt: Long,
+    referralExpiresAt: Long = 0L,
+    nowMillis: Long = System.currentTimeMillis()
+): Boolean {
+    val deadline = when {
+        referralExpiresAt > 0L -> referralExpiresAt
+        referralCreatedAt > 0L -> referralCreatedAt + REFERRAL_EXPIRY_WINDOW_MS
+        else -> Long.MAX_VALUE
+    }
+    return nowMillis <= deadline
 }
 
 data class ReferralSummary(
     val totalInvited: Int = 0,
     val pendingCount: Int = 0,
     val rewardedCount: Int = 0,
+    val failedCount: Int = 0,
     val totalEarnedInr: Long = 0L,
     val totalEarnedHours: Long = 0L
 )
@@ -1536,15 +1987,20 @@ fun maskReferralPhone(phone: String): String {
     return "+91 ${digits.take(2)}*** **${digits.takeLast(3)}"
 }
 
-fun computeReferralSummary(records: List<ReferralRecord>): ReferralSummary {
-    val rewarded = records.filter { it.isRewarded }
-    val pending = records.size - rewarded.size
+fun computeReferralSummary(
+    records: List<ReferralRecord>,
+    nowMillis: Long = System.currentTimeMillis()
+): ReferralSummary {
+    val succeeded = records.filter { it.effectiveStatus(nowMillis) == ReferralUiStatus.SUCCESS }
+    val failed = records.filter { it.effectiveStatus(nowMillis) == ReferralUiStatus.FAILED }
+    val pending = (records.size - succeeded.size - failed.size).coerceAtLeast(0)
     return ReferralSummary(
         totalInvited = records.size,
-        pendingCount = pending.coerceAtLeast(0),
-        rewardedCount = rewarded.size,
-        totalEarnedInr = rewarded.sumOf { it.rewardAmountInr.coerceAtLeast(0L) },
-        totalEarnedHours = rewarded.sumOf { it.rewardHours.coerceAtLeast(0L) }
+        pendingCount = pending,
+        rewardedCount = succeeded.size,
+        failedCount = failed.size,
+        totalEarnedInr = succeeded.sumOf { it.rewardAmountInr.coerceAtLeast(0L) },
+        totalEarnedHours = succeeded.sumOf { it.rewardHours.coerceAtLeast(0L) }
     )
 }
 
@@ -1638,13 +2094,13 @@ fun buildCaptainReferralShareText(
     return if (isHindi) {
         "नमस्ते! कैप्टन $sender आपको Sawari Captain (बिजनौर) से जुड़ने के लिए आमंत्रित कर रहे हैं।\n\n" +
             "कैप्टन साइन अप के समय मेरा रेफरल कोड डालें: $cleanCode\n" +
-            "• KYC अप्रूव होते ही ₹$captainBonus कैप्टन रेफरल वॉलेट बोनस इनाम!\n" +
+            "• 15 दिन के अंदर पहली सवारी पूरी करते ही ₹$captainBonus कैप्टन बोनस वॉलेट में रेफरल इनाम!\n" +
             "• ज़ीरो कमीशन के साथ अपनी पूरी कमाई अपने पास रखें!\n\n" +
             "Sawari ऐप डाउनलोड करें:\n$inviteUrl"
     } else {
         "Hey! Captain $sender invited you to drive with Sawari Captain in Bijnor.\n\n" +
             "Enter my Referral Code during Captain Sign Up: $cleanCode\n" +
-            "• Unlocks ₹$captainBonus Captain Wallet Referral Bonus once KYC is approved!\n" +
+            "• Complete your 1st ride within 15 days to unlock ₹$captainBonus Captain Bonus Wallet referral reward!\n" +
             "• Keep 100% of your ride earnings with zero commission!\n\n" +
             "Download Sawari App:\n$inviteUrl"
     }
@@ -2080,6 +2536,40 @@ fun calculateWalletPaymentSplit(
     val walletPaid = minOf(safeWallet, safeFare)
     val cashRemaining = (safeFare - walletPaid).coerceAtLeast(0L)
     return walletPaid to cashRemaining
+}
+
+data class BonusAndMainWalletSplit(
+    val bonusDeductedInr: Long,
+    val mainDeductedInr: Long,
+    val totalDeductedInr: Long,
+    val remainingShortfallInr: Long
+)
+
+/**
+ * Pure bonus-first deduction split for both:
+ * - Captain Duty Pass purchases (uses non-withdrawable Bonus Wallet first, then Main Captain Wallet)
+ * - Passenger Ride Booking payments (uses non-withdrawable Bonus Wallet first, then Main Sawari Wallet)
+ * Guarantees bonusDeductedInr never exceeds bonusWalletBalanceInr (Bonus Wallet never goes negative).
+ */
+fun calculateBonusAndMainWalletDeduction(
+    amountToDeductInr: Long,
+    bonusWalletBalanceInr: Long,
+    mainWalletBalanceInr: Long
+): BonusAndMainWalletSplit {
+    val safeAmount = amountToDeductInr.coerceAtLeast(0L)
+    val safeBonus = bonusWalletBalanceInr.coerceAtLeast(0L)
+    val safeMain = mainWalletBalanceInr.coerceAtLeast(0L)
+    val bonusUsed = minOf(safeAmount, safeBonus)
+    val remainingAfterBonus = (safeAmount - bonusUsed).coerceAtLeast(0L)
+    val mainUsed = minOf(remainingAfterBonus, safeMain)
+    val totalUsed = bonusUsed + mainUsed
+    val shortfall = (safeAmount - totalUsed).coerceAtLeast(0L)
+    return BonusAndMainWalletSplit(
+        bonusDeductedInr = bonusUsed,
+        mainDeductedInr = mainUsed,
+        totalDeductedInr = totalUsed,
+        remainingShortfallInr = shortfall
+    )
 }
 
 data class OtpWalletDeductionPlan(

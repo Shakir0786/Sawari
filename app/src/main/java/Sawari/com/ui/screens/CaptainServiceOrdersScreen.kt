@@ -82,6 +82,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
@@ -213,12 +214,17 @@ fun CaptainDemandAndGoalCard(
                             .fillMaxWidth()
                             .testTag("captain_daily_goal_input")
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
                         listOf(500L, 800L, 1200L, 1500L).forEach { preset ->
                             FilterChip(
                                 selected = goalInput == preset.toString(),
                                 onClick = { goalInput = preset.toString() },
-                                label = { Text("₹$preset", fontWeight = FontWeight.Bold) }
+                                label = { Text("₹$preset", fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                             )
                         }
                     }
@@ -300,17 +306,24 @@ fun CaptainDemandAndGoalCard(
                     text = "₹${goalProgress.todayEarningsInr} / ₹${goalProgress.goalInr}",
                     style = MaterialTheme.typography.titleLarge,
                     color = if (goalProgress.isGoalReached) SawariEmerald else SawariAmberDark,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    softWrap = false
                 )
+                Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (goalProgress.isGoalReached) {
                         "Goal Reached! (${goalProgress.todayCompletedRides} rides)"
                     } else {
-                        "₹${goalProgress.remainingInr} to go • ${goalProgress.todayCompletedRides} rides"
+                        "₹${goalProgress.remainingInr} left • ${goalProgress.todayCompletedRides} rides"
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (goalProgress.isGoalReached) SawariEmeraldBright else TextSecondary,
-                    fontWeight = FontWeight.SemiBold
+                    fontWeight = FontWeight.SemiBold,
+                    textAlign = TextAlign.End,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -465,14 +478,14 @@ fun CaptainServiceOrdersBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(14.dp),
+                .padding(horizontal = 12.dp, vertical = 11.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Box(
                 modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                    .size(40.dp)
+                    .clip(RoundedCornerShape(12.dp))
                     .background(if (totalOpen > 0) SawariEmeraldSurface else SawariBlueSurface),
                 contentAlignment = Alignment.Center
             ) {
@@ -480,28 +493,30 @@ fun CaptainServiceOrdersBanner(
                     imageVector = Icons.Rounded.LocalShipping,
                     contentDescription = "Extra Earning Orders",
                     tint = if (totalOpen > 0) SawariEmerald else SawariBlue,
-                    modifier = Modifier.size(24.dp)
+                    modifier = Modifier.size(21.dp)
                 )
             }
             Column(
                 modifier = Modifier.weight(1f),
-                verticalArrangement = Arrangement.spacedBy(3.dp)
+                verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Scheduled • Parcel • Rental Orders",
+                    text = "Scheduled • Parcel • Rental",
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary,
-                    fontWeight = FontWeight.ExtraBold
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = if (totalOpen > 0) {
-                        "$openScheduledCount Scheduled • $openParcelCount Parcel • $openRentalCount Rental waiting"
+                        "$openScheduledCount Scheduled • $openParcelCount Parcel • $openRentalCount Rental"
                     } else {
-                        "Tap to view & accept high-fare scheduled, parcel & outstation orders"
+                        "View & accept scheduled, parcel & outstation orders"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (totalOpen > 0) SawariEmeraldBright else TextSecondary,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -514,8 +529,8 @@ fun CaptainServiceOrdersBanner(
                     contentDescription = "Open Extra Orders",
                     tint = Color.White,
                     modifier = Modifier
-                        .padding(8.dp)
-                        .size(18.dp)
+                        .padding(7.dp)
+                        .size(16.dp)
                 )
             }
         }
@@ -798,48 +813,57 @@ fun CaptainServiceOrdersScreen(
             }
         }
 
-        // 3 Filter Tabs (hidden when strictly locked to an active order)
+        // 3 Compact Single-Line Filter Tabs (hidden when strictly locked to an active order)
         if (!isStrictLockedToActiveOrder) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .horizontalScroll(rememberScrollState())
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                FilterChip(
-                    selected = selectedTab == 0,
-                    onClick = { selectedTab = 0 },
-                    label = { Text("Scheduled (${scheduledRides.size})", fontWeight = FontWeight.Bold, maxLines = 1) },
-                    leadingIcon = { Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SawariAmberSurface,
-                        selectedLabelColor = SawariAmberDark
-                    ),
-                    modifier = Modifier.testTag("captain_orders_tab_scheduled")
+                val tabItems = listOf(
+                    Triple(0, "Scheduled (${scheduledRides.size})", Triple(Icons.Rounded.Schedule, SawariAmberDark, SawariAmberSurface)),
+                    Triple(1, "Parcels (${parcels.size})", Triple(Icons.Rounded.LocalShipping, SawariEmeraldBright, SawariEmeraldSurface)),
+                    Triple(2, "Rentals (${rentals.size})", Triple(Icons.Rounded.Commute, SawariBlue, SawariBlueSurface))
                 )
-                FilterChip(
-                    selected = selectedTab == 1,
-                    onClick = { selectedTab = 1 },
-                    label = { Text("Parcels (${parcels.size})", fontWeight = FontWeight.Bold, maxLines = 1) },
-                    leadingIcon = { Icon(Icons.Rounded.LocalShipping, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SawariEmeraldSurface,
-                        selectedLabelColor = SawariEmeraldBright
-                    ),
-                    modifier = Modifier.testTag("captain_orders_tab_parcels")
-                )
-                FilterChip(
-                    selected = selectedTab == 2,
-                    onClick = { selectedTab = 2 },
-                    label = { Text("Rentals (${rentals.size})", fontWeight = FontWeight.Bold, maxLines = 1) },
-                    leadingIcon = { Icon(Icons.Rounded.Commute, contentDescription = null, modifier = Modifier.size(16.dp)) },
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = SawariBlueSurface,
-                        selectedLabelColor = SawariBlue
-                    ),
-                    modifier = Modifier.testTag("captain_orders_tab_rentals")
-                )
+                val tabTags = listOf("captain_orders_tab_scheduled", "captain_orders_tab_parcels", "captain_orders_tab_rentals")
+                tabItems.forEachIndexed { idx, (tabIdx, label, style) ->
+                    val (icon, accent, surface) = style
+                    val isSelected = selectedTab == tabIdx
+                    Surface(
+                        onClick = { selectedTab = tabIdx },
+                        shape = CircleShape,
+                        color = if (isSelected) surface else CharcoalSurface,
+                        border = BorderStroke(
+                            width = if (isSelected) 1.3.dp else 1.dp,
+                            color = if (isSelected) accent.copy(alpha = 0.7f) else GlassBorder
+                        ),
+                        modifier = Modifier.testTag(tabTags[idx])
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = icon,
+                                contentDescription = null,
+                                tint = if (isSelected) accent else TextSecondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = if (isSelected) accent else TextSecondary,
+                                fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
             }
         } else {
             Spacer(Modifier.height(8.dp))

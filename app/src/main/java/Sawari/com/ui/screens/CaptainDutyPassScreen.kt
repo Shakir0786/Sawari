@@ -5,6 +5,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -56,12 +57,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import Sawari.com.model.CaptainDutyPassEntry
 import Sawari.com.model.DutyPassPlan
 import Sawari.com.model.GlobalFreePassCampaign
 import Sawari.com.model.MIN_CAPTAIN_WALLET_TOPUP_INR
 import Sawari.com.model.SawariCaptain
+import Sawari.com.model.calculateBonusAndMainWalletDeduction
 import Sawari.com.ui.components.Sawari3DGlassCard
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
@@ -193,8 +196,8 @@ fun CaptainDutyPassScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
         // Header
@@ -211,24 +214,28 @@ fun CaptainDutyPassScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = strings.dutyPassTitle,
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.ExtraBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = strings.dutyPassSubtitle,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextSecondary
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
         }
 
-        // Prominent Captain Wallet Balance Card at the top
+        // Compact Captain Wallet Balance Card at the top
         Sawari3DGlassCard(highlighted = true, accentColor = SawariEmerald) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(16.dp),
+                    .padding(14.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -238,38 +245,59 @@ fun CaptainDutyPassScreen(
                             imageVector = Icons.Rounded.AccountBalanceWallet,
                             contentDescription = null,
                             tint = SawariEmerald,
-                            modifier = Modifier.size(18.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.width(5.dp))
                         Text(
-                            text = "Captain Wallet Balance",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = TextSecondary
+                            text = "Usable Balance",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextSecondary,
+                            maxLines = 1
                         )
                     }
                     Text(
-                        text = "₹${captain.promoWalletBalance}",
+                        text = "₹${captain.totalDutyPassUsableBalance}",
                         style = MaterialTheme.typography.headlineMedium,
                         color = SawariEmerald,
                         fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false,
                         modifier = Modifier.testTag("duty_pass_wallet_balance")
                     )
                     Text(
-                        text = "Top up once (min ₹$MIN_CAPTAIN_WALLET_TOPUP_INR) & activate passes instantly",
+                        text = "Main: ₹${captain.promoWalletBalance} • Bonus: ₹${captain.bonusWalletBalance}",
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        color = SawariAmberBright,
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("duty_pass_bonus_wallet_balance")
+                    )
+                    Text(
+                        text = "Bonus Wallet auto-used first",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
-                Spacer(Modifier.width(10.dp))
+                Spacer(Modifier.width(8.dp))
                 Button(
                     onClick = onOpenPromoWallet,
                     colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
                     shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                     modifier = Modifier.testTag("duty_pass_open_promo_wallet")
                 ) {
-                    Icon(Icons.Rounded.AddCircle, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.AddCircle, contentDescription = null, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Add Money", fontWeight = FontWeight.Bold)
+                    Text(
+                        text = "Add Money",
+                        style = MaterialTheme.typography.labelMedium,
+                        fontWeight = FontWeight.ExtraBold,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
@@ -355,14 +383,16 @@ fun CaptainDutyPassScreen(
                             )
                             Text(
                                 text = when {
-                                    captain.dutyPassPaused -> "PAUSED BY ADMIN"
-                                    isCampaignActive -> "FREE CAMPAIGN ACTIVE"
-                                    hasValidPass -> "CURRENTLY ACTIVE"
+                                    captain.dutyPassPaused -> "PAUSED"
+                                    isCampaignActive -> "FREE CAMPAIGN"
+                                    hasValidPass -> "ACTIVE PASS"
                                     else -> "NO ACTIVE PASS"
                                 },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = heroAccent,
-                                fontWeight = FontWeight.ExtraBold
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
@@ -374,11 +404,13 @@ fun CaptainDutyPassScreen(
                             border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.6f))
                         ) {
                             Text(
-                                text = "+${queuedPasses.size} Standby Queued",
+                                text = "+${queuedPasses.size} Standby",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberDark,
                                 fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
                             )
                         }
                     }
@@ -737,8 +769,13 @@ fun CaptainDutyPassScreen(
                     }
                 }
             } else {
-                val hasEnoughBalance = captain.promoWalletBalance >= selectedPlan.activePrice
-                val balanceAfter = (captain.promoWalletBalance - selectedPlan.activePrice).coerceAtLeast(0L)
+                val paymentSplit = calculateBonusAndMainWalletDeduction(
+                    amountToDeductInr = selectedPlan.activePrice,
+                    bonusWalletBalanceInr = captain.bonusWalletBalance,
+                    mainWalletBalanceInr = captain.promoWalletBalance.coerceAtLeast(0L)
+                )
+                val hasEnoughBalance = paymentSplit.remainingShortfallInr == 0L
+                val balanceAfter = (captain.totalDutyPassUsableBalance - selectedPlan.activePrice).coerceAtLeast(0L)
 
                 Sawari3DGlassCard(
                     highlighted = true,
@@ -815,7 +852,19 @@ fun CaptainDutyPassScreen(
                                     modifier = Modifier.fillMaxWidth(),
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
-                                    Text("Available Wallet Balance", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                    Text("Bonus Wallet (Used First)", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
+                                    Text(
+                                        "₹${captain.bonusWalletBalance}",
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = SawariAmberBright,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("Main Captain Wallet", style = MaterialTheme.typography.bodyMedium, color = TextSecondary)
                                     Text(
                                         "₹${captain.promoWalletBalance}",
                                         style = MaterialTheme.typography.bodyMedium,
@@ -828,7 +877,26 @@ fun CaptainDutyPassScreen(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween
                                     ) {
-                                        Text("Balance After Deduction", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                        Text("Deduction Split", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                        Text(
+                                            when {
+                                                paymentSplit.bonusDeductedInr > 0L && paymentSplit.mainDeductedInr > 0L ->
+                                                    "Bonus ₹${paymentSplit.bonusDeductedInr} + Main ₹${paymentSplit.mainDeductedInr}"
+                                                paymentSplit.bonusDeductedInr > 0L ->
+                                                    "Bonus Wallet ₹${paymentSplit.bonusDeductedInr}"
+                                                else ->
+                                                    "Main Wallet ₹${paymentSplit.mainDeductedInr}"
+                                            },
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = SawariAmberBright,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    }
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text("Total Balance After Deduction", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                                         Text(
                                             "₹$balanceAfter",
                                             style = MaterialTheme.typography.labelMedium,
@@ -1058,7 +1126,13 @@ fun DutyPassPurchaseConfirmDialog(
     onDismiss: () -> Unit
 ) {
     val deductionAmount = if (plan.isFreeTrial) 0L else plan.activePrice
-    val balanceAfter = (captain.promoWalletBalance - deductionAmount).coerceAtLeast(0L)
+    val paymentSplit = calculateBonusAndMainWalletDeduction(
+        amountToDeductInr = deductionAmount,
+        bonusWalletBalanceInr = captain.bonusWalletBalance,
+        mainWalletBalanceInr = captain.promoWalletBalance.coerceAtLeast(0L)
+    )
+    val bonusAfter = (captain.bonusWalletBalance - paymentSplit.bonusDeductedInr).coerceAtLeast(0L)
+    val mainAfter = (captain.promoWalletBalance - paymentSplit.mainDeductedInr)
 
     AlertDialog(
         onDismissRequest = { if (!isBusy) onDismiss() },
@@ -1135,29 +1209,33 @@ fun DutyPassPurchaseConfirmDialog(
                         }
                         if (deductionAmount > 0L) {
                             HorizontalDivider(color = GlassBorder)
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Current Wallet", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                Text(
-                                    text = "₹${captain.promoWalletBalance}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                            if (paymentSplit.bonusDeductedInr > 0L) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("From Bonus Wallet", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text(
+                                        text = "-₹${paymentSplit.bonusDeductedInr} (Left: ₹$bonusAfter)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SawariAmberBright,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text("Balance After Payment", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                Text(
-                                    text = "₹$balanceAfter",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SawariEmerald,
-                                    fontWeight = FontWeight.Bold
-                                )
+                            if (paymentSplit.mainDeductedInr > 0L) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text("From Main Wallet", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text(
+                                        text = "-₹${paymentSplit.mainDeductedInr} (Left: ₹$mainAfter)",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SawariEmerald,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
                     }

@@ -23,6 +23,7 @@ import Sawari.com.model.AdMobInterfaceSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.Executors
 
 /**
  * Shared thread-safe Google Mobile Ads SDK initializer.
@@ -37,6 +38,7 @@ object SawariAdMobSdkInitializer {
     private const val ADMOB_MANIFEST_META_KEY = "com.google.android.gms.ads.APPLICATION_ID"
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val initExecutor = Executors.newSingleThreadExecutor()
     private val lock = Any()
 
     private var initializedAppId: String? = null
@@ -81,33 +83,35 @@ object SawariAdMobSdkInitializer {
 
         applyRemoteAppIdMetadata(appContext, cleanAppId)
 
-        runCatching {
-            MobileAds.initialize(appContext.applicationContext) {
-                val callbacks: List<() -> Unit>
+        initExecutor.execute {
+            runCatching {
+                MobileAds.initialize(appContext.applicationContext) {
+                    val callbacks: List<() -> Unit>
+                    synchronized(lock) {
+                        initializedAppId = cleanAppId
+                        initializingAppId = null
+                        callbacks = pendingReadyCallbacks.toList()
+                        pendingReadyCallbacks.clear()
+                        pendingErrorCallbacks.clear()
+                    }
+                    Log.i(TAG, "MobileAds initialized with App ID: $cleanAppId")
+                    mainHandler.post {
+                        callbacks.forEach { cb -> runCatching { cb() } }
+                    }
+                }
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "AdMob SDK initialization failed"
+                val errorCallbacks: List<(String) -> Unit>
                 synchronized(lock) {
-                    initializedAppId = cleanAppId
                     initializingAppId = null
-                    callbacks = pendingReadyCallbacks.toList()
+                    errorCallbacks = pendingErrorCallbacks.toList()
                     pendingReadyCallbacks.clear()
                     pendingErrorCallbacks.clear()
                 }
-                Log.i(TAG, "MobileAds initialized with App ID: $cleanAppId")
+                Log.w(TAG, "MobileAds init failed: $msg")
                 mainHandler.post {
-                    callbacks.forEach { cb -> runCatching { cb() } }
+                    errorCallbacks.forEach { cb -> runCatching { cb(msg) } }
                 }
-            }
-        }.onFailure { err ->
-            val msg = err.localizedMessage ?: "AdMob SDK initialization failed"
-            val errorCallbacks: List<(String) -> Unit>
-            synchronized(lock) {
-                initializingAppId = null
-                errorCallbacks = pendingErrorCallbacks.toList()
-                pendingReadyCallbacks.clear()
-                pendingErrorCallbacks.clear()
-            }
-            Log.w(TAG, "MobileAds init failed: $msg")
-            mainHandler.post {
-                errorCallbacks.forEach { cb -> runCatching { cb(msg) } }
             }
         }
     }

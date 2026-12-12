@@ -7,6 +7,7 @@ import android.content.Intent
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -30,6 +31,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
@@ -72,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import Sawari.com.model.ReferralRecord
 import Sawari.com.model.ReferralSettings
+import Sawari.com.model.ReferralUiStatus
 import Sawari.com.model.buildCaptainReferralShareText
 import Sawari.com.model.buildPassengerReferralShareText
 import Sawari.com.model.computeReferralSummary
@@ -92,6 +95,8 @@ import Sawari.com.ui.theme.SawariAmberDark
 import Sawari.com.ui.theme.SawariAmberSurface
 import Sawari.com.ui.theme.SawariBlue
 import Sawari.com.ui.theme.SawariBlueSurface
+import Sawari.com.ui.theme.SawariCoral
+import Sawari.com.ui.theme.SawariCoralSurface
 import Sawari.com.ui.theme.SawariEmerald
 import Sawari.com.ui.theme.SawariEmeraldBright
 import Sawari.com.ui.theme.SawariEmeraldSurface
@@ -121,7 +126,17 @@ fun ReferralProgramScreen(
     val strings = LocalSawariStrings.current
     val isHindi = strings.language == SawariLanguage.HINDI
     val referralCode = remember(accountPhoneOrUid) { formatDisplayReferralCode(accountPhoneOrUid) }
-    val summary = remember(referrals) { computeReferralSummary(referrals) }
+    val nowMillis = remember(referrals) { System.currentTimeMillis() }
+    val summary = remember(referrals, nowMillis) { computeReferralSummary(referrals, nowMillis) }
+    var selectedFilter by rememberSaveable { mutableStateOf("ALL") }
+    val filteredReferrals = remember(referrals, selectedFilter, nowMillis) {
+        when (selectedFilter) {
+            "SUCCESS" -> referrals.filter { it.effectiveStatus(nowMillis) == ReferralUiStatus.SUCCESS }
+            "PENDING" -> referrals.filter { it.effectiveStatus(nowMillis) == ReferralUiStatus.PENDING }
+            "FAILED" -> referrals.filter { it.effectiveStatus(nowMillis) == ReferralUiStatus.FAILED }
+            else -> referrals
+        }
+    }
     var applyCodeInput by rememberSaveable { mutableStateOf("") }
 
     val accentColor = if (isCaptain) SawariEmerald else SawariAmberDark
@@ -238,8 +253,8 @@ fun ReferralProgramScreen(
                 .fillMaxSize()
                 .imePadding()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             // Admin Paused Banner (when disabled in Firebase appConfig/referralSettings)
             if (!isProgramEnabled) {
@@ -270,11 +285,11 @@ fun ReferralProgramScreen(
                 }
             }
 
-            // 1. Hero Reward Card
+            // 1. Compact Hero Reward Card
             Surface(
-                shape = RoundedCornerShape(24.dp),
-                border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.45f)),
-                shadowElevation = 10.dp,
+                shape = RoundedCornerShape(18.dp),
+                border = BorderStroke(1.25.dp, accentColor.copy(alpha = 0.45f)),
+                shadowElevation = 6.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
@@ -289,9 +304,9 @@ fun ReferralProgramScreen(
                                 }
                             )
                         )
-                        .padding(20.dp)
+                        .padding(14.dp)
                 ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -299,47 +314,49 @@ fun ReferralProgramScreen(
                             Surface(
                                 shape = CircleShape,
                                 color = SawariAmber,
-                                modifier = Modifier.size(46.dp)
+                                modifier = Modifier.size(38.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Rounded.CardGiftcard,
                                         contentDescription = null,
                                         tint = Color(0xFF0F172A),
-                                        modifier = Modifier.size(26.dp)
+                                        modifier = Modifier.size(21.dp)
                                     )
                                 }
                             }
-                            Column(modifier = Modifier.weight(1f)) {
+                            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = if (isCaptain) {
-                                        "₹$activeRewardInr Captain Wallet Cash"
-                                    } else {
-                                        "₹$activeRewardInr Wallet Cash"
-                                    },
-                                    style = MaterialTheme.typography.headlineSmall,
+                                    text = "₹$activeRewardInr Bonus Wallet Cash",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontSize = 18.sp,
                                     color = SawariAmber,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                                 Text(
                                     text = if (isCaptain) strings.captainReferralHeroHeadline else strings.passengerReferralHeroHeadline,
-                                    style = MaterialTheme.typography.titleSmall,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontSize = 12.sp,
                                     color = Color.White,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
 
                         Text(
                             text = if (isCaptain) strings.captainReferralHeroSub else strings.passengerReferralHeroSub,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.labelSmall,
                             color = Color.White.copy(alpha = 0.88f),
-                            lineHeight = 19.sp
+                            lineHeight = 16.sp
                         )
 
                         if (!isCaptain && referralSettings.welcomeBonusAmount > 0L) {
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 color = Color.White.copy(alpha = 0.14f),
                                 border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.6f))
                             ) {
@@ -347,12 +364,12 @@ fun ReferralProgramScreen(
                                     text = if (isHindi) {
                                         "दोस्त को भी ₹${referralSettings.welcomeBonusAmount} वेलकम बोनस (${referralSettings.welcomeBonusValidityHours} घंटे वैध)"
                                     } else {
-                                        "Your friend also gets ₹${referralSettings.welcomeBonusAmount} Welcome Bonus (${referralSettings.welcomeBonusValidityHours}h validity)"
+                                        "Friend also gets ₹${referralSettings.welcomeBonusAmount} Welcome Bonus (${referralSettings.welcomeBonusValidityHours}h)"
                                     },
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = SawariAmber,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                                 )
                             }
                         }
@@ -360,7 +377,7 @@ fun ReferralProgramScreen(
                 }
             }
 
-            // 2. Your Referral Code + Copy & Share Actions Card
+            // 2. Compact Referral Code + Side-by-Side Share & Copy Actions
             Sawari3DGlassCard(
                 highlighted = true,
                 accentColor = accentColor,
@@ -369,117 +386,124 @@ fun ReferralProgramScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = strings.yourReferralCodeLabel,
-                        style = MaterialTheme.typography.labelMedium,
+                        style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                         fontWeight = FontWeight.ExtraBold,
-                        letterSpacing = 0.8.sp
+                        letterSpacing = 0.6.sp,
+                        maxLines = 1
                     )
 
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(12.dp),
                         color = accentSurface,
-                        border = BorderStroke(1.5.dp, accentColor.copy(alpha = 0.65f)),
+                        border = BorderStroke(1.25.dp, accentColor.copy(alpha = 0.65f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                                .padding(horizontal = 12.dp, vertical = 9.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
                                 text = referralCode,
-                                style = MaterialTheme.typography.headlineMedium,
+                                style = MaterialTheme.typography.titleLarge,
                                 fontFamily = FontFamily.Monospace,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold,
-                                letterSpacing = 2.sp,
+                                letterSpacing = 1.6.sp,
+                                maxLines = 1,
+                                softWrap = false,
                                 modifier = Modifier.testTag("referral_code_display")
                             )
                             Text(
                                 text = strings.referralCodeHint,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
-                                textAlign = TextAlign.Center
+                                textAlign = TextAlign.Center,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                     }
 
-                    Column(
+                    Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Button(
                             onClick = shareInvite,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             colors = ButtonDefaults.buttonColors(
                                 containerColor = if (isCaptain) SawariEmerald else SawariAmber,
                                 contentColor = if (isCaptain) MaterialTheme.colorScheme.onSecondary else OnAmberText
                             ),
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .defaultMinSize(minHeight = 50.dp)
+                                .weight(1f)
+                                .defaultMinSize(minHeight = 48.dp)
                                 .testTag("referral_share_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Share,
                                 contentDescription = strings.shareInviteAction,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
-                                text = strings.shareInviteAction,
+                                text = if (isHindi) "शेयर करें" else "Share Link",
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                         }
 
                         OutlinedButton(
                             onClick = copyCode,
-                            shape = RoundedCornerShape(14.dp),
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
                             border = BorderStroke(1.5.dp, accentColor),
                             colors = ButtonDefaults.outlinedButtonColors(contentColor = accentColor),
                             modifier = Modifier
-                                .fillMaxWidth()
+                                .weight(1f)
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("referral_copy_code_button")
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.ContentCopy,
                                 contentDescription = strings.copyCodeAction,
-                                modifier = Modifier.size(18.dp)
+                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Spacer(Modifier.width(6.dp))
                             Text(
                                 text = strings.copyCodeAction,
+                                style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                softWrap = false
                             )
                         }
                     }
                 }
             }
 
-            // 3. Live 3-Metric Referral Summary Row
+            // 3. Compact 4-Metric Referral Summary Row (Success, Pending, Failed, Bonus)
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 ReferralStatBox(
-                    label = strings.referralStatsInvited,
-                    value = "${summary.totalInvited}",
-                    accent = SawariBlue,
-                    surfaceColor = SawariBlueSurface,
+                    label = if (isHindi) "सक्सेस" else "Success",
+                    value = "${summary.rewardedCount}",
+                    accent = SawariEmerald,
+                    surfaceColor = SawariEmeraldSurface,
                     modifier = Modifier.weight(1f)
                 )
                 ReferralStatBox(
@@ -490,14 +514,17 @@ fun ReferralProgramScreen(
                     modifier = Modifier.weight(1f)
                 )
                 ReferralStatBox(
-                    label = strings.referralStatsEarned,
-                    value = if (isCaptain && summary.totalEarnedInr == 0L && summary.totalEarnedHours > 0L) {
-                        "${summary.totalEarnedHours}h"
-                    } else {
-                        "₹${summary.totalEarnedInr}"
-                    },
-                    accent = SawariEmerald,
-                    surfaceColor = SawariEmeraldSurface,
+                    label = if (isHindi) "फेल" else "Failed",
+                    value = "${summary.failedCount}",
+                    accent = SawariCoral,
+                    surfaceColor = SawariCoralSurface,
+                    modifier = Modifier.weight(1f)
+                )
+                ReferralStatBox(
+                    label = if (isHindi) "बोनस" else "Bonus",
+                    value = "₹${summary.totalEarnedInr}",
+                    accent = SawariBlue,
+                    surfaceColor = SawariBlueSurface,
                     modifier = Modifier.weight(1f)
                 )
             }
@@ -613,17 +640,17 @@ fun ReferralProgramScreen(
                 }
             }
 
-            // 5. How It Works (3-Step Guide)
+            // 5. Compact How It Works (3-Step Guide)
             Sawari3DGlassCard(modifier = Modifier.fillMaxWidth()) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
                         text = strings.howItWorksTitle,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -653,8 +680,8 @@ fun ReferralProgramScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -663,7 +690,7 @@ fun ReferralProgramScreen(
                     ) {
                         Text(
                             text = strings.yourReferralsTitle,
-                            style = MaterialTheme.typography.titleMedium,
+                            style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -674,15 +701,56 @@ fun ReferralProgramScreen(
                         ) {
                             Text(
                                 text = "${referrals.size}",
-                                style = MaterialTheme.typography.labelMedium,
+                                style = MaterialTheme.typography.labelSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
                             )
                         }
                     }
 
-                    if (referrals.isEmpty()) {
+                    // Compact Single-Line Status Filter Tabs (zero wrapping, zero clipping)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        val filters = listOf(
+                            Triple("ALL", if (isHindi) "सभी (${summary.totalInvited})" else "All (${summary.totalInvited})", SawariBlue),
+                            Triple("SUCCESS", if (isHindi) "सक्सेस (${summary.rewardedCount})" else "Success (${summary.rewardedCount})", SawariEmerald),
+                            Triple("PENDING", if (isHindi) "पेंडिंग (${summary.pendingCount})" else "Pending (${summary.pendingCount})", SawariAmberDark),
+                            Triple("FAILED", if (isHindi) "फेल (${summary.failedCount})" else "Failed (${summary.failedCount})", SawariCoral)
+                        )
+                        filters.forEach { (key, label, chipColor) ->
+                            val isSelected = selectedFilter == key
+                            Surface(
+                                onClick = { selectedFilter = key },
+                                shape = CircleShape,
+                                color = if (isSelected) chipColor.copy(alpha = 0.2f) else ElevatedCard,
+                                border = BorderStroke(
+                                    width = if (isSelected) 1.4.dp else 1.dp,
+                                    color = if (isSelected) chipColor else GlassBorder
+                                ),
+                                modifier = Modifier.testTag("referral_filter_${key.lowercase()}")
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontSize = 11.sp,
+                                    color = if (isSelected) chipColor else TextSecondary,
+                                    fontWeight = if (isSelected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    if (filteredReferrals.isEmpty()) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -705,7 +773,9 @@ fun ReferralProgramScreen(
                                 )
                             }
                             Text(
-                                text = strings.referralEmptyTitle,
+                                text = if (referrals.isEmpty()) strings.referralEmptyTitle else {
+                                    if (isHindi) "इस श्रेणी में कोई रेफरल नहीं" else "No referrals in this filter"
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -718,13 +788,15 @@ fun ReferralProgramScreen(
                             )
                         }
                     } else {
-                        referrals.forEachIndexed { idx, record ->
+                        filteredReferrals.forEachIndexed { idx, record ->
                             if (idx > 0) {
                                 HorizontalDivider(color = GlassBorder)
                             }
                             ReferralHistoryRow(
                                 record = record,
                                 isCaptain = isCaptain,
+                                isHindi = isHindi,
+                                nowMillis = nowMillis,
                                 rewardedLabel = strings.referralStatusRewarded,
                                 pendingLabel = strings.referralStatusPending,
                                 passHoursSuffix = strings.freePassHoursSuffix
@@ -748,32 +820,35 @@ private fun ReferralStatBox(
     modifier: Modifier = Modifier
 ) {
     Surface(
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(12.dp),
         color = surfaceColor,
-        border = BorderStroke(1.25.dp, accent.copy(alpha = 0.4f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
         modifier = modifier
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 10.dp, vertical = 14.dp),
+                .padding(horizontal = 4.dp, vertical = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Text(
                 text = value,
-                style = MaterialTheme.typography.titleLarge,
+                style = MaterialTheme.typography.titleMedium,
                 color = accent,
                 fontWeight = FontWeight.ExtraBold,
-                maxLines = 1
+                maxLines = 1,
+                softWrap = false
             )
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
+                fontSize = 11.sp,
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis
+                softWrap = false
             )
         }
     }
@@ -789,11 +864,11 @@ private fun ReferralStepRow(
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.Top,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(28.dp)
+                .size(22.dp)
                 .clip(CircleShape)
                 .background(surface),
             contentAlignment = Alignment.Center
@@ -818,14 +893,50 @@ private fun ReferralStepRow(
 private fun ReferralHistoryRow(
     record: ReferralRecord,
     isCaptain: Boolean,
+    isHindi: Boolean,
+    nowMillis: Long,
     rewardedLabel: String,
     pendingLabel: String,
     passHoursSuffix: String
 ) {
+    val uiStatus = remember(record, nowMillis) { record.effectiveStatus(nowMillis) }
     val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
-    val displayTime = remember(record.rewardedAt, record.createdAt) {
-        val ts = if (record.isRewarded && record.rewardedAt > 0L) record.rewardedAt else record.createdAt
+    val displayTime = remember(record.rewardedAt, record.failedAt, record.createdAt, uiStatus) {
+        val ts = when (uiStatus) {
+            ReferralUiStatus.SUCCESS -> if (record.rewardedAt > 0L) record.rewardedAt else record.createdAt
+            ReferralUiStatus.FAILED -> if (record.failedAt > 0L) record.failedAt else record.effectiveExpiresAt.takeIf { it > 0L } ?: record.createdAt
+            ReferralUiStatus.PENDING -> record.createdAt
+        }
         if (ts > 0L) dateFmt.format(Date(ts)) else ""
+    }
+
+    val statusTint = when (uiStatus) {
+        ReferralUiStatus.SUCCESS -> SawariEmerald
+        ReferralUiStatus.PENDING -> SawariAmberDark
+        ReferralUiStatus.FAILED -> SawariCoral
+    }
+    val statusSurface = when (uiStatus) {
+        ReferralUiStatus.SUCCESS -> SawariEmeraldSurface
+        ReferralUiStatus.PENDING -> SawariAmberSurface
+        ReferralUiStatus.FAILED -> SawariCoralSurface
+    }
+    val statusIcon = when (uiStatus) {
+        ReferralUiStatus.SUCCESS -> Icons.Rounded.CheckCircle
+        ReferralUiStatus.PENDING -> Icons.Rounded.HourglassTop
+        ReferralUiStatus.FAILED -> Icons.Rounded.Cancel
+    }
+    val badgeText = when (uiStatus) {
+        ReferralUiStatus.SUCCESS -> rewardedLabel
+        ReferralUiStatus.PENDING -> pendingLabel
+        ReferralUiStatus.FAILED -> if (isHindi) "फेल" else "FAILED"
+    }
+    val statusSubNote = when (uiStatus) {
+        ReferralUiStatus.SUCCESS -> if (isHindi) "बोनस वॉलेट में क्रेडिट हो गया" else "Credited to Bonus Wallet"
+        ReferralUiStatus.PENDING -> {
+            val left = record.remainingWindowLabel(nowMillis)
+            if (isHindi) "1st राइड पेंडिंग • $left (वॉलेट में अभी नहीं जुड़ा)" else "1st ride pending • $left (Not credited yet)"
+        }
+        ReferralUiStatus.FAILED -> if (isHindi) "15 दिन समाप्त — बोनस नहीं मिलेगा" else "15-day window expired • No bonus"
     }
 
     Row(
@@ -840,18 +951,18 @@ private fun ReferralHistoryRow(
             modifier = Modifier
                 .size(40.dp)
                 .clip(CircleShape)
-                .background(if (record.isRewarded) SawariEmeraldSurface else SawariAmberSurface),
+                .background(statusSurface),
             contentAlignment = Alignment.Center
         ) {
             Icon(
-                imageVector = if (record.isRewarded) Icons.Rounded.CheckCircle else Icons.Rounded.HourglassTop,
-                contentDescription = null,
-                tint = if (record.isRewarded) SawariEmerald else SawariAmberDark,
+                imageVector = statusIcon,
+                contentDescription = badgeText,
+                tint = statusTint,
                 modifier = Modifier.size(22.dp)
             )
         }
 
-        Column(modifier = Modifier.weight(1f)) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(
                 text = record.referredName.ifBlank { maskReferralPhone(record.referredPhone) },
                 style = MaterialTheme.typography.titleSmall,
@@ -873,6 +984,14 @@ private fun ReferralHistoryRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            Text(
+                text = statusSubNote,
+                style = MaterialTheme.typography.labelSmall,
+                color = statusTint,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
 
         Column(
@@ -881,17 +1000,17 @@ private fun ReferralHistoryRow(
         ) {
             Surface(
                 shape = CircleShape,
-                color = if (record.isRewarded) SawariEmeraldSurface else SawariAmberSurface
+                color = statusSurface
             ) {
                 Text(
-                    text = if (record.isRewarded) rewardedLabel else pendingLabel,
+                    text = badgeText,
                     style = MaterialTheme.typography.labelSmall,
-                    color = if (record.isRewarded) SawariEmeraldBright else SawariAmberDark,
+                    color = statusTint,
                     fontWeight = FontWeight.ExtraBold,
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
-            if (record.isRewarded) {
+            if (uiStatus == ReferralUiStatus.SUCCESS) {
                 val rewardLabel = when {
                     record.rewardAmountInr > 0L -> "+₹${record.rewardAmountInr}"
                     isCaptain && record.rewardHours > 0L -> "+${record.rewardHours}$passHoursSuffix"
@@ -902,6 +1021,13 @@ private fun ReferralHistoryRow(
                     style = MaterialTheme.typography.labelMedium,
                     color = SawariEmerald,
                     fontWeight = FontWeight.ExtraBold
+                )
+            } else {
+                Text(
+                    text = "₹0",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    fontWeight = FontWeight.SemiBold
                 )
             }
         }

@@ -109,6 +109,8 @@ import Sawari.com.notifications.RideAlertSoundController
 import Sawari.com.notifications.SawariFirebaseMessagingService
 import Sawari.com.notifications.SawariNotificationHelper
 import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.util.DeviceLoginDecision
+import Sawari.com.util.DeviceTrustHelper
 import Sawari.com.util.ImageCompressor
 import Sawari.com.verification.CaptainFaceVerifier
 import Sawari.com.verification.FaceVerificationResult
@@ -167,7 +169,37 @@ enum class AppRole {
     CAPTAIN_REFERRAL,
     CAPTAIN_SPIN_AND_WIN,
     CAPTAIN_SUPPORT,
-    CAPTAIN_SERVICE_ORDERS
+    CAPTAIN_SERVICE_ORDERS,
+    CAPTAIN_KYC_CENTER;
+
+    fun isAuthenticatedUserScreen(): Boolean = when (this) {
+        USER_HOME,
+        USER_WALLET,
+        USER_REFERRAL,
+        USER_SPIN_AND_WIN,
+        USER_SUPPORT,
+        USER_SCHEDULED_RIDES,
+        USER_PARCEL_DELIVERY,
+        USER_RENTAL_OUTSTATION -> true
+        else -> false
+    }
+
+    fun isApprovedCaptainScreen(): Boolean = when (this) {
+        CAPTAIN_DASHBOARD,
+        CAPTAIN_ANALYTICS,
+        CAPTAIN_CHALLENGES,
+        CAPTAIN_DUTY_PASS,
+        CAPTAIN_PROMO_WALLET,
+        CAPTAIN_REFERRAL,
+        CAPTAIN_SPIN_AND_WIN,
+        CAPTAIN_SUPPORT,
+        CAPTAIN_SERVICE_ORDERS,
+        CAPTAIN_KYC_CENTER -> true
+        else -> false
+    }
+
+    fun isPendingCaptainKycScreen(): Boolean =
+        this == CAPTAIN_STATUS || this == CAPTAIN_KYC
 }
 
 enum class CaptainChallengesTab {
@@ -236,7 +268,8 @@ data class PhoneAuthUiState(
     val phoneNumber: String = "",
     val autoFilledCode: String? = null,
     val loginErrorMessage: String? = null,
-    val loginPrompt: DirectLoginPortalPrompt = DirectLoginPortalPrompt.NONE
+    val loginPrompt: DirectLoginPortalPrompt = DirectLoginPortalPrompt.NONE,
+    val isNewDeviceOtpRequired: Boolean = false
 ) {
     val showSignUpPrompt: Boolean get() = loginPrompt == DirectLoginPortalPrompt.SIGN_UP
 }
@@ -989,13 +1022,29 @@ class SawariViewModel(
     @OptIn(ExperimentalCoroutinesApi::class)
     val userReferrals: StateFlow<List<ReferralRecord>> = _activeUserPhone.flatMapLatest { phone ->
         if (phone.isNullOrBlank()) flowOf(emptyList())
-        else repository.observeUserReferrals(phone).catch { emit(emptyList()) }
+        else repository.observeUserReferrals(phone)
+            .onEach { records ->
+                if (records.any { it.isExpiredPending() }) {
+                    viewModelScope.launch {
+                        repository.expireStalePendingReferrals("users", phone, records)
+                    }
+                }
+            }
+            .catch { emit(emptyList()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val captainReferrals: StateFlow<List<ReferralRecord>> = _activeCaptainPhone.flatMapLatest { phone ->
         if (phone.isNullOrBlank()) flowOf(emptyList())
-        else repository.observeCaptainReferrals(phone).catch { emit(emptyList()) }
+        else repository.observeCaptainReferrals(phone)
+            .onEach { records ->
+                if (records.any { it.isExpiredPending() }) {
+                    viewModelScope.launch {
+                        repository.expireStalePendingReferrals("captains", phone, records)
+                    }
+                }
+            }
+            .catch { emit(emptyList()) }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     fun applyUserReferralCode(rawCode: String, onSuccess: () -> Unit = {}) {
@@ -1153,38 +1202,53 @@ class SawariViewModel(
         }
 
         // Auto-Logout Listener #1: Directly watches users/{uid} for the active session.
-        // ONLY triggers forced logout if the profile previously existed (wasLoaded == true)
-        // and was subsequently deleted by Admin — NEVER immediately on initial login/signup.
+        // Handles BOTH:
+        // 1. Admin account deletion (only after profile was previously loaded)
+        // 2. Single-device enforcement: instant auto-logout when account logs in on another device.
         viewModelScope.launch {
             @OptIn(ExperimentalCoroutinesApi::class)
             _activeUserPhone.flatMapLatest { uid ->
                 if (uid.isNullOrBlank()) {
-                    flowOf<Pair<String, Boolean>>("" to false)
+                    flowOf(Triple("", false, null as String?))
                 } else {
                     val deletionGuard = AccountDeletionGuard().apply { reset(uid) }
+                    var legacyBound = false
                     repository.observeUser(uid)
                         .map { remote ->
                             val deletedAfterLoad = deletionGuard.onSnapshot(uid, remote != null)
-                            uid to deletedAfterLoad
+                            if (remote != null && remote.trustedDeviceId.isBlank() && !legacyBound) {
+                                legacyBound = true
+                                launch {
+                                    runCatching {
+                                        repository.updateUserTrustedDevice(
+                                            userId = uid,
+                                            deviceId = resolveDeviceId(),
+                                            deviceModel = DeviceTrustHelper.currentDeviceLabel()
+                                        )
+                                    }
+                                }
+                            }
+                            Triple(uid, deletedAfterLoad, remote?.trustedDeviceId)
                         }
                         .catch { err ->
-                            Log.w("SawariVM", "User deletion observer error for $uid", err)
+                            Log.w("SawariVM", "User session observer error for $uid", err)
                         }
                 }
-            }.collect { (watchedUid, deletedAfterLoad) ->
-                val role = _currentRole.value
-                val isUserScreen = role == AppRole.USER_HOME ||
-                    role == AppRole.USER_WALLET ||
-                    role == AppRole.USER_SUPPORT ||
-                    role == AppRole.USER_SCHEDULED_RIDES ||
-                    role == AppRole.USER_PARCEL_DELIVERY ||
-                    role == AppRole.USER_RENTAL_OUTSTATION
+            }.collect { (watchedUid, deletedAfterLoad, remoteTrustedDeviceId) ->
+                val isUserScreen = _currentRole.value.isAuthenticatedUserScreen()
                 if (watchedUid.isNotBlank() &&
                     _activeUserPhone.value == watchedUid &&
-                    isUserScreen &&
-                    deletedAfterLoad
+                    isUserScreen
                 ) {
-                    forceLogoutDeletedUser()
+                    if (deletedAfterLoad) {
+                        forceLogoutDeletedUser()
+                    } else if (DeviceTrustHelper.shouldForceLogoutForOtherDevice(
+                            remoteTrustedDeviceId = remoteTrustedDeviceId,
+                            currentDeviceId = resolveDeviceId()
+                        )
+                    ) {
+                        forceLogoutOtherDeviceUser()
+                    }
                 }
             }
         }
@@ -1200,37 +1264,83 @@ class SawariViewModel(
         }
 
         // Auto-Logout Listener #2: Directly watches captains/{uid} for the active Captain session.
-        // ONLY triggers forced logout if the approved Captain profile previously existed (wasLoaded == true)
-        // and was subsequently deleted by Admin — NEVER on initial login/signup or pending KYC.
+        // Handles BOTH:
+        // 1. Admin account deletion (only after profile was previously loaded)
+        // 2. Single-device enforcement: instant auto-logout when Captain logs in on another device.
         viewModelScope.launch {
             @OptIn(ExperimentalCoroutinesApi::class)
             _activeCaptainPhone.flatMapLatest { captainUid ->
                 if (captainUid.isNullOrBlank()) {
-                    flowOf<Pair<String, Boolean>>("" to false)
+                    flowOf(Triple("", false, null as String?))
                 } else {
                     val deletionGuard = AccountDeletionGuard().apply { reset(captainUid) }
+                    var legacyBound = false
                     repository.observeCaptain(captainUid)
                         .map { remote ->
                             val deletedAfterLoad = deletionGuard.onSnapshot(captainUid, remote != null)
-                            captainUid to deletedAfterLoad
+                            if (remote != null && remote.trustedDeviceId.isBlank() && !legacyBound) {
+                                legacyBound = true
+                                launch {
+                                    runCatching {
+                                        repository.updateCaptainTrustedDevice(
+                                            captainId = captainUid,
+                                            deviceId = resolveDeviceId(),
+                                            deviceModel = DeviceTrustHelper.currentDeviceLabel(),
+                                            updateCaptainNode = true,
+                                            updateKycNode = false
+                                        )
+                                    }
+                                }
+                            }
+                            Triple(captainUid, deletedAfterLoad, remote?.trustedDeviceId)
                         }
                         .catch { err ->
-                            Log.w("SawariVM", "Captain deletion observer error for $captainUid", err)
+                            Log.w("SawariVM", "Captain session observer error for $captainUid", err)
                         }
                 }
-            }.collect { (watchedUid, deletedAfterLoad) ->
-                val role = _currentRole.value
-                val isApprovedCaptainScreen = role == AppRole.CAPTAIN_DASHBOARD ||
-                    role == AppRole.CAPTAIN_DUTY_PASS ||
-                    role == AppRole.CAPTAIN_PROMO_WALLET ||
-                    role == AppRole.CAPTAIN_SUPPORT ||
-                    role == AppRole.CAPTAIN_SERVICE_ORDERS
+            }.collect { (watchedUid, deletedAfterLoad, remoteTrustedDeviceId) ->
+                val isApprovedCaptainScreen = _currentRole.value.isApprovedCaptainScreen()
                 if (watchedUid.isNotBlank() &&
                     _activeCaptainPhone.value == watchedUid &&
-                    isApprovedCaptainScreen &&
-                    deletedAfterLoad
+                    isApprovedCaptainScreen
                 ) {
-                    forceLogoutDeletedCaptain()
+                    if (deletedAfterLoad) {
+                        forceLogoutDeletedCaptain()
+                    } else if (DeviceTrustHelper.shouldForceLogoutForOtherDevice(
+                            remoteTrustedDeviceId = remoteTrustedDeviceId,
+                            currentDeviceId = resolveDeviceId()
+                        )
+                    ) {
+                        forceLogoutOtherDeviceCaptain()
+                    }
+                }
+            }
+        }
+
+        // Auto-Logout Listener #3: Watches kyc_requests/{uid} for pending/rejected Captain applicants
+        // so single-device enforcement also logs out the old device on KYC/Status screens.
+        viewModelScope.launch {
+            @OptIn(ExperimentalCoroutinesApi::class)
+            _activeCaptainPhone.flatMapLatest { captainUid ->
+                if (captainUid.isNullOrBlank()) {
+                    flowOf("" to (null as String?))
+                } else {
+                    repository.observeKycRequest(captainUid)
+                        .map { remote -> captainUid to remote?.trustedDeviceId }
+                        .catch { err ->
+                            Log.w("SawariVM", "Captain KYC device observer error for $captainUid", err)
+                        }
+                }
+            }.collect { (watchedUid, remoteTrustedDeviceId) ->
+                if (watchedUid.isNotBlank() &&
+                    _activeCaptainPhone.value == watchedUid &&
+                    _currentRole.value.isPendingCaptainKycScreen() &&
+                    DeviceTrustHelper.shouldForceLogoutForOtherDevice(
+                        remoteTrustedDeviceId = remoteTrustedDeviceId,
+                        currentDeviceId = resolveDeviceId()
+                    )
+                ) {
+                    forceLogoutOtherDeviceCaptain()
                 }
             }
         }
@@ -1778,6 +1888,8 @@ class SawariViewModel(
             _isRestoringSession.value = false
             return
         }
+        val deviceId = resolveDeviceId()
+        val deviceModel = DeviceTrustHelper.currentDeviceLabel()
         viewModelScope.launch {
             try {
                 when (target) {
@@ -1785,7 +1897,27 @@ class SawariViewModel(
                         val res = repository.loginUserByPhone(target.uid)
                         res.onSuccess { user ->
                             val resolvedUid = user.userId.ifBlank { target.uid }
-                            _verifiedUser.value = user.copy(id = resolvedUid, userId = resolvedUid)
+                            if (user.trustedDeviceId.isBlank()) {
+                                runCatching {
+                                    repository.updateUserTrustedDevice(resolvedUid, deviceId, deviceModel)
+                                }
+                            } else if (DeviceTrustHelper.evaluateDeviceLoginPolicy(user.trustedDeviceId, deviceId) ==
+                                DeviceLoginDecision.REQUIRE_OTP_VERIFICATION
+                            ) {
+                                runCatching { firebaseAuth.signOut() }
+                                clearUserSessionUid()
+                                _verifiedUser.value = null
+                                _activeUserPhone.value = null
+                                _userAuthMode.value = AuthMode.LOGIN
+                                _currentRole.value = AppRole.USER_AUTH
+                                showMessage("Logged in on another device. Please verify via OTP to log in here.")
+                                return@onSuccess
+                            }
+                            _verifiedUser.value = user.copy(
+                                id = resolvedUid,
+                                userId = resolvedUid,
+                                trustedDeviceId = user.trustedDeviceId.ifBlank { deviceId }
+                            )
                             _activeUserPhone.value = resolvedUid
                             if (_currentRole.value == AppRole.LANDING) {
                                 _currentRole.value = AppRole.USER_HOME
@@ -1800,8 +1932,35 @@ class SawariViewModel(
                             when (lookup) {
                                 is CaptainLookupResult.Approved -> {
                                     val resolvedUid = lookup.captain.userId.ifBlank { target.uid }
+                                    if (lookup.captain.trustedDeviceId.isBlank()) {
+                                        runCatching {
+                                            repository.updateCaptainTrustedDevice(
+                                                captainId = resolvedUid,
+                                                deviceId = deviceId,
+                                                deviceModel = deviceModel,
+                                                updateCaptainNode = true,
+                                                updateKycNode = false
+                                            )
+                                        }
+                                    } else if (DeviceTrustHelper.evaluateDeviceLoginPolicy(lookup.captain.trustedDeviceId, deviceId) ==
+                                        DeviceLoginDecision.REQUIRE_OTP_VERIFICATION
+                                    ) {
+                                        runCatching { firebaseAuth.signOut() }
+                                        clearCaptainSessionUid()
+                                        _verifiedCaptain.value = null
+                                        _captainApplicantDraft.value = null
+                                        _activeCaptainPhone.value = null
+                                        _captainAuthMode.value = AuthMode.LOGIN
+                                        _currentRole.value = AppRole.CAPTAIN_AUTH
+                                        showMessage("Captain account logged in on another device. Please verify via OTP to log in here.")
+                                        return@onSuccess
+                                    }
                                     enforcedInitialOfflineCaptainUid = resolvedUid
-                                    val cap = lookup.captain.copy(id = resolvedUid, userId = resolvedUid)
+                                    val cap = lookup.captain.copy(
+                                        id = resolvedUid,
+                                        userId = resolvedUid,
+                                        trustedDeviceId = lookup.captain.trustedDeviceId.ifBlank { deviceId }
+                                    )
                                     val initialCap = if (cap.onlineActive && !repository.hasCaptainActiveRideOnce(resolvedUid)) {
                                         repository.setCaptainOnlineState(
                                             captain = cap,
@@ -1823,6 +1982,29 @@ class SawariViewModel(
                                 }
                                 is CaptainLookupResult.KycApplication -> {
                                     val resolvedUid = lookup.kyc.captainId.ifBlank { target.uid }
+                                    if (lookup.kyc.trustedDeviceId.isBlank()) {
+                                        runCatching {
+                                            repository.updateCaptainTrustedDevice(
+                                                captainId = resolvedUid,
+                                                deviceId = deviceId,
+                                                deviceModel = deviceModel,
+                                                updateCaptainNode = false,
+                                                updateKycNode = true
+                                            )
+                                        }
+                                    } else if (DeviceTrustHelper.evaluateDeviceLoginPolicy(lookup.kyc.trustedDeviceId, deviceId) ==
+                                        DeviceLoginDecision.REQUIRE_OTP_VERIFICATION
+                                    ) {
+                                        runCatching { firebaseAuth.signOut() }
+                                        clearCaptainSessionUid()
+                                        _verifiedCaptain.value = null
+                                        _captainApplicantDraft.value = null
+                                        _activeCaptainPhone.value = null
+                                        _captainAuthMode.value = AuthMode.LOGIN
+                                        _currentRole.value = AppRole.CAPTAIN_AUTH
+                                        showMessage("Captain account logged in on another device. Please verify via OTP to log in here.")
+                                        return@onSuccess
+                                    }
                                     _verifiedCaptain.value = null
                                     _captainApplicantDraft.value = SawariCaptain(
                                         id = resolvedUid,
@@ -1836,7 +2018,8 @@ class SawariViewModel(
                                         chassisNumber = lookup.kyc.chassisNumber,
                                         kycStatus = lookup.kyc.status,
                                         rejectionReason = lookup.kyc.rejectionReason,
-                                        selfieBase64 = lookup.kyc.selfieBase64
+                                        selfieBase64 = lookup.kyc.selfieBase64,
+                                        trustedDeviceId = lookup.kyc.trustedDeviceId.ifBlank { deviceId }
                                     )
                                     _activeCaptainPhone.value = resolvedUid
                                     if (_currentRole.value == AppRole.LANDING) {
@@ -1894,6 +2077,14 @@ class SawariViewModel(
     }
 
     private fun forceLogoutDeletedUser() {
+        forceLogoutUserWithMessage("Your account was removed by Admin. You have been logged out.")
+    }
+
+    private fun forceLogoutOtherDeviceUser() {
+        forceLogoutUserWithMessage("You were automatically logged out because this account logged in on another device.")
+    }
+
+    private fun forceLogoutUserWithMessage(message: String) {
         runCatching { firebaseAuth.signOut() }
         clearUserSessionUid()
         _verifiedUser.value = null
@@ -1903,10 +2094,18 @@ class SawariViewModel(
         clearPhoneAuthState()
         _userAuthMode.value = AuthMode.LOGIN
         _currentRole.value = AppRole.USER_AUTH
-        showMessage("Your account was removed by Admin. You have been logged out.")
+        showMessage(message)
     }
 
     private fun forceLogoutDeletedCaptain() {
+        forceLogoutCaptainWithMessage("Your Captain account was removed by Admin. You have been logged out.")
+    }
+
+    private fun forceLogoutOtherDeviceCaptain() {
+        forceLogoutCaptainWithMessage("You were automatically logged out because this Captain account logged in on another device.")
+    }
+
+    private fun forceLogoutCaptainWithMessage(message: String) {
         stopIncomingRideAlert()
         enforcedInitialOfflineCaptainUid = null
         runCatching { firebaseAuth.signOut() }
@@ -1919,7 +2118,7 @@ class SawariViewModel(
         clearPhoneAuthState()
         _captainAuthMode.value = AuthMode.LOGIN
         _currentRole.value = AppRole.CAPTAIN_AUTH
-        showMessage("Your Captain account was removed by Admin. You have been logged out.")
+        showMessage(message)
     }
 
     private fun <T> handleStreamError(error: Throwable, fallback: String): UiState<T> {
@@ -2765,12 +2964,17 @@ class SawariViewModel(
         }
     }
 
+    private fun resolveDeviceId(): String =
+        DeviceTrustHelper.resolveCurrentDeviceId(appContext, sessionPrefs)
+
     /**
-     * Direct phone-number login without OTP.
-     * Verifies the entered number against Firebase Realtime Database and enforces that the
-     * registered account type matches the active login portal (User vs Captain).
+     * Device-aware phone-number login:
+     * - Verifies the entered number against Firebase Realtime Database and enforces portal role match.
+     * - If logging in on the SAME trusted device, grants instant login without OTP.
+     * - If logging in on ANOTHER / NEW device, automatically triggers server-side Firebase 6-digit SMS OTP.
      */
     fun submitDirectLogin(
+        activity: Activity?,
         phone: String,
         isCaptainScreen: Boolean
     ) {
@@ -2783,12 +2987,14 @@ class SawariViewModel(
             )
             return
         }
+        val currentDeviceId = resolveDeviceId()
         viewModelScope.launch {
             _isBusy.value = true
             _phoneAuthState.value = _phoneAuthState.value.copy(
                 phoneNumber = cleanPhone,
                 loginErrorMessage = null,
-                loginPrompt = DirectLoginPortalPrompt.NONE
+                loginPrompt = DirectLoginPortalPrompt.NONE,
+                isNewDeviceOtpRequired = false
             )
             try {
                 val res = repository.lookupAccountForDirectLogin(
@@ -2800,6 +3006,33 @@ class SawariViewModel(
                     when (lookup) {
                         is DirectLoginLookupResult.UserAccount -> {
                             val resolvedUid = lookup.user.userId.ifBlank { cleanPhone }
+                            val decision = DeviceTrustHelper.evaluateDeviceLoginPolicy(
+                                registeredTrustedDeviceId = lookup.user.trustedDeviceId,
+                                currentDeviceId = currentDeviceId
+                            )
+                            if (decision == DeviceLoginDecision.REQUIRE_OTP_VERIFICATION) {
+                                if (activity == null) {
+                                    _phoneAuthState.value = _phoneAuthState.value.copy(
+                                        phoneNumber = cleanPhone,
+                                        loginErrorMessage = "New device detected. Unable to launch OTP verification right now.",
+                                        loginPrompt = DirectLoginPortalPrompt.NONE
+                                    )
+                                    return@onSuccess
+                                }
+                                pendingName = lookup.user.name
+                                pendingPhone = cleanPhone
+                                pendingReferralCode = ""
+                                startFirebasePhoneVerification(
+                                    activity = activity,
+                                    cleanPhone = cleanPhone,
+                                    isUser = true,
+                                    mode = AuthMode.LOGIN,
+                                    isResend = false,
+                                    isNewDeviceVerification = true
+                                )
+                                return@onSuccess
+                            }
+
                             saveUserSessionUid(resolvedUid, isDirectLoginSession = true)
                             _verifiedUser.value = lookup.user.copy(id = resolvedUid, userId = resolvedUid)
                             _activeUserPhone.value = resolvedUid
@@ -2809,6 +3042,35 @@ class SawariViewModel(
 
                         is DirectLoginLookupResult.CaptainApproved -> {
                             val resolvedUid = lookup.captain.userId.ifBlank { cleanPhone }
+                            val decision = DeviceTrustHelper.evaluateDeviceLoginPolicy(
+                                registeredTrustedDeviceId = lookup.captain.trustedDeviceId,
+                                currentDeviceId = currentDeviceId
+                            )
+                            if (decision == DeviceLoginDecision.REQUIRE_OTP_VERIFICATION) {
+                                if (activity == null) {
+                                    _phoneAuthState.value = _phoneAuthState.value.copy(
+                                        phoneNumber = cleanPhone,
+                                        loginErrorMessage = "New device detected. Unable to launch OTP verification right now.",
+                                        loginPrompt = DirectLoginPortalPrompt.NONE
+                                    )
+                                    return@onSuccess
+                                }
+                                pendingName = lookup.captain.name
+                                pendingPhone = cleanPhone
+                                pendingVehicleType = VehicleType.fromRaw(lookup.captain.vehicleType)
+                                pendingVehicleSubType = lookup.captain.vehicleSubType
+                                pendingReferralCode = ""
+                                startFirebasePhoneVerification(
+                                    activity = activity,
+                                    cleanPhone = cleanPhone,
+                                    isUser = false,
+                                    mode = AuthMode.LOGIN,
+                                    isResend = false,
+                                    isNewDeviceVerification = true
+                                )
+                                return@onSuccess
+                            }
+
                             enforcedInitialOfflineCaptainUid = resolvedUid
                             val captainProfile = lookup.captain.copy(id = resolvedUid, userId = resolvedUid)
                             val initialCaptain = if (captainProfile.onlineActive) {
@@ -2828,6 +3090,15 @@ class SawariViewModel(
                             } else {
                                 captainProfile
                             }
+                            runCatching {
+                                repository.updateCaptainTrustedDevice(
+                                    captainId = resolvedUid,
+                                    deviceId = currentDeviceId,
+                                    deviceModel = DeviceTrustHelper.currentDeviceLabel(),
+                                    updateCaptainNode = true,
+                                    updateKycNode = false
+                                )
+                            }
                             saveCaptainSessionUid(resolvedUid, isDirectLoginSession = true)
                             _verifiedCaptain.value = initialCaptain
                             _captainApplicantDraft.value = null
@@ -2838,6 +3109,35 @@ class SawariViewModel(
 
                         is DirectLoginLookupResult.CaptainKycApplication -> {
                             val resolvedUid = lookup.kyc.captainId.ifBlank { cleanPhone }
+                            val decision = DeviceTrustHelper.evaluateDeviceLoginPolicy(
+                                registeredTrustedDeviceId = lookup.kyc.trustedDeviceId,
+                                currentDeviceId = currentDeviceId
+                            )
+                            if (decision == DeviceLoginDecision.REQUIRE_OTP_VERIFICATION) {
+                                if (activity == null) {
+                                    _phoneAuthState.value = _phoneAuthState.value.copy(
+                                        phoneNumber = cleanPhone,
+                                        loginErrorMessage = "New device detected. Unable to launch OTP verification right now.",
+                                        loginPrompt = DirectLoginPortalPrompt.NONE
+                                    )
+                                    return@onSuccess
+                                }
+                                pendingName = lookup.kyc.name
+                                pendingPhone = cleanPhone
+                                pendingVehicleType = VehicleType.fromRaw(lookup.kyc.vehicleType)
+                                pendingVehicleSubType = lookup.kyc.vehicleSubType
+                                pendingReferralCode = ""
+                                startFirebasePhoneVerification(
+                                    activity = activity,
+                                    cleanPhone = cleanPhone,
+                                    isUser = false,
+                                    mode = AuthMode.LOGIN,
+                                    isResend = false,
+                                    isNewDeviceVerification = true
+                                )
+                                return@onSuccess
+                            }
+
                             saveCaptainSessionUid(resolvedUid, isDirectLoginSession = true)
                             _verifiedCaptain.value = null
                             _captainApplicantDraft.value = SawariCaptain(
@@ -2852,7 +3152,8 @@ class SawariViewModel(
                                 chassisNumber = lookup.kyc.chassisNumber,
                                 kycStatus = lookup.kyc.status,
                                 rejectionReason = lookup.kyc.rejectionReason,
-                                selfieBase64 = lookup.kyc.selfieBase64
+                                selfieBase64 = lookup.kyc.selfieBase64,
+                                trustedDeviceId = lookup.kyc.trustedDeviceId
                             )
                             _activeCaptainPhone.value = resolvedUid
                             clearPhoneAuthState()
@@ -2937,7 +3238,8 @@ class SawariViewModel(
             cleanPhone = cleanPhone,
             isUser = true,
             mode = mode,
-            isResend = isResend
+            isResend = isResend,
+            isNewDeviceVerification = mode == AuthMode.LOGIN
         )
     }
 
@@ -2976,7 +3278,8 @@ class SawariViewModel(
             cleanPhone = cleanPhone,
             isUser = false,
             mode = mode,
-            isResend = isResend
+            isResend = isResend,
+            isNewDeviceVerification = mode == AuthMode.LOGIN
         )
     }
 
@@ -2985,7 +3288,8 @@ class SawariViewModel(
         cleanPhone: String,
         isUser: Boolean,
         mode: AuthMode,
-        isResend: Boolean
+        isResend: Boolean,
+        isNewDeviceVerification: Boolean = false
     ) {
         _isBusy.value = true
         val e164Phone = "+91$cleanPhone"
@@ -2999,7 +3303,8 @@ class SawariViewModel(
                     _isBusy.value = false
                     _phoneAuthState.value = _phoneAuthState.value.copy(
                         otpSent = true,
-                        autoFilledCode = smsCode
+                        autoFilledCode = smsCode,
+                        isNewDeviceOtpRequired = isNewDeviceVerification
                     )
                 } else {
                     // Play Services instant verification path: still verify credential server-side via FirebaseAuth
@@ -3014,7 +3319,8 @@ class SawariViewModel(
                     otpSent = false,
                     verificationId = null,
                     phoneNumber = cleanPhone,
-                    autoFilledCode = null
+                    autoFilledCode = null,
+                    isNewDeviceOtpRequired = false
                 )
                 showMessage(
                     "Unable to send SMS OTP (${e.localizedMessage ?: "verification failed"}). Please check network & try again."
@@ -3031,9 +3337,16 @@ class SawariViewModel(
                     otpSent = true,
                     verificationId = verificationId,
                     phoneNumber = cleanPhone,
-                    autoFilledCode = null
+                    autoFilledCode = null,
+                    isNewDeviceOtpRequired = isNewDeviceVerification
                 )
-                showMessage("6-digit verification OTP sent to +91 $cleanPhone")
+                showMessage(
+                    if (isNewDeviceVerification) {
+                        "New device detected! 6-digit verification OTP sent to +91 $cleanPhone"
+                    } else {
+                        "6-digit verification OTP sent to +91 $cleanPhone"
+                    }
+                )
             }
         }
 
@@ -3055,7 +3368,8 @@ class SawariViewModel(
                 otpSent = false,
                 verificationId = null,
                 phoneNumber = cleanPhone,
-                autoFilledCode = null
+                autoFilledCode = null,
+                isNewDeviceOtpRequired = false
             )
             showMessage("Unable to send SMS OTP (${e.localizedMessage ?: "error"}). Please try again.")
         }
@@ -3107,9 +3421,13 @@ class SawariViewModel(
                     return@launch
                 }
 
-                val effectivePhone = pendingPhone.ifBlank {
-                    authResult.user?.phoneNumber?.filter { it.isDigit() }?.takeLast(10).orEmpty()
-                }.filter { it.isDigit() }.takeLast(10)
+                val serverVerifiedPhone = authResult.user?.phoneNumber
+                    ?.filter { it.isDigit() }
+                    ?.takeLast(10)
+                    ?.takeIf { it.length == 10 }
+                val effectivePhone = (serverVerifiedPhone ?: pendingPhone)
+                    .filter { it.isDigit() }
+                    .takeLast(10)
                 finalizePhoneSignIn(
                     effectivePhone = effectivePhone,
                     effectiveName = pendingName,
@@ -3137,18 +3455,39 @@ class SawariViewModel(
         isDirectLoginSession: Boolean = false
     ) {
         val cleanUid = effectivePhone.filter { it.isDigit() }.takeLast(10)
+        val currentDeviceId = resolveDeviceId()
+        val currentDeviceModel = DeviceTrustHelper.currentDeviceLabel()
         try {
             if (isUser) {
                 val res = if (mode == AuthMode.LOGIN) {
                     repository.loginUserByPhone(cleanUid)
                 } else {
-                    repository.upsertUserProfile(effectiveName, cleanUid, pendingReferralCode)
+                    repository.upsertUserProfile(
+                        name = effectiveName,
+                        phone = cleanUid,
+                        referralCode = pendingReferralCode,
+                        trustedDeviceId = currentDeviceId,
+                        trustedDeviceModel = currentDeviceModel
+                    )
                 }
                 _isBusy.value = false
                 res.onSuccess { user ->
                     val resolvedUid = user.userId.ifBlank { cleanUid }
+                    if (mode == AuthMode.LOGIN) {
+                        runCatching {
+                            repository.updateUserTrustedDevice(
+                                userId = resolvedUid,
+                                deviceId = currentDeviceId,
+                                deviceModel = currentDeviceModel
+                            )
+                        }
+                    }
                     saveUserSessionUid(resolvedUid, isDirectLoginSession)
-                    _verifiedUser.value = user.copy(id = resolvedUid, userId = resolvedUid)
+                    _verifiedUser.value = user.copy(
+                        id = resolvedUid,
+                        userId = resolvedUid,
+                        trustedDeviceId = currentDeviceId
+                    )
                     _activeUserPhone.value = resolvedUid
                     clearPhoneAuthState()
                     _currentRole.value = AppRole.USER_HOME
@@ -3165,7 +3504,11 @@ class SawariViewModel(
                         is CaptainLookupResult.Approved -> {
                             val resolvedUid = lookup.captain.userId.ifBlank { cleanUid }
                             enforcedInitialOfflineCaptainUid = resolvedUid
-                            val captainProfile = lookup.captain.copy(id = resolvedUid, userId = resolvedUid)
+                            val captainProfile = lookup.captain.copy(
+                                id = resolvedUid,
+                                userId = resolvedUid,
+                                trustedDeviceId = currentDeviceId
+                            )
                             val initialCaptain = if (captainProfile.onlineActive) {
                                 val hasActiveRide = repository.hasCaptainActiveRideOnce(resolvedUid)
                                 if (!hasActiveRide) {
@@ -3183,6 +3526,15 @@ class SawariViewModel(
                             } else {
                                 captainProfile
                             }
+                            runCatching {
+                                repository.updateCaptainTrustedDevice(
+                                    captainId = resolvedUid,
+                                    deviceId = currentDeviceId,
+                                    deviceModel = currentDeviceModel,
+                                    updateCaptainNode = true,
+                                    updateKycNode = false
+                                )
+                            }
                             saveCaptainSessionUid(resolvedUid, isDirectLoginSession)
                             _verifiedCaptain.value = initialCaptain
                             _captainApplicantDraft.value = null
@@ -3193,6 +3545,15 @@ class SawariViewModel(
 
                         is CaptainLookupResult.KycApplication -> {
                             val resolvedUid = lookup.kyc.captainId.ifBlank { cleanUid }
+                            runCatching {
+                                repository.updateCaptainTrustedDevice(
+                                    captainId = resolvedUid,
+                                    deviceId = currentDeviceId,
+                                    deviceModel = currentDeviceModel,
+                                    updateCaptainNode = false,
+                                    updateKycNode = true
+                                )
+                            }
                             saveCaptainSessionUid(resolvedUid, isDirectLoginSession)
                             _verifiedCaptain.value = null
                             _captainApplicantDraft.value = SawariCaptain(
@@ -3207,7 +3568,8 @@ class SawariViewModel(
                                 chassisNumber = lookup.kyc.chassisNumber,
                                 kycStatus = lookup.kyc.status,
                                 rejectionReason = lookup.kyc.rejectionReason,
-                                selfieBase64 = lookup.kyc.selfieBase64
+                                selfieBase64 = lookup.kyc.selfieBase64,
+                                trustedDeviceId = currentDeviceId
                             )
                             _activeCaptainPhone.value = resolvedUid
                             clearPhoneAuthState()
@@ -3229,7 +3591,8 @@ class SawariViewModel(
                                     vehicleType = effectiveVehicle.name,
                                     vehicleSubType = if (effectiveVehicle == VehicleType.BIKE) pendingVehicleSubType else VEHICLE_SUBTYPE_STANDARD,
                                     kycStatus = KycStatus.NOT_SUBMITTED.wireValue,
-                                    status = "active"
+                                    status = "active",
+                                    trustedDeviceId = currentDeviceId
                                 )
                                 _activeCaptainPhone.value = cleanUid
                                 clearPhoneAuthState()
@@ -3422,7 +3785,7 @@ class SawariViewModel(
         val activePromo = _selectedUserPromo.value?.takeIf { promo ->
             userPromos.value.any { it.id == promo.id && it.isActive }
         }
-        val wantWallet = _useWalletForBooking.value && passenger.walletBalance > 0L
+        val wantWallet = _useWalletForBooking.value && passenger.totalRideUsableWalletBalance > 0L
         val distKm = osrmDistKm ?: BijnorGeoFence.calculateRoadDistanceKm(
             pickup.lat, pickup.lng, drop.lat, drop.lng
         )
@@ -3439,7 +3802,7 @@ class SawariViewModel(
         val estimatedPayable = (estimatedBaseFare - estimatedDiscount).coerceAtLeast(0L) + estimatedPlatformFee
         val (expectedWalletPaid, _) = calculateWalletPaymentSplit(
             payableFareInr = estimatedPayable,
-            usableWalletBalanceInr = passenger.walletBalance,
+            usableWalletBalanceInr = passenger.totalRideUsableWalletBalance,
             useWallet = wantWallet
         )
         viewModelScope.launch {
@@ -3678,7 +4041,9 @@ class SawariViewModel(
                 evPurchaseBillBase64 = evPurchaseBillBase64,
                 captainWithEvPhotoBase64 = captainWithEvPhotoBase64,
                 selfieBase64 = selfieBase64,
-                referredByCaptainPhone = pendingReferralCode
+                referredByCaptainPhone = pendingReferralCode,
+                trustedDeviceId = resolveDeviceId(),
+                trustedDeviceModel = DeviceTrustHelper.currentDeviceLabel()
             )
             _isBusy.value = false
             res.onSuccess {
@@ -3700,6 +4065,35 @@ class SawariViewModel(
                 showMessage("KYC submitted! Awaiting Admin verification.")
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "KYC submission failed")
+            }
+        }
+    }
+
+    fun openCaptainKycCenter() {
+        activeOrderNavigationBlockMessage(AppRole.CAPTAIN_KYC_CENTER)?.let { showMessage(it); return }
+        _currentRole.value = AppRole.CAPTAIN_KYC_CENTER
+    }
+
+    fun submitCaptainReKycDocuments(
+        captain: SawariCaptain,
+        uploadedDocs: Map<String, String>,
+        updatedIdNumbers: Map<String, String>,
+        onSuccessCallback: () -> Unit = {}
+    ) {
+        if (!requireLiveInternetOrWarn("Internet required to upload KYC documents.")) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitCaptainReKycDocuments(
+                captain = captain,
+                uploadedDocs = uploadedDocs,
+                updatedIdNumbers = updatedIdNumbers
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                onSuccessCallback()
+                showMessage("KYC documents uploaded! Pending Admin verification.")
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to upload KYC documents")
             }
         }
     }
