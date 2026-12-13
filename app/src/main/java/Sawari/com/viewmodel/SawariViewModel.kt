@@ -109,16 +109,14 @@ import Sawari.com.notifications.RideAlertSoundController
 import Sawari.com.notifications.SawariFirebaseMessagingService
 import Sawari.com.notifications.SawariNotificationHelper
 import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.util.AUTH_OTP_RESEND_COOLDOWN_SEC
+import Sawari.com.util.AuthOtpQueueHelper
 import Sawari.com.util.DeviceLoginDecision
 import Sawari.com.util.DeviceTrustHelper
 import Sawari.com.util.ImageCompressor
 import Sawari.com.verification.CaptainFaceVerifier
 import Sawari.com.verification.FaceVerificationResult
-import com.google.firebase.FirebaseException
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.auth.PhoneAuthCredential
-import com.google.firebase.auth.PhoneAuthOptions
-import com.google.firebase.auth.PhoneAuthProvider
 import com.google.firebase.messaging.FirebaseMessaging
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -138,9 +136,8 @@ import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.mapNotNull
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
-import java.util.concurrent.TimeUnit
 
 enum class AuthMode {
     SIGNUP,
@@ -269,7 +266,9 @@ data class PhoneAuthUiState(
     val autoFilledCode: String? = null,
     val loginErrorMessage: String? = null,
     val loginPrompt: DirectLoginPortalPrompt = DirectLoginPortalPrompt.NONE,
-    val isNewDeviceOtpRequired: Boolean = false
+    val isNewDeviceOtpRequired: Boolean = false,
+    val resendSecondsRemaining: Int = 0,
+    val otpErrorMessage: String? = null
 ) {
     val showSignUpPrompt: Boolean get() = loginPrompt == DirectLoginPortalPrompt.SIGN_UP
 }
@@ -376,11 +375,10 @@ class SawariViewModel(
     private var notifiedChallengeIds = mutableSetOf<String>()
     private var challengeBaselineSeeded = false
 
-    // Real Firebase Phone Auth state
     private val _phoneAuthState = MutableStateFlow(PhoneAuthUiState())
     val phoneAuthState: StateFlow<PhoneAuthUiState> = _phoneAuthState.asStateFlow()
 
-    private var resendToken: PhoneAuthProvider.ForceResendingToken? = null
+    private var otpResendTimerJob: Job? = null
     private var pendingPhone = ""
     private var pendingName = ""
     private var pendingVehicleType = VehicleType.BIKE
@@ -2946,12 +2944,29 @@ class SawariViewModel(
         }
     }
 
-    // ---- REAL FIREBASE PHONE AUTHENTICATION FLOW ----
-
     fun clearPhoneAuthState() {
+        otpResendTimerJob?.cancel()
+        otpResendTimerJob = null
         _phoneAuthState.value = PhoneAuthUiState()
-        resendToken = null
         _isBusy.value = false
+    }
+
+    fun clearOtpError() {
+        if (_phoneAuthState.value.otpErrorMessage != null) {
+            _phoneAuthState.update { it.copy(otpErrorMessage = null) }
+        }
+    }
+
+    private fun startOtpResendCountdown() {
+        otpResendTimerJob?.cancel()
+        otpResendTimerJob = viewModelScope.launch {
+            var remaining = AUTH_OTP_RESEND_COOLDOWN_SEC
+            while (remaining > 0) {
+                delay(1000L)
+                remaining -= 1
+                _phoneAuthState.update { it.copy(resendSecondsRemaining = remaining) }
+            }
+        }
     }
 
     fun clearLoginError() {
@@ -2967,18 +2982,12 @@ class SawariViewModel(
     private fun resolveDeviceId(): String =
         DeviceTrustHelper.resolveCurrentDeviceId(appContext, sessionPrefs)
 
-    /**
-     * Device-aware phone-number login:
-     * - Verifies the entered number against Firebase Realtime Database and enforces portal role match.
-     * - If logging in on the SAME trusted device, grants instant login without OTP.
-     * - If logging in on ANOTHER / NEW device, automatically triggers server-side Firebase 6-digit SMS OTP.
-     */
     fun submitDirectLogin(
         activity: Activity?,
         phone: String,
         isCaptainScreen: Boolean
     ) {
-        val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
+        val cleanPhone = AuthOtpQueueHelper.normalizeIndianPhone(phone)
         if (cleanPhone.length != 10) {
             _phoneAuthState.value = _phoneAuthState.value.copy(
                 phoneNumber = cleanPhone,
@@ -2994,7 +3003,8 @@ class SawariViewModel(
                 phoneNumber = cleanPhone,
                 loginErrorMessage = null,
                 loginPrompt = DirectLoginPortalPrompt.NONE,
-                isNewDeviceOtpRequired = false
+                isNewDeviceOtpRequired = false,
+                otpErrorMessage = null
             )
             try {
                 val res = repository.lookupAccountForDirectLogin(
@@ -3011,22 +3021,12 @@ class SawariViewModel(
                                 currentDeviceId = currentDeviceId
                             )
                             if (decision == DeviceLoginDecision.REQUIRE_OTP_VERIFICATION) {
-                                if (activity == null) {
-                                    _phoneAuthState.value = _phoneAuthState.value.copy(
-                                        phoneNumber = cleanPhone,
-                                        loginErrorMessage = "New device detected. Unable to launch OTP verification right now.",
-                                        loginPrompt = DirectLoginPortalPrompt.NONE
-                                    )
-                                    return@onSuccess
-                                }
                                 pendingName = lookup.user.name
                                 pendingPhone = cleanPhone
                                 pendingReferralCode = ""
-                                startFirebasePhoneVerification(
-                                    activity = activity,
+                                sendRtdbAuthOtp(
                                     cleanPhone = cleanPhone,
                                     isUser = true,
-                                    mode = AuthMode.LOGIN,
                                     isResend = false,
                                     isNewDeviceVerification = true
                                 )
@@ -3047,24 +3047,14 @@ class SawariViewModel(
                                 currentDeviceId = currentDeviceId
                             )
                             if (decision == DeviceLoginDecision.REQUIRE_OTP_VERIFICATION) {
-                                if (activity == null) {
-                                    _phoneAuthState.value = _phoneAuthState.value.copy(
-                                        phoneNumber = cleanPhone,
-                                        loginErrorMessage = "New device detected. Unable to launch OTP verification right now.",
-                                        loginPrompt = DirectLoginPortalPrompt.NONE
-                                    )
-                                    return@onSuccess
-                                }
                                 pendingName = lookup.captain.name
                                 pendingPhone = cleanPhone
                                 pendingVehicleType = VehicleType.fromRaw(lookup.captain.vehicleType)
                                 pendingVehicleSubType = lookup.captain.vehicleSubType
                                 pendingReferralCode = ""
-                                startFirebasePhoneVerification(
-                                    activity = activity,
+                                sendRtdbAuthOtp(
                                     cleanPhone = cleanPhone,
                                     isUser = false,
-                                    mode = AuthMode.LOGIN,
                                     isResend = false,
                                     isNewDeviceVerification = true
                                 )
@@ -3114,24 +3104,14 @@ class SawariViewModel(
                                 currentDeviceId = currentDeviceId
                             )
                             if (decision == DeviceLoginDecision.REQUIRE_OTP_VERIFICATION) {
-                                if (activity == null) {
-                                    _phoneAuthState.value = _phoneAuthState.value.copy(
-                                        phoneNumber = cleanPhone,
-                                        loginErrorMessage = "New device detected. Unable to launch OTP verification right now.",
-                                        loginPrompt = DirectLoginPortalPrompt.NONE
-                                    )
-                                    return@onSuccess
-                                }
                                 pendingName = lookup.kyc.name
                                 pendingPhone = cleanPhone
                                 pendingVehicleType = VehicleType.fromRaw(lookup.kyc.vehicleType)
                                 pendingVehicleSubType = lookup.kyc.vehicleSubType
                                 pendingReferralCode = ""
-                                startFirebasePhoneVerification(
-                                    activity = activity,
+                                sendRtdbAuthOtp(
                                     cleanPhone = cleanPhone,
                                     isUser = false,
-                                    mode = AuthMode.LOGIN,
                                     isResend = false,
                                     isNewDeviceVerification = true
                                 )
@@ -3217,7 +3197,8 @@ class SawariViewModel(
         isResend: Boolean = false,
         referralCode: String = ""
     ) {
-        val cleanPhone = phone.filter { it.isDigit() }
+        val rawInput = phone.ifBlank { _phoneAuthState.value.phoneNumber }
+        val cleanPhone = AuthOtpQueueHelper.normalizeIndianPhone(rawInput)
         if (mode == AuthMode.SIGNUP && name.trim().isEmpty()) {
             showMessage("Please enter your full name.")
             return
@@ -3226,18 +3207,14 @@ class SawariViewModel(
             showMessage("Please enter a valid 10-digit mobile number.")
             return
         }
-        if (activity == null) {
-            showMessage("Unable to launch verification. Please try again.")
-            return
-        }
-        pendingName = name.trim()
         pendingPhone = cleanPhone
-        pendingReferralCode = referralCode.filter { it.isDigit() }
-        startFirebasePhoneVerification(
-            activity = activity,
+        if (mode == AuthMode.SIGNUP) {
+            pendingName = name.trim()
+            pendingReferralCode = referralCode.filter { it.isDigit() }
+        }
+        sendRtdbAuthOtp(
             cleanPhone = cleanPhone,
             isUser = true,
-            mode = mode,
             isResend = isResend,
             isNewDeviceVerification = mode == AuthMode.LOGIN
         )
@@ -3253,7 +3230,8 @@ class SawariViewModel(
         referralCode: String = "",
         vehicleSubType: String = VEHICLE_SUBTYPE_STANDARD
     ) {
-        val cleanPhone = phone.filter { it.isDigit() }
+        val rawInput = phone.ifBlank { _phoneAuthState.value.phoneNumber }
+        val cleanPhone = AuthOtpQueueHelper.normalizeIndianPhone(rawInput)
         if (mode == AuthMode.SIGNUP && name.trim().isEmpty()) {
             showMessage("Please enter your full name.")
             return
@@ -3262,84 +3240,57 @@ class SawariViewModel(
             showMessage("Please enter a valid 10-digit mobile number.")
             return
         }
-        if (activity == null) {
-            showMessage("Unable to launch verification. Please try again.")
-            return
-        }
-        pendingName = name.trim()
         pendingPhone = cleanPhone
-        pendingVehicleType = vehicleType
-        pendingVehicleSubType = if (vehicleType == VehicleType.BIKE &&
-            vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true)
-        ) VEHICLE_SUBTYPE_LOW_SPEED_EV else VEHICLE_SUBTYPE_STANDARD
-        pendingReferralCode = referralCode.filter { it.isDigit() }
-        startFirebasePhoneVerification(
-            activity = activity,
+        if (mode == AuthMode.SIGNUP) {
+            pendingName = name.trim()
+            pendingVehicleType = vehicleType
+            pendingVehicleSubType = if (
+                vehicleType == VehicleType.BIKE &&
+                vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true)
+            ) VEHICLE_SUBTYPE_LOW_SPEED_EV else VEHICLE_SUBTYPE_STANDARD
+            pendingReferralCode = referralCode.filter { it.isDigit() }
+        }
+        sendRtdbAuthOtp(
             cleanPhone = cleanPhone,
             isUser = false,
-            mode = mode,
             isResend = isResend,
             isNewDeviceVerification = mode == AuthMode.LOGIN
         )
     }
 
-    private fun startFirebasePhoneVerification(
-        activity: Activity,
+    private fun sendRtdbAuthOtp(
         cleanPhone: String,
         isUser: Boolean,
-        mode: AuthMode,
         isResend: Boolean,
         isNewDeviceVerification: Boolean = false
     ) {
-        _isBusy.value = true
-        val e164Phone = "+91$cleanPhone"
-
-        val callbacks = object : PhoneAuthProvider.OnVerificationStateChangedCallbacks() {
-            override fun onVerificationCompleted(credential: PhoneAuthCredential) {
-                val smsCode = credential.smsCode
-                val existingVerId = _phoneAuthState.value.verificationId
-                if (!smsCode.isNullOrBlank() && !existingVerId.isNullOrBlank()) {
-                    // Populate the 6-digit SMS code so user confirms via strict server-side OTP verification
-                    _isBusy.value = false
-                    _phoneAuthState.value = _phoneAuthState.value.copy(
-                        otpSent = true,
-                        autoFilledCode = smsCode,
-                        isNewDeviceOtpRequired = isNewDeviceVerification
-                    )
-                } else {
-                    // Play Services instant verification path: still verify credential server-side via FirebaseAuth
-                    completeServerPhoneSignIn(credential, isUser, mode)
-                }
-            }
-
-            override fun onVerificationFailed(e: FirebaseException) {
-                Log.e("SawariPhoneAuth", "Firebase Phone Auth failed", e)
-                _isBusy.value = false
-                _phoneAuthState.value = PhoneAuthUiState(
-                    otpSent = false,
-                    verificationId = null,
-                    phoneNumber = cleanPhone,
-                    autoFilledCode = null,
-                    isNewDeviceOtpRequired = false
-                )
-                showMessage(
-                    "Unable to send SMS OTP (${e.localizedMessage ?: "verification failed"}). Please check network & try again."
-                )
-            }
-
-            override fun onCodeSent(
-                verificationId: String,
-                token: PhoneAuthProvider.ForceResendingToken
-            ) {
-                resendToken = token
-                _isBusy.value = false
+        val remaining = _phoneAuthState.value.resendSecondsRemaining
+        if (isResend && remaining > 0) {
+            showMessage("Please wait ${remaining}s before requesting a new OTP.")
+            return
+        }
+        val role = if (isUser) "USER" else "CAPTAIN"
+        viewModelScope.launch {
+            _isBusy.value = true
+            _phoneAuthState.update { it.copy(otpErrorMessage = null) }
+            val generatedOtp = AuthOtpQueueHelper.generateSixDigitOtp()
+            val enqueueRes = repository.enqueueAuthOtpRequest(
+                normalizedPhone = cleanPhone,
+                role = role,
+                otp = generatedOtp
+            )
+            _isBusy.value = false
+            enqueueRes.onSuccess {
                 _phoneAuthState.value = PhoneAuthUiState(
                     otpSent = true,
-                    verificationId = verificationId,
+                    verificationId = cleanPhone,
                     phoneNumber = cleanPhone,
                     autoFilledCode = null,
-                    isNewDeviceOtpRequired = isNewDeviceVerification
+                    isNewDeviceOtpRequired = isNewDeviceVerification,
+                    resendSecondsRemaining = AUTH_OTP_RESEND_COOLDOWN_SEC,
+                    otpErrorMessage = null
                 )
+                startOtpResendCountdown()
                 showMessage(
                     if (isNewDeviceVerification) {
                         "New device detected! 6-digit verification OTP sent to +91 $cleanPhone"
@@ -3347,101 +3298,82 @@ class SawariViewModel(
                         "6-digit verification OTP sent to +91 $cleanPhone"
                     }
                 )
+            }.onFailure { err ->
+                val msg = err.localizedMessage ?: "Unable to send OTP. Please check your internet connection."
+                _phoneAuthState.update {
+                    it.copy(
+                        phoneNumber = cleanPhone,
+                        otpErrorMessage = msg
+                    )
+                }
+                showMessage(msg)
             }
-        }
-
-        val optionsBuilder = PhoneAuthOptions.newBuilder(firebaseAuth)
-            .setPhoneNumber(e164Phone)
-            .setTimeout(60L, TimeUnit.SECONDS)
-            .setActivity(activity)
-            .setCallbacks(callbacks)
-
-        if (isResend && resendToken != null) {
-            optionsBuilder.setForceResendingToken(resendToken!!)
-        }
-
-        try {
-            PhoneAuthProvider.verifyPhoneNumber(optionsBuilder.build())
-        } catch (e: Exception) {
-            _isBusy.value = false
-            _phoneAuthState.value = PhoneAuthUiState(
-                otpSent = false,
-                verificationId = null,
-                phoneNumber = cleanPhone,
-                autoFilledCode = null,
-                isNewDeviceOtpRequired = false
-            )
-            showMessage("Unable to send SMS OTP (${e.localizedMessage ?: "error"}). Please try again.")
         }
     }
 
     fun verifyUserPhoneOtp(enteredOtp: String, mode: AuthMode) {
-        val verId = _phoneAuthState.value.verificationId
-        val cleanOtp = enteredOtp.filter { it.isDigit() }
-        if (cleanOtp.length != 6) {
-            showMessage("Please enter a valid 6-digit SMS OTP.")
-            return
-        }
-        if (verId.isNullOrBlank()) {
-            showMessage("Please request an SMS OTP first.")
-            return
-        }
-        val credential = PhoneAuthProvider.getCredential(verId, cleanOtp)
-        completeServerPhoneSignIn(credential, isUser = true, mode = mode)
+        verifyRtdbPhoneOtp(enteredOtp = enteredOtp, isUser = true, mode = mode)
     }
 
     fun verifyCaptainPhoneOtp(enteredOtp: String, mode: AuthMode) {
-        val verId = _phoneAuthState.value.verificationId
-        val cleanOtp = enteredOtp.filter { it.isDigit() }
-        if (cleanOtp.length != 6) {
-            showMessage("Please enter a valid 6-digit SMS OTP.")
-            return
-        }
-        if (verId.isNullOrBlank()) {
-            showMessage("Please request an SMS OTP first.")
-            return
-        }
-        val credential = PhoneAuthProvider.getCredential(verId, cleanOtp)
-        completeServerPhoneSignIn(credential, isUser = false, mode = mode)
+        verifyRtdbPhoneOtp(enteredOtp = enteredOtp, isUser = false, mode = mode)
     }
 
-    private fun completeServerPhoneSignIn(
-        credential: PhoneAuthCredential,
+    private fun verifyRtdbPhoneOtp(
+        enteredOtp: String,
         isUser: Boolean,
         mode: AuthMode
     ) {
+        val cleanOtp = enteredOtp.filter { it.isDigit() }
+        val targetPhone = AuthOtpQueueHelper.normalizeIndianPhone(
+            _phoneAuthState.value.phoneNumber.ifBlank { pendingPhone }
+        )
+        if (cleanOtp.length != 6) {
+            val msg = "Please enter a valid 6-digit OTP."
+            _phoneAuthState.update { it.copy(otpErrorMessage = msg) }
+            showMessage(msg)
+            return
+        }
+        if (targetPhone.length != 10 || !_phoneAuthState.value.otpSent) {
+            val msg = "Please request an OTP first."
+            _phoneAuthState.update { it.copy(otpErrorMessage = msg) }
+            showMessage(msg)
+            return
+        }
+        val expectedRole = if (isUser) "USER" else "CAPTAIN"
         viewModelScope.launch {
             _isBusy.value = true
+            _phoneAuthState.update { it.copy(otpErrorMessage = null) }
             try {
-                // Strictly verify OTP server-side with Firebase Authentication before any navigation
-                val authResult = firebaseAuth.signInWithCredential(credential).await()
-                if (authResult.user == null) {
+                val verifyRes = repository.verifyAndConsumeAuthOtp(
+                    normalizedPhone = targetPhone,
+                    enteredOtp = cleanOtp,
+                    expectedRole = expectedRole
+                )
+                if (verifyRes.isFailure) {
                     _isBusy.value = false
-                    showMessage("Firebase authentication failed. Please verify your OTP again.")
+                    val msg = verifyRes.exceptionOrNull()?.localizedMessage
+                        ?: "Invalid or expired 6-digit OTP. Please try again."
+                    _phoneAuthState.update { it.copy(otpErrorMessage = msg) }
+                    showMessage(msg)
                     return@launch
                 }
-
-                val serverVerifiedPhone = authResult.user?.phoneNumber
-                    ?.filter { it.isDigit() }
-                    ?.takeLast(10)
-                    ?.takeIf { it.length == 10 }
-                val effectivePhone = (serverVerifiedPhone ?: pendingPhone)
-                    .filter { it.isDigit() }
-                    .takeLast(10)
                 finalizePhoneSignIn(
-                    effectivePhone = effectivePhone,
+                    effectivePhone = targetPhone,
                     effectiveName = pendingName,
                     effectiveVehicle = pendingVehicleType,
                     isUser = isUser,
                     mode = mode,
-                    isDirectLoginSession = false
+                    isDirectLoginSession = true
                 )
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 Log.e("SawariPhoneAuth", "OTP verification failed", e)
                 _isBusy.value = false
-                showMessage(e.localizedMessage ?: "Invalid or expired 6-digit OTP. Please try again.")
+                val msg = e.localizedMessage ?: "Invalid or expired 6-digit OTP. Please try again."
+                _phoneAuthState.update { it.copy(otpErrorMessage = msg) }
+                showMessage(msg)
             }
         }
     }
@@ -3452,9 +3384,9 @@ class SawariViewModel(
         effectiveVehicle: VehicleType,
         isUser: Boolean,
         mode: AuthMode,
-        isDirectLoginSession: Boolean = false
+        isDirectLoginSession: Boolean = true
     ) {
-        val cleanUid = effectivePhone.filter { it.isDigit() }.takeLast(10)
+        val cleanUid = AuthOtpQueueHelper.normalizeIndianPhone(effectivePhone)
         val currentDeviceId = resolveDeviceId()
         val currentDeviceModel = DeviceTrustHelper.currentDeviceLabel()
         try {
@@ -3495,8 +3427,6 @@ class SawariViewModel(
                     showMessage(err.localizedMessage ?: "Unable to verify user profile")
                 }
             } else {
-                // Deferred Captain Profile Creation: NEVER create /captains/{phone} on signup.
-                // Only look up existing approved captain or submitted KYC application.
                 val lookupRes = repository.lookupCaptainByPhone(cleanUid)
                 _isBusy.value = false
                 lookupRes.onSuccess { lookup ->
@@ -3580,7 +3510,6 @@ class SawariViewModel(
                             if (mode == AuthMode.LOGIN) {
                                 showMessage("No Captain account or KYC application found for $cleanUid. Please Sign Up first.")
                             } else {
-                                // Keep applicant in memory ONLY until KYC is submitted and Admin approves
                                 saveCaptainSessionUid(cleanUid, isDirectLoginSession)
                                 _verifiedCaptain.value = null
                                 _captainApplicantDraft.value = SawariCaptain(
@@ -5157,6 +5086,8 @@ class SawariViewModel(
 
     override fun onCleared() {
         super.onCleared()
+        otpResendTimerJob?.cancel()
+        otpResendTimerJob = null
         authStateListener?.let { listener ->
             runCatching { firebaseAuth.removeAuthStateListener(listener) }
         }

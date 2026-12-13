@@ -394,14 +394,14 @@ fun SafetyShieldSosMenuDialog(
     isCaptain: Boolean,
     latitude: Double,
     longitude: Double,
-    adminHelplinePhone: String = "+919999999999",
+    adminHelplinePhone: String = "",
     isBusy: Boolean = false,
     onTriggerEmergencySosToAdmin: () -> Unit,
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val strings = LocalSawariStrings.current
-    val cleanHelpline = adminHelplinePhone.trim().ifBlank { "+919999999999" }
+    val cleanHelpline = adminHelplinePhone.trim().takeIf { it.isNotBlank() && it != "+919999999999" }.orEmpty()
     val areaName = remember(latitude, longitude) {
         BijnorGeoFence.resolveNearestAreaName(latitude, longitude)
     }
@@ -525,20 +525,22 @@ fun SafetyShieldSosMenuDialog(
                         Spacer(Modifier.width(4.dp))
                         Text("112", fontWeight = FontWeight.ExtraBold, maxLines = 1)
                     }
-                    OutlinedButton(
-                        onClick = { SafetyRadarEngine.openPhoneDialer(context, cleanHelpline) },
-                        border = BorderStroke(1.2.dp, SawariAmber),
-                        colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier
-                            .weight(1.3f)
-                            .height(48.dp)
-                            .testTag("sos_call_helpline_button")
-                    ) {
-                        Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp), tint = SawariAmber)
-                        Spacer(Modifier.width(4.dp))
-                        Text("Helpline", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                    if (cleanHelpline.isNotBlank()) {
+                        OutlinedButton(
+                            onClick = { SafetyRadarEngine.openPhoneDialer(context, cleanHelpline) },
+                            border = BorderStroke(1.2.dp, SawariAmber),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = TextPrimary),
+                            shape = RoundedCornerShape(12.dp),
+                            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(48.dp)
+                                .testTag("sos_call_helpline_button")
+                        ) {
+                            Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp), tint = SawariAmber)
+                            Spacer(Modifier.width(4.dp))
+                            Text("Helpline", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                        }
                     }
                 }
             }

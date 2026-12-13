@@ -1328,7 +1328,7 @@ data class SawariRide(
     val waitingChargeInr: Long = 0L,
     val waitingChargeRatePerMin: Long = 2L,
     val freeWaitingMinutes: Long = 3L,
-    val rideOtp: String = "0000",
+    val rideOtp: String = "",
     val status: String = RideStatus.SEARCHING.wireValue,
     val cancelledBy: String = "",
     val cancellationReason: String = "",
@@ -1784,7 +1784,7 @@ data class FareSlabConfig(
 data class FareSettings(
     val freeWaitingMinutes: Long = 3L,
     val waitingChargePerMinuteInr: Long = 2L,
-    val adminHelplinePhone: String = "+919999999999",
+    val adminHelplinePhone: String = "",
     val bikeBaseFareInr: Long = 20L,
     val bikePerKmInr: Long = 7L,
     val autoBaseFareInr: Long = 35L,

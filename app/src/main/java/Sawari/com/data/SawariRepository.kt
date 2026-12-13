@@ -64,6 +64,8 @@ import Sawari.com.model.sortQueuedDutyPassesFifo
 import Sawari.com.model.validateApplyReferralCode
 import Sawari.com.model.validateCaptainKycSubmission
 import Sawari.com.model.validateFourDigitPickupOtp
+import Sawari.com.util.AuthOtpQueueHelper
+import Sawari.com.util.AuthOtpValidationResult
 import Sawari.com.util.SawariAntiFraudGuard
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
@@ -628,7 +630,7 @@ class SawariRepository(
             waitingChargeInr = lng("waitingChargeInr", 0L),
             waitingChargeRatePerMin = lng("waitingChargeRatePerMin", 2L),
             freeWaitingMinutes = lng("freeWaitingMinutes", 3L),
-            rideOtp = str("rideOtp", "0000"),
+            rideOtp = str("rideOtp", ""),
             status = str("status", RideStatus.SEARCHING.wireValue),
             cancelledBy = str("cancelledBy"),
             cancellationReason = str("cancellationReason"),
@@ -1712,6 +1714,131 @@ class SawariRepository(
             }
 
             Result.success(CaptainLookupResult.NotFound)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun enqueueAuthOtpRequest(
+        normalizedPhone: String,
+        role: String,
+        otp: String
+    ): Result<Unit> {
+        return try {
+            val cleanPhone = AuthOtpQueueHelper.normalizeIndianPhone(normalizedPhone)
+            val cleanOtp = otp.filter { it.isDigit() }
+            require(cleanPhone.length == 10) { "Please enter a valid 10-digit mobile number." }
+            require(cleanOtp.length == 6) { "Invalid OTP generated." }
+
+            val pushId = rtdb.getReference("sms_gateway_queue").push().key
+                ?: "sms_${System.currentTimeMillis()}_${cleanPhone}"
+            val updates = mapOf<String, Any?>(
+                "auth_otp_requests/$cleanPhone" to AuthOtpQueueHelper.buildAuthOtpRequestPayload(
+                    otp = cleanOtp,
+                    role = role,
+                    nowMillis = System.currentTimeMillis()
+                ),
+                "sms_gateway_queue/$pushId" to AuthOtpQueueHelper.buildSmsGatewayQueuePayload(
+                    normalizedPhone = cleanPhone,
+                    otp = cleanOtp,
+                    createdAtValue = ServerValue.TIMESTAMP
+                )
+            )
+            withTimeout(12_000L) {
+                rootRef.updateChildren(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun verifyAndConsumeAuthOtp(
+        normalizedPhone: String,
+        enteredOtp: String,
+        expectedRole: String
+    ): Result<Unit> {
+        return try {
+            val cleanPhone = AuthOtpQueueHelper.normalizeIndianPhone(normalizedPhone)
+            val cleanOtp = enteredOtp.filter { it.isDigit() }
+            require(cleanPhone.length == 10) { "Please enter a valid 10-digit mobile number." }
+            require(cleanOtp.length == 6) { "Please enter a valid 6-digit OTP." }
+
+            val ref = rtdb.getReference("auth_otp_requests").child(cleanPhone)
+            val preCheckSnap = fetchSnapshotOnce(ref)
+            if (!preCheckSnap.exists()) {
+                return Result.failure(IllegalStateException("OTP not found. Please request a new OTP."))
+            }
+            val preValidation = AuthOtpQueueHelper.validateOtpRecord(
+                enteredOtp = cleanOtp,
+                expectedRole = expectedRole,
+                storedOtp = preCheckSnap.str("otp"),
+                storedRole = preCheckSnap.str("role"),
+                verified = preCheckSnap.bool("verified", false),
+                expiresAt = preCheckSnap.lng("expiresAt", 0L),
+                nowMillis = System.currentTimeMillis()
+            )
+            if (preValidation is AuthOtpValidationResult.Invalid) {
+                return Result.failure(IllegalStateException(preValidation.errorMessage))
+            }
+
+            var txError: String? = null
+            var nullPassCount = 0
+            withTimeout(12_000L) {
+                suspendCancellableCoroutine<Unit> { cont ->
+                    ref.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) {
+                                if (nullPassCount == 0) {
+                                    nullPassCount += 1
+                                    return Transaction.success(currentData)
+                                }
+                                txError = "OTP not found. Please request a new OTP."
+                                return Transaction.abort()
+                            }
+                            val storedOtp = currentData.child("otp").value?.toString()
+                            val storedRole = currentData.child("role").value?.toString()
+                            val verified = currentData.child("verified").getValue(Boolean::class.java)
+                            val expiresAt = (currentData.child("expiresAt").value as? Number)?.toLong()
+                            val validation = AuthOtpQueueHelper.validateOtpRecord(
+                                enteredOtp = cleanOtp,
+                                expectedRole = expectedRole,
+                                storedOtp = storedOtp,
+                                storedRole = storedRole,
+                                verified = verified,
+                                expiresAt = expiresAt,
+                                nowMillis = System.currentTimeMillis()
+                            )
+                            if (validation is AuthOtpValidationResult.Invalid) {
+                                txError = validation.errorMessage
+                                return Transaction.abort()
+                            }
+                            currentData.child("verified").value = true
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(
+                            error: DatabaseError?,
+                            committed: Boolean,
+                            snapshot: DataSnapshot?
+                        ) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resumeWithException(
+                                    IllegalStateException(txError ?: "Invalid or expired OTP. Please try again.")
+                                )
+                                else -> cont.resume(Unit)
+                            }
+                        }
+                    })
+                }
+            }
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

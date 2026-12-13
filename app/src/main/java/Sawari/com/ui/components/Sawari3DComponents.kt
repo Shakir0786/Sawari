@@ -618,12 +618,12 @@ fun UpiQrMatrixGraphic(
 fun SosEmergencyDialog(
     lat: Double,
     lng: Double,
-    adminHelplinePhone: String = "+919999999999",
+    adminHelplinePhone: String = "",
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
     val strings = LocalSawariStrings.current
-    val cleanHelpline = adminHelplinePhone.trim().ifBlank { "+919999999999" }
+    val cleanHelpline = adminHelplinePhone.trim().takeIf { it.isNotBlank() && it != "+919999999999" }.orEmpty()
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CharcoalSurface,
@@ -673,20 +673,22 @@ fun SosEmergencyDialog(
                     Text(strings.callPolice112, fontWeight = FontWeight.Bold)
                 }
 
-                Button(
-                    onClick = {
-                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanHelpline")))
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("sos_call_helpline_button")
-                ) {
-                    Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(8.dp))
-                    Text(strings.callSawariHelpline, fontWeight = FontWeight.Bold)
+                if (cleanHelpline.isNotBlank()) {
+                    Button(
+                        onClick = {
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanHelpline")))
+                        },
+                        colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("sos_call_helpline_button")
+                    ) {
+                        Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(8.dp))
+                        Text(strings.callSawariHelpline, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
         },

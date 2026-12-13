@@ -1758,8 +1758,8 @@ class SawariGrowthRepository(
                 FareSettings(
                     freeWaitingMinutes = snap.lng("freeWaitingMinutes", 3L).coerceAtLeast(1L),
                     waitingChargePerMinuteInr = snap.lng("waitingChargePerMinuteInr", 2L).coerceAtLeast(0L),
-                    adminHelplinePhone = snap.str("adminHelplinePhone", "+919999999999")
-                        .ifBlank { "+919999999999" },
+                    adminHelplinePhone = snap.str("adminHelplinePhone", "")
+                        .takeIf { it != "+919999999999" }.orEmpty(),
                     bikeBaseFareInr = snap.lng("bikeBaseFareInr", 20L).coerceAtLeast(1L),
                     bikePerKmInr = snap.lng("bikePerKmInr", 7L).coerceAtLeast(1L),
                     autoBaseFareInr = snap.lng("autoBaseFareInr", 35L).coerceAtLeast(1L),

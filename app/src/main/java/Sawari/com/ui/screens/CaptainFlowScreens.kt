@@ -243,6 +243,7 @@ fun CaptainAuthScreen(
     onSwitchToUserLogin: () -> Unit = {},
     onRequestOtp: (Activity?, String, String, VehicleType, AuthMode, Boolean, String, String) -> Unit,
     onVerifyOtp: (String, AuthMode) -> Unit,
+    onClearOtpError: () -> Unit = {},
     onChangePhone: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -611,17 +612,42 @@ fun CaptainAuthScreen(
 
                         OtpInputField(
                             otpValue = otpInput,
-                            onOtpChange = { otpInput = it },
+                            onOtpChange = {
+                                otpInput = it
+                                onClearOtpError()
+                            },
                             testTag = "captain_login_otp_input"
                         )
 
+                        AnimatedVisibility(visible = !phoneAuthState.otpErrorMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SawariCoralSurface,
+                                border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("captain_login_otp_error_banner")
+                            ) {
+                                Text(
+                                    text = phoneAuthState.otpErrorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SawariCoral,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+
+                        val resendWait = phoneAuthState.resendSecondsRemaining
+                        val resendLabel = if (resendWait > 0) "${strings.resendAction} (${resendWait}s)" else strings.resendAction
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
+                                    otpInput = ""
                                     onRequestOtp(
                                         activity,
                                         "",
-                                        phone,
+                                        phone.ifBlank { phoneAuthState.phoneNumber },
                                         selectedVehicle,
                                         AuthMode.LOGIN,
                                         true,
@@ -629,13 +655,14 @@ fun CaptainAuthScreen(
                                         resolvedVehicleSubType
                                     )
                                 },
-                                enabled = !isBusy,
+                                enabled = !isBusy && resendWait == 0,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
+                                    .testTag("captain_login_resend_otp_button")
                             ) {
-                                Text(strings.resendAction, color = TextPrimary, maxLines = 1, softWrap = false)
+                                Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
                             }
                             Button(
                                 onClick = { onVerifyOtp(otpInput, AuthMode.LOGIN) },
@@ -837,17 +864,47 @@ fun CaptainAuthScreen(
 
                         OtpInputField(
                             otpValue = otpInput,
-                            onOtpChange = { otpInput = it },
+                            onOtpChange = {
+                                otpInput = it
+                                onClearOtpError()
+                            },
                             testTag = "captain_otp_input"
                         )
 
+                        AnimatedVisibility(visible = !phoneAuthState.otpErrorMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SawariCoralSurface,
+                                border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("captain_signup_otp_error_banner")
+                            ) {
+                                Text(
+                                    text = phoneAuthState.otpErrorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SawariCoral,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+
+                        val resendWait = phoneAuthState.resendSecondsRemaining
+                        val resendLabel = if (resendWait > 0) "${strings.resendAction} (${resendWait}s)" else strings.resendAction
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
-                                onClick = { onRequestOtp(activity, name, phone, selectedVehicle, authMode, true, referralCode, resolvedVehicleSubType) },
-                                enabled = !isBusy,
-                                modifier = Modifier.weight(1f).height(52.dp)
+                                onClick = {
+                                    otpInput = ""
+                                    onRequestOtp(activity, name, phone.ifBlank { phoneAuthState.phoneNumber }, selectedVehicle, authMode, true, referralCode, resolvedVehicleSubType)
+                                },
+                                enabled = !isBusy && resendWait == 0,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(52.dp)
+                                    .testTag("captain_signup_resend_otp_button")
                             ) {
-                                Text(strings.resendAction, color = TextPrimary)
+                                Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
                             }
                             Button(
                                 onClick = { onVerifyOtp(otpInput, authMode) },

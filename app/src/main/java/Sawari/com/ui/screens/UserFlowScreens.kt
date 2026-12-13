@@ -219,6 +219,7 @@ fun UserAuthScreen(
     onSwitchToCaptainLogin: () -> Unit = {},
     onRequestOtp: (Activity?, String, String, AuthMode, Boolean, String) -> Unit,
     onVerifyOtp: (String, AuthMode) -> Unit,
+    onClearOtpError: () -> Unit = {},
     onChangePhone: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -593,20 +594,48 @@ fun UserAuthScreen(
 
                         OtpInputField(
                             otpValue = otpInput,
-                            onOtpChange = { otpInput = it },
+                            onOtpChange = {
+                                otpInput = it
+                                onClearOtpError()
+                            },
                             testTag = "user_login_otp_input"
                         )
 
+                        AnimatedVisibility(visible = !phoneAuthState.otpErrorMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SawariCoralSurface,
+                                border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("user_login_otp_error_banner")
+                            ) {
+                                Text(
+                                    text = phoneAuthState.otpErrorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SawariCoral,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+
+                        val resendWait = phoneAuthState.resendSecondsRemaining
+                        val resendLabel = if (resendWait > 0) "${strings.resendAction} (${resendWait}s)" else strings.resendAction
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
-                                onClick = { onRequestOtp(activity, "", phone, AuthMode.LOGIN, true, "") },
-                                enabled = !isBusy,
+                                onClick = {
+                                    otpInput = ""
+                                    onRequestOtp(activity, "", phone.ifBlank { phoneAuthState.phoneNumber }, AuthMode.LOGIN, true, "")
+                                },
+                                enabled = !isBusy && resendWait == 0,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
+                                    .testTag("user_login_resend_otp_button")
                             ) {
-                                Text(strings.resendAction, color = TextPrimary, maxLines = 1, softWrap = false)
+                                Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
                             }
                             Button(
                                 onClick = { onVerifyOtp(otpInput, AuthMode.LOGIN) },
@@ -714,19 +743,47 @@ fun UserAuthScreen(
 
                         OtpInputField(
                             otpValue = otpInput,
-                            onOtpChange = { otpInput = it },
+                            onOtpChange = {
+                                otpInput = it
+                                onClearOtpError()
+                            },
                             testTag = "user_otp_input"
                         )
 
+                        AnimatedVisibility(visible = !phoneAuthState.otpErrorMessage.isNullOrBlank()) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = SawariCoralSurface,
+                                border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("user_signup_otp_error_banner")
+                            ) {
+                                Text(
+                                    text = phoneAuthState.otpErrorMessage.orEmpty(),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = SawariCoral,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                                )
+                            }
+                        }
+
+                        val resendWait = phoneAuthState.resendSecondsRemaining
+                        val resendLabel = if (resendWait > 0) "${strings.resendAction} (${resendWait}s)" else strings.resendAction
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
-                                onClick = { onRequestOtp(activity, name, phone, authMode, true, referralCode) },
-                                enabled = !isBusy,
+                                onClick = {
+                                    otpInput = ""
+                                    onRequestOtp(activity, name, phone.ifBlank { phoneAuthState.phoneNumber }, authMode, true, referralCode)
+                                },
+                                enabled = !isBusy && resendWait == 0,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(50.dp)
+                                    .testTag("user_signup_resend_otp_button")
                             ) {
-                                Text(strings.resendAction, color = TextPrimary)
+                                Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
                             }
                             Button(
                                 onClick = { onVerifyOtp(otpInput, authMode) },

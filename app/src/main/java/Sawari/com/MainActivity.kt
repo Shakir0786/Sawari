@@ -590,6 +590,7 @@ private fun SawariUserRoleHost(
             onSwitchToCaptainLogin = { viewModel.openCaptainEntry(AuthMode.LOGIN) },
             onRequestOtp = viewModel::sendUserPhoneOtp,
             onVerifyOtp = viewModel::verifyUserPhoneOtp,
+            onClearOtpError = viewModel::clearOtpError,
             onChangePhone = viewModel::clearPhoneAuthState,
             onBack = { viewModel.navigateTo(AppRole.LANDING) }
         )
@@ -1191,6 +1192,7 @@ private fun SawariCaptainRoleHost(
                 onSwitchToUserLogin = { viewModel.openUserEntry(AuthMode.LOGIN) },
                 onRequestOtp = viewModel::sendCaptainPhoneOtp,
                 onVerifyOtp = viewModel::verifyCaptainPhoneOtp,
+                onClearOtpError = viewModel::clearOtpError,
                 onChangePhone = viewModel::clearPhoneAuthState,
                 onBack = { viewModel.navigateTo(AppRole.LANDING) }
             )
