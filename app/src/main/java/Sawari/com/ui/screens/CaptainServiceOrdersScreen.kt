@@ -101,8 +101,6 @@ import Sawari.com.model.OperationsSettings
 import Sawari.com.model.ParcelDeliveryCompletionResult
 import Sawari.com.model.ParcelDeliveryOrder
 import Sawari.com.model.RentalOutstationBooking
-import Sawari.com.model.SAWARI_UPI_ID
-import Sawari.com.model.SAWARI_UPI_PAYEE_NAME
 import Sawari.com.model.SawariFeatureConfig
 import Sawari.com.model.SawariRide
 import Sawari.com.model.ScheduledRideBooking
@@ -1227,7 +1225,7 @@ fun CaptainServiceOrdersScreen(
                                                 text = if (parcel.isPaidOnline) {
                                                     "✓ Paid Online (${parcel.paymentMethodDisplayLabel}) • Cash Mat Lein"
                                                 } else {
-                                                    "Bill (Cash or Sawari QR)"
+                                                    "Bill (Cash or Razorpay Online)"
                                                 },
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = if (parcel.isPaidOnline) SawariEmeraldBright else TextSecondary,
@@ -1616,7 +1614,7 @@ fun CaptainServiceOrdersScreen(
                 fareInr = confirmParcel.fareInr,
                 isOnlinePayment = true,
                 operationsSettings = operationsSettings,
-                paymentGateway = if (confirmParcel.isPaidOnline) confirmParcel.onlinePaymentGateway else "SAWARI_QR"
+                paymentGateway = if (confirmParcel.isPaidOnline) confirmParcel.onlinePaymentGateway else "RAZORPAY"
             )
         }
         val cashPreview = remember(confirmParcel.fareInr, operationsSettings) {
@@ -1628,11 +1626,9 @@ fun CaptainServiceOrdersScreen(
         }
         val qrBitmap = remember(confirmParcel.id, confirmParcel.fareInr, confirmParcel.isPaidOnline) {
             if (!confirmParcel.isPaidOnline && confirmParcel.fareInr > 0L) {
-                val payload = SawariPaymentQrGenerator.buildRidePaymentQrPayload(
-                    rideId = "PARCEL_${confirmParcel.id}",
-                    amountInr = confirmParcel.fareInr,
-                    payeeVpa = SAWARI_UPI_ID,
-                    payeeName = SAWARI_UPI_PAYEE_NAME
+                val payload = SawariPaymentQrGenerator.buildRazorpayGatewayQrPayload(
+                    referenceId = "PARCEL_${confirmParcel.id}",
+                    amountInr = confirmParcel.fareInr
                 )
                 SawariPaymentQrGenerator.generateQrBitmap(payload, sizePx = 400)
             } else null
@@ -1646,7 +1642,7 @@ fun CaptainServiceOrdersScreen(
             containerColor = CharcoalSurface,
             title = {
                 Text(
-                    text = if (confirmParcel.isPaidOnline) "Drop Photo & Online Credit" else "Drop Photo • QR / Cash Delivery",
+                    text = if (confirmParcel.isPaidOnline) "Drop Photo & Online Credit" else "Drop Photo • Razorpay / Cash Delivery",
                     style = MaterialTheme.typography.titleMedium,
                     color = SawariEmeraldBright,
                     fontWeight = FontWeight.ExtraBold
@@ -1795,12 +1791,10 @@ fun CaptainServiceOrdersScreen(
                             }
                         }
                     } else {
-                        // Auto-Generated Exact-Amount Sawari UPI QR Code
                         if (qrBitmap != null) {
-                            ServiceOrderQrAndEarningsCard(
+                            ServiceOrderGatewayAndEarningsCard(
                                 qrBitmap = qrBitmap,
                                 amountInr = confirmParcel.fareInr,
-                                upiId = SAWARI_UPI_ID,
                                 onlinePreview = onlinePreview,
                                 cashPreview = cashPreview
                             )
@@ -1876,32 +1870,6 @@ fun CaptainServiceOrdersScreen(
                         ) {
                             Text(
                                 text = "Collect ₹${confirmParcel.fareInr} Cash & Deliver",
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        Button(
-                            onClick = {
-                                if (dropParcelPhotoBase64.isBlank()) {
-                                    dropPhotoError = "Parcel Drop photo lena zaroori hai."
-                                    return@Button
-                                }
-                                val idToDeliver = confirmParcel.id
-                                val photoToSave = dropParcelPhotoBase64
-                                cashConfirmParcel = null
-                                dropParcelPhotoBase64 = ""
-                                dropPhotoError = null
-                                onMarkParcelDeliveredOnlineQr(idToDeliver, photoToSave)
-                            },
-                            enabled = dropParcelPhotoBase64.isNotBlank() && !isBusy,
-                            colors = ButtonDefaults.buttonColors(containerColor = SawariBlue, contentColor = Color.White),
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("confirm_parcel_qr_deliver_button")
-                        ) {
-                            Text(
-                                text = "Online QR Paid (₹${confirmParcel.fareInr}) & Deliver",
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -2338,10 +2306,9 @@ private fun EmptyServiceOrdersCard(message: String) {
 }
 
 @Composable
-private fun ServiceOrderQrAndEarningsCard(
+private fun ServiceOrderGatewayAndEarningsCard(
     qrBitmap: android.graphics.Bitmap,
     amountInr: Long,
-    upiId: String,
     onlinePreview: Sawari.com.model.ServiceOrderSettlementBreakdown,
     cashPreview: Sawari.com.model.ServiceOrderSettlementBreakdown
 ) {
@@ -2359,13 +2326,13 @@ private fun ServiceOrderQrAndEarningsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "Auto Bill QR Code • ₹$amountInr",
+                text = "Online Payment (Razorpay) • ₹$amountInr",
                 style = MaterialTheme.typography.labelLarge,
                 color = SawariBlue,
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = "Customer chahe UPI QR scan karke online dein ya seedhe Cash dein",
+                text = "Customer apne Sawari App mein 'Pay Online (Razorpay)' se pay kar sakte hain ya ₹$amountInr Cash dein",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )
@@ -2376,7 +2343,7 @@ private fun ServiceOrderQrAndEarningsCard(
             ) {
                 Image(
                     bitmap = qrBitmap.asImageBitmap(),
-                    contentDescription = "Sawari UPI Payment QR Code for ₹$amountInr",
+                    contentDescription = "Razorpay Gateway Payment QR Code for ₹$amountInr",
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -2384,13 +2351,12 @@ private fun ServiceOrderQrAndEarningsCard(
                 )
             }
             Text(
-                text = "Sawari UPI: $upiId",
+                text = "Secured by Razorpay Payment Gateway",
                 style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
+                color = SawariEmeraldBright,
                 fontWeight = FontWeight.Bold
             )
 
-            // Live Captain Earnings Preview (Online vs Cash)
             Surface(
                 shape = RoundedCornerShape(10.dp),
                 color = CharcoalSurface,
@@ -2409,7 +2375,7 @@ private fun ServiceOrderQrAndEarningsCard(
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            text = "Online QR (Cut ₹${onlinePreview.sawariDeductionInr})",
+                            text = "Online Razorpay (Cut ₹${onlinePreview.sawariDeductionInr})",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -2459,7 +2425,7 @@ private fun ServiceOrderPaymentDialog(
             fareInr = amountInr,
             isOnlinePayment = true,
             operationsSettings = operationsSettings,
-            paymentGateway = "SAWARI_QR"
+            paymentGateway = "RAZORPAY"
         )
     }
     val cashPreview = remember(amountInr, operationsSettings) {
@@ -2471,11 +2437,9 @@ private fun ServiceOrderPaymentDialog(
     }
     val qrBitmap = remember(orderId, amountInr, isAlreadyPaidOnline) {
         if (!isAlreadyPaidOnline && amountInr > 0L) {
-            val payload = SawariPaymentQrGenerator.buildRidePaymentQrPayload(
-                rideId = orderId,
-                amountInr = amountInr,
-                payeeVpa = SAWARI_UPI_ID,
-                payeeName = SAWARI_UPI_PAYEE_NAME
+            val payload = SawariPaymentQrGenerator.buildRazorpayGatewayQrPayload(
+                referenceId = orderId,
+                amountInr = amountInr
             )
             SawariPaymentQrGenerator.generateQrBitmap(payload, sizePx = 400)
         } else null
@@ -2532,10 +2496,9 @@ private fun ServiceOrderPaymentDialog(
                 }
 
                 if (qrBitmap != null) {
-                    ServiceOrderQrAndEarningsCard(
+                    ServiceOrderGatewayAndEarningsCard(
                         qrBitmap = qrBitmap,
                         amountInr = amountInr,
-                        upiId = SAWARI_UPI_ID,
                         onlinePreview = onlinePreview,
                         cashPreview = cashPreview
                     )
@@ -2562,27 +2525,6 @@ private fun ServiceOrderPaymentDialog(
                         },
                         fontWeight = FontWeight.ExtraBold
                     )
-                }
-
-                if (!isAlreadyPaidOnline) {
-                    Button(
-                        onClick = onConfirmOnlineQr,
-                        enabled = !isBusy,
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = SawariBlue,
-                            contentColor = Color.White
-                        ),
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(48.dp)
-                            .testTag("${testTagPrefix}_qr_button")
-                    ) {
-                        Text(
-                            text = "Online QR Paid (₹$amountInr) & Complete",
-                            fontWeight = FontWeight.ExtraBold
-                        )
-                    }
                 }
             }
         },

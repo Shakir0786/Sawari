@@ -512,7 +512,21 @@ fun TransparentFareBreakdownCard(
                 )
             }
 
-            // 5. Promo Discount
+            // 5. Extra Tip to Captain (Priority Boost)
+            if (detail.extraTipInr > 0L) {
+                FareRow(
+                    label = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                        "कैप्टन के लिए अतिरिक्त राशि (Extra)"
+                    } else {
+                        "Extra Money to Captain"
+                    },
+                    value = "+ ₹${detail.extraTipInr}",
+                    labelColor = SawariEmerald,
+                    valueColor = SawariEmerald
+                )
+            }
+
+            // 6. Promo Discount
             if (detail.discountInr > 0L) {
                 FareRow(
                     label = if (promoCode.isNotBlank()) "${strings.promoDiscountLabel} ($promoCode)" else strings.promoDiscountLabel,

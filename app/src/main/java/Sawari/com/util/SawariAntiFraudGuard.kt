@@ -90,7 +90,7 @@ object SawariAntiFraudGuard {
     }
 
     /**
-     * Ensures an online ride payment (Razorpay or Sawari QR) cannot exceed the actual remaining
+     * Ensures an online ride payment (Razorpay Payment Gateway) cannot exceed the actual remaining
      * fare due — preventing inflated amounts from minting excess Captain Wallet balance.
      */
     fun validateOnlineRidePaymentAmount(

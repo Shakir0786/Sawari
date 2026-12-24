@@ -52,10 +52,19 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.rounded.TrendingUp
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.input.KeyboardType
 import Sawari.com.geo.BijnorGeoFence
 import Sawari.com.model.BijnorLocation
 import Sawari.com.model.BookingCategory
 import Sawari.com.model.FareSettings
+import Sawari.com.model.MAX_PASSENGER_TIP_INR
+import Sawari.com.model.clampPassengerTipInr
 import Sawari.com.model.OperationsSettings
 import Sawari.com.model.SawariUser
 import Sawari.com.model.UserPromo
@@ -100,12 +109,14 @@ fun RidePaymentPage(
     selectedPromo: UserPromo?,
     promoCodeInput: String,
     useWallet: Boolean,
+    selectedExtraTipInr: Long = 0L,
     isBusy: Boolean,
     onPromoCodeInputChange: (String) -> Unit,
     onSelectPromo: (UserPromo, Long?) -> Unit,
     onApplyPromoCode: (String, Long?) -> Unit,
     onClearPromo: () -> Unit,
     onToggleUseWallet: (Boolean) -> Unit,
+    onExtraTipChange: (Long) -> Unit = {},
     onConfirmBookRide: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier
@@ -117,6 +128,7 @@ fun RidePaymentPage(
     val effectiveSeats = if (selectedBookingCategory.isSharing) {
         selectedSeatsCount.coerceIn(1, selectedBookingCategory.maxSeats)
     } else 1
+    val safeExtraTipInr = clampPassengerTipInr(selectedExtraTipInr)
 
     val originalFare = remember(selectedBookingCategory, distanceKm, effectiveSeats, fareSettings) {
         BijnorGeoFence.calculateSlabFareInr(
@@ -129,8 +141,7 @@ fun RidePaymentPage(
     val appliedDiscount = remember(originalFare, selectedPromo) {
         selectedPromo?.calculateDiscount(originalFare) ?: 0L
     }
-    val totalFareWithPlatformFee = originalFare + livePlatformFeeInr
-    val finalPayableFare = (totalFareWithPlatformFee - appliedDiscount).coerceAtLeast(livePlatformFeeInr)
+    val finalPayableFare = (originalFare - appliedDiscount).coerceAtLeast(0L) + livePlatformFeeInr + safeExtraTipInr
     val totalUsableWallet = user.totalRideUsableWalletBalance
     val walletSplit = remember(finalPayableFare, totalUsableWallet, useWallet) {
         calculateWalletPaymentSplit(
@@ -156,7 +167,8 @@ fun RidePaymentPage(
         effectiveSeats,
         fareSettings,
         livePlatformFeeInr,
-        appliedDiscount
+        appliedDiscount,
+        safeExtraTipInr
     ) {
         BijnorGeoFence.calculateDetailedSlabFare(
             category = selectedBookingCategory,
@@ -165,7 +177,8 @@ fun RidePaymentPage(
             fareSettings = fareSettings,
             waitingChargeInr = 0L,
             platformFeeInr = livePlatformFeeInr,
-            discountInr = appliedDiscount
+            discountInr = appliedDiscount,
+            extraTipInr = safeExtraTipInr
         )
     }
 
@@ -627,6 +640,153 @@ fun RidePaymentPage(
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
+                }
+            }
+
+            // 2.5 Optional Extra Money for Faster Captain Pickup
+            var showCustomExtraInput by remember { mutableStateOf(false) }
+            var customExtraText by remember { mutableStateOf("") }
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = CharcoalSurface,
+                border = BorderStroke(
+                    1.2.dp,
+                    if (safeExtraTipInr > 0L) SawariEmerald else GlassBorder
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("ride_payment_extra_money_card")
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(34.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(SawariEmeraldSurface),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.TrendingUp,
+                                    contentDescription = null,
+                                    tint = SawariEmeraldBright,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "Add Extra Money (Faster Pickup)",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "100% goes to your Captain for quick accept",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary
+                                )
+                            }
+                        }
+                        if (safeExtraTipInr > 0L) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = SawariEmeraldSurface,
+                                border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.5f))
+                            ) {
+                                Text(
+                                    text = "+₹$safeExtraTipInr",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SawariEmeraldBright,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        val extraPresets = listOf(0L to "₹0", 10L to "+₹10", 20L to "+₹20", 30L to "+₹30", 50L to "+₹50")
+                        extraPresets.forEach { (amount, label) ->
+                            val isSelected = !showCustomExtraInput && safeExtraTipInr == amount
+                            Surface(
+                                onClick = {
+                                    showCustomExtraInput = false
+                                    customExtraText = ""
+                                    onExtraTipChange(amount)
+                                },
+                                enabled = !isBusy,
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) SawariEmerald else ElevatedCard,
+                                border = BorderStroke(1.dp, if (isSelected) SawariEmerald else GlassBorder),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("prebook_extra_chip_$amount")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = if (isSelected) Color.White else TextPrimary,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        maxLines = 1,
+                                        softWrap = false
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    TextButton(
+                        onClick = { showCustomExtraInput = !showCustomExtraInput },
+                        contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
+                        modifier = Modifier.testTag("prebook_extra_custom_toggle")
+                    ) {
+                        Text(
+                            text = if (showCustomExtraInput) "Hide Custom Amount" else "+ Enter Custom Extra (up to ₹$MAX_PASSENGER_TIP_INR)",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = SawariAmberBright,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    if (showCustomExtraInput) {
+                        OutlinedTextField(
+                            value = customExtraText,
+                            onValueChange = { raw ->
+                                val digits = raw.filter { it.isDigit() }.take(3)
+                                customExtraText = digits
+                                val parsed = (digits.toLongOrNull() ?: 0L).coerceIn(0L, MAX_PASSENGER_TIP_INR)
+                                onExtraTipChange(parsed)
+                            },
+                            label = { Text("Custom Extra Amount (Max ₹$MAX_PASSENGER_TIP_INR)") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            colors = sawariTextFieldColors(
+                                focusedBorderColor = SawariEmerald,
+                                containerColor = CharcoalSurface
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("prebook_extra_custom_input")
+                        )
                     }
                 }
             }

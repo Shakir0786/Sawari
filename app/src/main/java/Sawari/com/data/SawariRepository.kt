@@ -43,6 +43,7 @@ import Sawari.com.model.UserPromo
 import Sawari.com.model.UserSpinState
 import Sawari.com.model.UserWalletTransaction
 import Sawari.com.model.VEHICLE_SUBTYPE_LOW_SPEED_EV
+import Sawari.com.model.clampPassengerTipInr
 import Sawari.com.model.VEHICLE_SUBTYPE_STANDARD
 import Sawari.com.model.VehicleType
 import Sawari.com.model.NOTIFICATION_CHANNEL_OTP
@@ -345,7 +346,7 @@ class SawariRepository(
         return SawariCaptain(
             id = key.orEmpty(),
             userId = uid,
-            name = str("name"),
+            name = str("name").ifBlank { str("fullName") }.ifBlank { str("captainName") },
             phone = str("phone").ifBlank { uid },
             vehicleType = str("vehicleType", VehicleType.BIKE.name),
             vehicleSubType = str("vehicleSubType", VEHICLE_SUBTYPE_STANDARD),
@@ -509,6 +510,7 @@ class SawariRepository(
             onlineActive = true,
             lat = lat,
             lng = lng,
+            bearingDeg = if (hasChild("bearingDeg")) dbl("bearingDeg", Double.NaN).takeUnless { it.isNaN() } else null,
             updatedAt = lng("updatedAt", 0L)
         )
     }
@@ -520,7 +522,7 @@ class SawariRepository(
             id = key.orEmpty(),
             captainId = capId,
             userId = str("userId").ifBlank { capId },
-            name = str("name"),
+            name = str("name").ifBlank { str("fullName") }.ifBlank { str("captainName") },
             phone = str("phone").ifBlank { capId },
             vehicleType = str("vehicleType", VehicleType.BIKE.name),
             vehicleSubType = str("vehicleSubType", VEHICLE_SUBTYPE_STANDARD),
@@ -586,6 +588,10 @@ class SawariRepository(
             captainPhone = str("captainPhone"),
             captainVehicleNumber = str("captainVehicleNumber"),
             captainSelfieBase64 = str("captainSelfieBase64"),
+            captainLat = dbl("captainLat", 0.0),
+            captainLng = dbl("captainLng", 0.0),
+            captainBearingDeg = if (hasChild("captainBearingDeg")) dbl("captainBearingDeg", Double.NaN).takeUnless { it.isNaN() } else null,
+            captainLocationUpdatedAt = lng("captainLocationUpdatedAt", 0L),
             vehicleType = str("vehicleType", VehicleType.BIKE.name),
             bookingCategory = str("bookingCategory"),
             seatsCount = lng("seatsCount", 1L).toInt().coerceAtLeast(1),
@@ -605,12 +611,14 @@ class SawariRepository(
             distanceChargeInr = lng("distanceChargeInr", 0L).coerceAtLeast(0L),
             platformFeeInr = lng("platformFeeInr", 0L).coerceAtLeast(0L),
             captainEarningInr = lng("captainEarningInr", 0L).coerceAtLeast(0L),
+            extraTipInr = lng("extraTipInr", 0L).coerceAtLeast(0L),
             tipInr = lng("tipInr", 0L).coerceAtLeast(0L),
             useWallet = bool("useWallet", lng("walletPaidAmount", 0L) > 0L),
             walletPaidAmount = lng("walletPaidAmount", 0L).coerceAtLeast(0L),
             onlinePaidAmount = lng("onlinePaidAmount", 0L).coerceAtLeast(0L),
             onlinePaymentId = str("onlinePaymentId"),
             onlinePaymentGateway = str("onlinePaymentGateway"),
+            onlinePaymentRequestedAt = lng("onlinePaymentRequestedAt", 0L),
             cashToPay = lng("cashToPay", 0L).coerceAtLeast(0L),
             captainWalletDeltaInr = lng("captainWalletDeltaInr", 0L),
             captainOnlineCreditInr = lng("captainOnlineCreditInr", 0L).coerceAtLeast(0L),
@@ -683,6 +691,7 @@ class SawariRepository(
             distanceChargeInr = lng("distanceChargeInr", 0L).coerceAtLeast(0L),
             platformFeeInr = lng("platformFeeInr", 0L).coerceAtLeast(0L),
             captainEarningInr = lng("captainEarningInr", 0L).coerceAtLeast(0L),
+            extraTipInr = lng("extraTipInr", 0L).coerceAtLeast(0L),
             dispatchRadiusKm = dbl("dispatchRadiusKm", Sawari.com.model.DEFAULT_AUTO_DISPATCH_RADIUS_KM)
                 .coerceIn(Sawari.com.model.MIN_AUTO_DISPATCH_RADIUS_KM, Sawari.com.model.MAX_AUTO_DISPATCH_RADIUS_KM),
             useWallet = bool("useWallet", lng("walletPaidAmount", 0L) > 0L),
@@ -2038,6 +2047,7 @@ class SawariRepository(
                 vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true)
             ) VEHICLE_SUBTYPE_LOW_SPEED_EV else VEHICLE_SUBTYPE_STANDARD
 
+            val cleanName = name.trim().take(80)
             val validationError = validateCaptainKycSubmission(
                 vehicleType = vehicleType.name,
                 vehicleSubType = normalizedSubType,
@@ -2054,11 +2064,11 @@ class SawariRepository(
                 rcPhoto = rcPhotoBase64,
                 evPurchaseBill = evPurchaseBillBase64,
                 captainWithEvPhoto = captainWithEvPhotoBase64,
-                selfie = selfieBase64
+                selfie = selfieBase64,
+                captainName = cleanName
             )
             require(validationError == null) { validationError ?: "Invalid KYC details." }
 
-            val cleanName = name.trim().take(80)
             val cleanPhone = phone.trim().take(15)
             val cleanVehNo = if (normalizedSubType == VEHICLE_SUBTYPE_LOW_SPEED_EV && vehicleNumber.isBlank()) {
                 "EV-NO-PLATE"
@@ -2350,18 +2360,24 @@ class SawariRepository(
     suspend fun updateCaptainLocation(
         captain: SawariCaptain,
         lat: Double,
-        lng: Double
+        lng: Double,
+        bearingDeg: Double? = null,
+        activeRideId: String? = null
     ): Result<Unit> {
         return try {
             val uid = captain.userId
             val safeCoord = BijnorGeoFence.clampToDistrict(lat, lng)
+            val safeBearing = bearingDeg?.takeIf { !it.isNaN() && !it.isInfinite() }
             val updates = mutableMapOf<String, Any?>(
                 "captains/$uid/lat" to safeCoord.latitude,
                 "captains/$uid/lng" to safeCoord.longitude,
                 "captains/$uid/updatedAt" to ServerValue.TIMESTAMP
             )
+            if (safeBearing != null) {
+                updates["captains/$uid/bearingDeg"] = safeBearing
+            }
             if (captain.onlineActive) {
-                updates["active_captains/$uid"] = mapOf(
+                val activeEntry = mutableMapOf<String, Any?>(
                     "captainId" to uid,
                     "name" to captain.name,
                     "vehicleType" to captain.vehicleType,
@@ -2371,6 +2387,18 @@ class SawariRepository(
                     "lng" to safeCoord.longitude,
                     "updatedAt" to ServerValue.TIMESTAMP
                 )
+                if (safeBearing != null) {
+                    activeEntry["bearingDeg"] = safeBearing
+                }
+                updates["active_captains/$uid"] = activeEntry
+            }
+            if (!activeRideId.isNullOrBlank()) {
+                updates["rides/$activeRideId/captainLat"] = safeCoord.latitude
+                updates["rides/$activeRideId/captainLng"] = safeCoord.longitude
+                updates["rides/$activeRideId/captainLocationUpdatedAt"] = ServerValue.TIMESTAMP
+                if (safeBearing != null) {
+                    updates["rides/$activeRideId/captainBearingDeg"] = safeBearing
+                }
             }
             rootRef.updateChildren(updates).await()
             Result.success(Unit)
@@ -2440,7 +2468,8 @@ class SawariRepository(
         operationsSettings: OperationsSettings = OperationsSettings(),
         useWallet: Boolean = false,
         bookingCategory: BookingCategory = BookingCategory.fromRaw(null, vehicleType.name),
-        seatsCount: Int = 1
+        seatsCount: Int = 1,
+        extraTipInr: Long = 0L
     ): Result<String> {
         return try {
             require(!passenger.isEffectivelySuspended) { "Your account is temporarily suspended." }
@@ -2523,8 +2552,10 @@ class SawariRepository(
                 }.getOrNull()
             } else null
             val discountInr = verifiedPromo?.calculateDiscount(baseRideFareInr) ?: 0L
-            val originalTotalFareInr = baseRideFareInr + livePlatformFeeInr
-            val finalPayableFare = (baseRideFareInr - discountInr).coerceAtLeast(0L) + livePlatformFeeInr
+            val safeExtraTip = clampPassengerTipInr(extraTipInr)
+            val originalTotalFareInr = baseRideFareInr + livePlatformFeeInr + safeExtraTip
+            val finalPayableFare = (baseRideFareInr - discountInr).coerceAtLeast(0L) + livePlatformFeeInr + safeExtraTip
+            val captainEarningWithExtra = baseRideFareInr + safeExtraTip
             val appliedCode = if (discountInr > 0L) verifiedPromo?.code.orEmpty() else ""
             val etaMinutes = BijnorGeoFence.calculateEtaMinutes(bookingCategory.captainVehicleType, distanceKm)
 
@@ -2584,7 +2615,8 @@ class SawariRepository(
                     "baseFareInr" to detailedFare.baseFareInr,
                     "distanceChargeInr" to detailedFare.distanceChargeInr,
                     "platformFeeInr" to livePlatformFeeInr,
-                    "captainEarningInr" to baseRideFareInr,
+                    "captainEarningInr" to captainEarningWithExtra,
+                    "extraTipInr" to safeExtraTip,
                     "dispatchRadiusKm" to liveDispatchRadiusKm,
                     "useWallet" to wantsWalletPayment,
                     "walletPaidAmount" to plannedWalletAmount,
@@ -2596,9 +2628,10 @@ class SawariRepository(
                 )
             )
 
+            val extraTitleSuffix = if (safeExtraTip > 0L) " (+₹$safeExtraTip Extra)" else ""
             updates["pushNotifications/captain_dispatch/$reqId"] = buildPushEventMap(
                 type = "incoming_ride",
-                title = "New Sawari Ride • Your Earning ₹$baseRideFareInr",
+                title = "New Sawari Ride • Your Earning ₹$captainEarningWithExtra$extraTitleSuffix",
                 body = "Pickup: $cleanPickup -> Drop: $cleanDrop (Total ₹$finalPayableFare incl. ₹$livePlatformFeeInr Platform Fee)",
                 channelId = Sawari.com.model.NOTIFICATION_CHANNEL_RIDE_ALERTS,
                 dispatchId = reqId
@@ -2608,6 +2641,91 @@ class SawariRepository(
                 rootRef.updateChildren(updates).await()
             }
             Result.success(reqId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateDispatchExtraTip(
+        requestId: String,
+        passengerUid: String,
+        extraTipInr: Long
+    ): Result<Long> {
+        return try {
+            require(requestId.isNotBlank()) { "Invalid ride request." }
+            val safeExtraTip = clampPassengerTipInr(extraTipInr)
+            val liveUsableBalance = if (passengerUid.isNotBlank()) {
+                runCatching {
+                    val userSnap = fetchSnapshotOnce(rtdb.getReference("users").child(passengerUid))
+                    val mainBal = userSnap.lng("walletBalance", 0L).coerceAtLeast(0L)
+                    val bonusBal = userSnap.lng("bonusWalletBalance", 0L).coerceAtLeast(0L)
+                    mainBal + bonusBal
+                }.getOrDefault(0L)
+            } else 0L
+
+            val reqRef = rtdb.getReference("dispatch_requests").child(requestId)
+            val updatedTip: Long = withTimeout(12_000L) {
+                suspendCancellableCoroutine { cont ->
+                    reqRef.runTransaction(object : Transaction.Handler {
+                        override fun doTransaction(currentData: MutableData): Transaction.Result {
+                            if (currentData.value == null) return Transaction.success(currentData)
+                            val claimedBy = currentData.child("claimedBy").getValue(String::class.java).orEmpty()
+                            if (claimedBy.isNotBlank()) return Transaction.abort()
+                            val ownerUid = currentData.child("passengerUid").getValue(String::class.java).orEmpty()
+                            if (passengerUid.isNotBlank() && ownerUid.isNotBlank() && ownerUid != passengerUid) {
+                                return Transaction.abort()
+                            }
+                            val oldExtra = (currentData.child("extraTipInr").value as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                            val currentCaptainEarning = (currentData.child("captainEarningInr").value as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                            val platformFee = (currentData.child("platformFeeInr").value as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                            val discount = (currentData.child("discountInr").value as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                            val currentOriginal = (currentData.child("originalFareInr").value as? Number)?.toLong()?.coerceAtLeast(0L) ?: 0L
+                            val baseRideFare = if (currentCaptainEarning > 0L) {
+                                (currentCaptainEarning - oldExtra).coerceAtLeast(0L)
+                            } else {
+                                (currentOriginal - platformFee - oldExtra).coerceAtLeast(0L)
+                            }
+                            val useWallet = (currentData.child("useWallet").value as? Boolean) == true
+                            val amounts = Sawari.com.model.computeDispatchAmountsWithExtraTip(
+                                baseRideFareInr = baseRideFare,
+                                platformFeeInr = platformFee,
+                                discountInr = discount,
+                                extraTipInr = safeExtraTip,
+                                usableWalletBalanceInr = liveUsableBalance,
+                                useWallet = useWallet
+                            )
+                            currentData.child("extraTipInr").value = amounts.extraTipInr
+                            currentData.child("originalFareInr").value = amounts.originalFareInr
+                            currentData.child("fareInr").value = amounts.payableFareInr
+                            currentData.child("captainEarningInr").value = amounts.captainEarningInr
+                            currentData.child("walletPaidAmount").value = amounts.walletPaidAmount
+                            currentData.child("cashToPay").value = amounts.cashToPay
+                            return Transaction.success(currentData)
+                        }
+
+                        override fun onComplete(
+                            error: DatabaseError?,
+                            committed: Boolean,
+                            currentData: DataSnapshot?
+                        ) {
+                            if (!cont.isActive) return
+                            when {
+                                error != null -> cont.resumeWithException(error.toException())
+                                !committed -> cont.resumeWithException(
+                                    IllegalStateException("Ride was already accepted by a Captain.")
+                                )
+                                else -> {
+                                    val savedTip = currentData?.lng("extraTipInr", safeExtraTip) ?: safeExtraTip
+                                    cont.resume(savedTip)
+                                }
+                            }
+                        }
+                    })
+                }
+            }
+            Result.success(updatedTip)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -2781,6 +2899,14 @@ class SawariRepository(
             } else {
                 ""
             }
+            val hasCaptainCoords = captain.lat != 0.0 &&
+                captain.lng != 0.0 &&
+                BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)
+            val initialCapCoord = if (hasCaptainCoords) {
+                BijnorGeoFence.clampToDistrict(captain.lat, captain.lng)
+            } else {
+                null
+            }
             val acceptedRideMap = mapOf(
                 "passengerUid" to request.passengerUid,
                 "passengerName" to request.passengerName.take(80),
@@ -2792,6 +2918,9 @@ class SawariRepository(
                 "seatsCount" to request.seatsCount.coerceAtLeast(1),
                 "captainVehicleNumber" to captain.vehicleNumber.take(24),
                 "captainSelfieBase64" to captain.selfieBase64,
+                "captainLat" to (initialCapCoord?.latitude ?: 0.0),
+                "captainLng" to (initialCapCoord?.longitude ?: 0.0),
+                "captainLocationUpdatedAt" to if (initialCapCoord != null) ServerValue.TIMESTAMP else 0L,
                 "vehicleType" to request.vehicleType,
                 "pickupAddress" to request.pickupAddress,
                 "pickupLat" to request.pickupLat,
@@ -2809,6 +2938,7 @@ class SawariRepository(
                 "distanceChargeInr" to request.distanceChargeInr,
                 "platformFeeInr" to request.platformFeeInr,
                 "captainEarningInr" to request.effectiveCaptainEarningInr,
+                "extraTipInr" to request.extraTipInr,
                 "tipInr" to 0L,
                 "useWallet" to (request.useWallet || request.walletPaidAmount > 0L),
                 "walletPaidAmount" to request.walletPaidAmount,
@@ -3241,70 +3371,21 @@ class SawariRepository(
     }
 
     /**
-     * Records an Online QR payment scanned from the Captain's automatic bill QR code (money paid to Sawari)
-     * and atomically completes the ride so Captain's Wallet is credited per Admin Panel's Online rule.
+     * Marks on the active ride in RTDB that the Captain has opened the Razorpay Payment QR / online
+     * collection screen so the Passenger app highlights "Pay Online (Razorpay)" in real time.
      */
-    suspend fun confirmCaptainQrOnlinePaymentAndComplete(
-        rideId: String,
-        amountInr: Long
-    ): Result<RideCompletionOutcome> {
+    suspend fun requestRideOnlineRazorpayPayment(rideId: String): Result<Unit> {
         return try {
             require(rideId.isNotBlank()) { "Ride ID missing." }
-
-            val rideSnap = fetchSnapshotOnce(rtdb.getReference("rides").child(rideId))
-            val ride = rideSnap.toSawariRide()
-                ?: return Result.failure(IllegalStateException("Ride not found."))
-            if (ride.status == RideStatus.COMPLETED.wireValue) {
-                return completeRide(rideId)
-            }
-            require(SawariAntiFraudGuard.canTransitionRideToCompleted(ride.status)) {
-                "QR payment can only be confirmed on an active started ride."
-            }
-            SawariAntiFraudGuard.validateOnlineRidePaymentAmount(
-                amountInr = amountInr,
-                remainingDueInr = ride.effectiveCashToPayInr
-            )?.let { err ->
-                throw IllegalArgumentException(err)
-            }
-
-            val qrPaymentId = "sawari_qr_ride_$rideId"
-            // Atomic lock prevents duplicate QR payment confirmation on the same ride
-            claimUniqueKeyAtomically(
-                ref = rtdb.getReference("razorpayPayments").child(qrPaymentId),
-                payload = mapOf(
-                    "paymentId" to qrPaymentId,
-                    "role" to "USER",
-                    "uid" to ride.passengerUid,
-                    "name" to ride.passengerName.take(80),
-                    "phone" to ride.passengerPhone.take(20),
-                    "purpose" to "RIDE_QR_ONLINE_PAYMENT",
-                    "rideId" to rideId,
-                    "captainUid" to ride.captainUid,
-                    "amountInr" to amountInr,
-                    "gateway" to "SAWARI_QR",
-                    "verificationMode" to "CAPTAIN_QR_CONFIRMED",
-                    "status" to "captured",
-                    "createdAt" to ServerValue.TIMESTAMP
-                ),
-                alreadyExistsMessage = "QR online payment for this ride was already recorded."
-            )
-
-            val newOnlinePaid = ride.onlinePaidAmount + amountInr
-            val remainingCashDue = (ride.effectiveCashToPayInr - amountInr).coerceAtLeast(0L)
-
-            withTimeout(15_000L) {
+            withTimeout(10_000L) {
                 rootRef.updateChildren(
                     mapOf(
-                        "rides/$rideId/onlinePaidAmount" to newOnlinePaid,
-                        "rides/$rideId/onlinePaymentId" to qrPaymentId,
-                        "rides/$rideId/onlinePaymentGateway" to "SAWARI_QR",
-                        "rides/$rideId/cashToPay" to remainingCashDue,
+                        "rides/$rideId/onlinePaymentRequestedAt" to ServerValue.TIMESTAMP,
                         "rides/$rideId/updatedAt" to ServerValue.TIMESTAMP
                     )
                 ).await()
             }
-
-            completeRide(rideId)
+            Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

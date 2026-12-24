@@ -1827,7 +1827,7 @@ class SawariExtensionRepository(
         val txPrefix = serviceKind.feeLogPrefix
         if (isOnlinePayment) {
             if (breakdown.captainOnlineCreditInr > 0L) {
-                val gwLabel = if (breakdown.paymentGateway.equals("SAWARI_QR", ignoreCase = true)) "Sawari QR" else "Razorpay"
+                val gwLabel = if (breakdown.paymentGateway.equals("SAWARI_QR", ignoreCase = true)) "Payment Gateway" else "Razorpay"
                 updates["captains/$captainUid/promoTransactions/${txPrefix}_online_credit_$orderId"] = mapOf(
                     "type" to "${txPrefix.uppercase()}_ONLINE_CREDIT",
                     "direction" to "CREDIT",
@@ -1957,7 +1957,7 @@ class SawariExtensionRepository(
         }
 
         val methodLabel = when {
-            isOnlinePayment && breakdown.paymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Sawari QR)"
+            isOnlinePayment && breakdown.paymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Payment Gateway)"
             isOnlinePayment && breakdown.paymentGateway.equals("RAZORPAY", ignoreCase = true) -> "Online (Razorpay)"
             isOnlinePayment -> "Online Paid"
             else -> "Cash"

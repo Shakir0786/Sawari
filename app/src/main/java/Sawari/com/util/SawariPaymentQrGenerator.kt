@@ -1,7 +1,5 @@
 package Sawari.com.util
 
-import Sawari.com.model.SAWARI_UPI_ID
-import Sawari.com.model.SAWARI_UPI_PAYEE_NAME
 import android.graphics.Bitmap
 import android.graphics.Color
 import com.google.zxing.BarcodeFormat
@@ -12,24 +10,31 @@ import java.net.URLEncoder
 import java.nio.charset.StandardCharsets
 
 /**
- * Generates exact-amount NPCI UPI payment QR codes for Sawari ride bills so passengers can
- * scan the Captain's screen and pay the exact fare (e.g. ₹100.00) directly to Sawari.
+ * Generates Razorpay Payment Gateway QR payloads and bitmaps for Sawari ride & service bills.
+ * Uses dynamic Razorpay gateway QR/payment-link URLs when backend QR creation is configured,
+ * or a Sawari Razorpay Checkout deep-link payload — with zero hardcoded UPI IDs.
  */
 object SawariPaymentQrGenerator {
 
-    fun buildRidePaymentQrPayload(
-        rideId: String,
+    fun buildRazorpayGatewayQrPayload(
+        referenceId: String,
         amountInr: Long,
-        payeeVpa: String = SAWARI_UPI_ID,
-        payeeName: String = SAWARI_UPI_PAYEE_NAME
+        gatewayQrPayload: String? = null,
+        orderId: String? = null
     ): String {
+        val dynamicGatewayPayload = gatewayQrPayload?.trim().orEmpty()
+        if (dynamicGatewayPayload.isNotEmpty()) {
+            return dynamicGatewayPayload
+        }
         val safeAmount = amountInr.coerceAtLeast(1L)
-        val cleanVpa = payeeVpa.trim().ifBlank { SAWARI_UPI_ID }
-        val cleanName = encodeParam(payeeName.trim().ifBlank { SAWARI_UPI_PAYEE_NAME })
-        val shortRideTag = rideId.trim().replace(Regex("[^A-Za-z0-9]"), "").takeLast(10).ifBlank { "RIDE" }
-        val note = encodeParam("Sawari Ride $shortRideTag")
-        val tr = encodeParam("SWR$shortRideTag")
-        return "upi://pay?pa=$cleanVpa&pn=$cleanName&am=$safeAmount.00&cu=INR&tn=$note&tr=$tr"
+        val shortTag = referenceId.trim().replace(Regex("[^A-Za-z0-9_-]"), "").takeLast(16).ifBlank { "ORDER" }
+        val base = "sawari://pay/razorpay?ref=${encodeParam(shortTag)}&amount=$safeAmount&currency=INR"
+        val cleanOrder = orderId?.trim().orEmpty()
+        return if (cleanOrder.isNotEmpty()) {
+            "$base&orderId=${encodeParam(cleanOrder)}"
+        } else {
+            base
+        }
     }
 
     fun generateQrBitmap(

@@ -21,6 +21,8 @@ import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URLEncoder
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
 import java.util.concurrent.TimeUnit
 import kotlin.math.atan2
@@ -128,6 +130,14 @@ object BijnorGeoFence {
         BijnorZoneAnchor("Mandawar, Bijnor", 29.4932, 78.1286)
     )
 
+    val GO_TO_HUB_LOCATIONS: List<BijnorLocation> = BIJNOR_ZONE_ANCHORS.map { anchor ->
+        BijnorLocation(
+            displayName = anchor.name,
+            lat = anchor.lat,
+            lng = anchor.lng
+        )
+    }
+
     private val RAW_COORDS_REGEX = Regex(
         """\(\s*-?\d+(?:\.\d+)?°?\s*[NSns]?\s*,\s*-?\d+(?:\.\d+)?°?\s*[EWew]?\s*\)"""
     )
@@ -231,6 +241,93 @@ object BijnorGeoFence {
         // Apply realistic district road curvature factor (1.25x)
         val roadKm = max(0.5, straightLineKm * 1.25)
         return (roadKm * 10.0).roundToLong() / 10.0
+    }
+
+    fun calculateBearingDegrees(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double
+    ): Double {
+        val phi1 = Math.toRadians(fromLat)
+        val phi2 = Math.toRadians(toLat)
+        val deltaLambda = Math.toRadians(toLng - fromLng)
+        val y = sin(deltaLambda) * cos(phi2)
+        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(deltaLambda)
+        val theta = Math.toDegrees(atan2(y, x))
+        return (theta + 360.0) % 360.0
+    }
+
+    fun bearingToCardinalDirection(bearingDegrees: Double): String {
+        val normalized = ((bearingDegrees % 360.0) + 360.0) % 360.0
+        return when {
+            normalized < 22.5 || normalized >= 337.5 -> "north"
+            normalized < 67.5 -> "northeast"
+            normalized < 112.5 -> "east"
+            normalized < 157.5 -> "southeast"
+            normalized < 202.5 -> "south"
+            normalized < 247.5 -> "southwest"
+            normalized < 292.5 -> "west"
+            else -> "northwest"
+        }
+    }
+
+    fun formatNavigationHeadingInstruction(
+        fromLat: Double,
+        fromLng: Double,
+        toLat: Double,
+        toLng: Double
+    ): String {
+        val bearing = calculateBearingDegrees(fromLat, fromLng, toLat, toLng)
+        return "Head ${bearingToCardinalDirection(bearing)}"
+    }
+
+    fun calculatePickupNavEtaMinutes(
+        straightDistanceMeters: Double,
+        osrmDurationMinutes: Long?,
+        vehicleType: VehicleType
+    ): Long {
+        if (straightDistanceMeters <= ARRIVAL_PROXIMITY_METERS) return 0L
+        if (osrmDurationMinutes != null && osrmDurationMinutes > 0L) {
+            return osrmDurationMinutes.coerceAtLeast(1L)
+        }
+        val roadKm = calculateRoadDistanceKmFromStraightMeters(straightDistanceMeters)
+        val mins = (roadKm / vehicleType.avgSpeedKmh) * 60.0
+        return mins.roundToLong().coerceAtLeast(1L)
+    }
+
+    private fun calculateRoadDistanceKmFromStraightMeters(straightMeters: Double): Double {
+        val straightKm = straightMeters.coerceAtLeast(0.0) / 1000.0
+        return max(0.2, straightKm * 1.25)
+    }
+
+    fun formatNavigationEtaClock(
+        etaMinutes: Long,
+        nowMillis: Long = System.currentTimeMillis()
+    ): String {
+        val targetMillis = nowMillis + etaMinutes.coerceAtLeast(0L) * 60_000L
+        val fmt = SimpleDateFormat("h:mm a", Locale.US)
+        return fmt.format(Date(targetMillis)).lowercase(Locale.US)
+    }
+
+    fun formatRideDistanceAndDurationLabel(
+        distanceKm: Double,
+        rideStartedAt: Long,
+        completedAt: Long,
+        fallbackEtaMinutes: Long
+    ): String {
+        val safeDist = distanceKm.coerceAtLeast(0.0)
+        val distLabel = String.format(Locale.US, "%.2f km", safeDist)
+        val durationText = if (rideStartedAt > 0L && completedAt > rideStartedAt) {
+            val totalSeconds = ((completedAt - rideStartedAt) / 1000L).coerceAtLeast(1L)
+            val mins = totalSeconds / 60L
+            val secs = totalSeconds % 60L
+            String.format(Locale.US, "%d.%02d min", mins, secs)
+        } else {
+            val mins = fallbackEtaMinutes.coerceAtLeast(1L)
+            "$mins min"
+        }
+        return "$distLabel • $durationText"
     }
 
     private val BIJNOR_CITY_ROAD_LANDMARKS: List<Pair<String, GeoPoint>> = listOf(
@@ -384,7 +481,8 @@ object BijnorGeoFence {
         fareSettings: FareSettings = FareSettings(),
         waitingChargeInr: Long = 0L,
         platformFeeInr: Long = 0L,
-        discountInr: Long = 0L
+        discountInr: Long = 0L,
+        extraTipInr: Long = 0L
     ): FareBreakdownDetail {
         val slab = fareSettings.slabFor(category)
         val dist = distanceKm.coerceAtLeast(0.0)
@@ -421,7 +519,8 @@ object BijnorGeoFence {
         val safeWaiting = waitingChargeInr.coerceAtLeast(0L)
         val safePlatformFee = platformFeeInr.coerceAtLeast(0L)
         val safeDiscount = discountInr.coerceIn(0L, totalRideFare)
-        val totalPayable = (totalRideFare - safeDiscount).coerceAtLeast(0L) + safeWaiting + safePlatformFee
+        val safeExtraTip = extraTipInr.coerceIn(0L, Sawari.com.model.MAX_PASSENGER_TIP_INR)
+        val totalPayable = (totalRideFare - safeDiscount).coerceAtLeast(0L) + safeWaiting + safePlatformFee + safeExtraTip
 
         return FareBreakdownDetail(
             category = category,
@@ -444,6 +543,7 @@ object BijnorGeoFence {
             waitingRatePerMin = fareSettings.waitingChargePerMinuteInr.coerceAtLeast(0L),
             platformFeeInr = safePlatformFee,
             discountInr = safeDiscount,
+            extraTipInr = safeExtraTip,
             totalPayableInr = totalPayable
         )
     }
@@ -475,6 +575,7 @@ data class FareBreakdownDetail(
     val waitingRatePerMin: Long,
     val platformFeeInr: Long,
     val discountInr: Long,
+    val extraTipInr: Long = 0L,
     val totalPayableInr: Long
 )
 

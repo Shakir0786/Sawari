@@ -383,11 +383,20 @@ private fun LiveBlinkSelfieCameraDialog(
                             onResult = { status ->
                                 mainExecutor.execute {
                                     if (isDisposed.get() || autoCaptureTriggered.get()) return@execute
+                                    inlineError = null
                                     liveStatus = status
                                     val nextBlink = CaptainFaceVerifier.advanceBlinkLiveness(blinkState, status)
                                     blinkState = nextBlink
                                     if (nextBlink.isReadyForAutoCapture && autoCaptureTriggered.compareAndSet(false, true)) {
                                         triggerAutoCapture(nextBlink.blinkCount)
+                                    }
+                                }
+                            },
+                            onError = { err ->
+                                mainExecutor.execute {
+                                    if (isDisposed.get() || autoCaptureTriggered.get()) return@execute
+                                    if (inlineError == null) {
+                                        inlineError = err.localizedMessage ?: "Preparing face detection..."
                                     }
                                 }
                             }
@@ -931,7 +940,8 @@ private fun analyzeCameraFrame(
     proxy: ImageProxy,
     detector: com.google.mlkit.vision.face.FaceDetector,
     isDisposed: AtomicBoolean,
-    onResult: (LiveFaceFrameStatus) -> Unit
+    onResult: (LiveFaceFrameStatus) -> Unit,
+    onError: (Exception) -> Unit
 ) {
     if (isDisposed.get()) {
         proxy.close()
@@ -954,11 +964,19 @@ private fun analyzeCameraFrame(
                     onResult(CaptainFaceVerifier.evaluateLiveFrame(faces, frameW, frameH))
                 }
             }
+            .addOnFailureListener { err ->
+                if (!isDisposed.get()) {
+                    onError(err)
+                }
+            }
             .addOnCompleteListener {
                 proxy.close()
             }
-    }.onFailure {
+    }.onFailure { err ->
         proxy.close()
+        if (!isDisposed.get() && err is Exception) {
+            onError(err)
+        }
     }
 }
 

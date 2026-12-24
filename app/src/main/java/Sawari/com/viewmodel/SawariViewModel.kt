@@ -530,15 +530,18 @@ class SawariViewModel(
         _captainApplicantDraft
     ) { capState, kycState, draft ->
         val approvedCap = (capState as? UiState.Success)?.data
+        val kyc = (kycState as? UiState.Success)?.data
         if (approvedCap != null) {
-            approvedCap
+            approvedCap.copy(
+                name = approvedCap.name.ifBlank { kyc?.name.orEmpty() },
+                selfieBase64 = approvedCap.selfieBase64.ifBlank { kyc?.selfieBase64.orEmpty() }
+            )
         } else {
-            val kyc = (kycState as? UiState.Success)?.data
             if (kyc != null) {
                 SawariCaptain(
                     id = kyc.captainId,
                     userId = kyc.captainId,
-                    name = kyc.name,
+                    name = kyc.name.ifBlank { draft?.name.orEmpty() },
                     phone = kyc.phone,
                     vehicleType = kyc.vehicleType,
                     vehicleSubType = kyc.vehicleSubType,
@@ -1113,6 +1116,13 @@ class SawariViewModel(
 
     private val _useWalletForBooking = MutableStateFlow(false)
     val useWalletForBooking: StateFlow<Boolean> = _useWalletForBooking.asStateFlow()
+
+    private val _bookingExtraTipInr = MutableStateFlow(0L)
+    val bookingExtraTipInr: StateFlow<Long> = _bookingExtraTipInr.asStateFlow()
+
+    fun setBookingExtraTipInr(amount: Long) {
+        _bookingExtraTipInr.value = clampPassengerTipInr(amount)
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val activeUserRideMessages: StateFlow<List<RideChatMessage>> = userRides
@@ -3242,7 +3252,9 @@ class SawariViewModel(
         }
         pendingPhone = cleanPhone
         if (mode == AuthMode.SIGNUP) {
-            pendingName = name.trim()
+            val cleanSignupName = name.trim()
+            pendingName = cleanSignupName
+            sessionPrefs?.edit()?.putString(PREF_PENDING_CAPTAIN_NAME, cleanSignupName)?.apply()
             pendingVehicleType = vehicleType
             pendingVehicleSubType = if (
                 vehicleType == VehicleType.BIKE &&
@@ -3315,7 +3327,14 @@ class SawariViewModel(
         verifyRtdbPhoneOtp(enteredOtp = enteredOtp, isUser = true, mode = mode)
     }
 
-    fun verifyCaptainPhoneOtp(enteredOtp: String, mode: AuthMode) {
+    fun verifyCaptainPhoneOtp(enteredOtp: String, mode: AuthMode, signupName: String = "") {
+        val cleanSignupName = signupName.trim()
+        if (cleanSignupName.isNotBlank()) {
+            pendingName = cleanSignupName
+            sessionPrefs?.edit()?.putString(PREF_PENDING_CAPTAIN_NAME, cleanSignupName)?.apply()
+        } else if (pendingName.isBlank()) {
+            pendingName = sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim()
+        }
         verifyRtdbPhoneOtp(enteredOtp = enteredOtp, isUser = false, mode = mode)
     }
 
@@ -3358,9 +3377,12 @@ class SawariViewModel(
                     showMessage(msg)
                     return@launch
                 }
+                val resolvedName = pendingName.trim().ifBlank {
+                    if (isUser) "" else sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim()
+                }
                 finalizePhoneSignIn(
                     effectivePhone = targetPhone,
-                    effectiveName = pendingName,
+                    effectiveName = resolvedName,
                     effectiveVehicle = pendingVehicleType,
                     isUser = isUser,
                     mode = mode,
@@ -3489,7 +3511,7 @@ class SawariViewModel(
                             _captainApplicantDraft.value = SawariCaptain(
                                 id = resolvedUid,
                                 userId = resolvedUid,
-                                name = lookup.kyc.name,
+                                name = lookup.kyc.name.ifBlank { effectiveName },
                                 phone = lookup.kyc.phone,
                                 vehicleType = lookup.kyc.vehicleType,
                                 vehicleSubType = lookup.kyc.vehicleSubType,
@@ -3515,7 +3537,9 @@ class SawariViewModel(
                                 _captainApplicantDraft.value = SawariCaptain(
                                     id = cleanUid,
                                     userId = cleanUid,
-                                    name = effectiveName,
+                                    name = effectiveName.ifBlank {
+                                        sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim()
+                                    },
                                     phone = cleanUid,
                                     vehicleType = effectiveVehicle.name,
                                     vehicleSubType = if (effectiveVehicle == VehicleType.BIKE) pendingVehicleSubType else VEHICLE_SUBTYPE_STANDARD,
@@ -3635,7 +3659,13 @@ class SawariViewModel(
         }
     }
 
-    fun setCurrentGpsLocation(lat: Double, lng: Double, isCaptain: Boolean = false, captain: SawariCaptain? = null) {
+    fun setCurrentGpsLocation(
+        lat: Double,
+        lng: Double,
+        isCaptain: Boolean = false,
+        captain: SawariCaptain? = null,
+        bearingDeg: Double? = null
+    ) {
         if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) {
             if (!isCaptain) {
                 showMessage("Your GPS is outside Bijnor District. Map centered on Bijnor District.")
@@ -3643,8 +3673,15 @@ class SawariViewModel(
             return
         }
         if (isCaptain && captain != null) {
+            val activeRideId = captainRides.value.firstOrNull { it.isRideInProgress() }?.id
             viewModelScope.launch {
-                repository.updateCaptainLocation(captain, lat, lng)
+                repository.updateCaptainLocation(
+                    captain = captain,
+                    lat = lat,
+                    lng = lng,
+                    bearingDeg = bearingDeg,
+                    activeRideId = activeRideId
+                )
             }
         } else {
             onMapPinMoved(GeoPoint(lat, lng), PinSelectionMode.PICKUP, autoAdvanceToDrop = false)
@@ -3727,8 +3764,9 @@ class SawariViewModel(
             fareSettings = fareSettings.value
         )
         val estimatedDiscount = activePromo?.calculateDiscount(estimatedBaseFare) ?: 0L
+        val estimatedExtraTip = clampPassengerTipInr(_bookingExtraTipInr.value)
         val estimatedPlatformFee = ops.effectivePlatformFeeInr
-        val estimatedPayable = (estimatedBaseFare - estimatedDiscount).coerceAtLeast(0L) + estimatedPlatformFee
+        val estimatedPayable = (estimatedBaseFare - estimatedDiscount).coerceAtLeast(0L) + estimatedPlatformFee + estimatedExtraTip
         val (expectedWalletPaid, _) = calculateWalletPaymentSplit(
             payableFareInr = estimatedPayable,
             usableWalletBalanceInr = passenger.totalRideUsableWalletBalance,
@@ -3751,17 +3789,39 @@ class SawariViewModel(
                 operationsSettings = ops,
                 useWallet = wantWallet,
                 bookingCategory = selectedCategory,
-                seatsCount = effectiveSeats
+                seatsCount = effectiveSeats,
+                extraTipInr = estimatedExtraTip
             )
             _isBusy.value = false
             res.onSuccess {
                 _selectedUserPromo.value = null
                 _useWalletForBooking.value = false
+                _bookingExtraTipInr.value = 0L
                 val walletMsg = if (expectedWalletPaid > 0L) " (₹$expectedWalletPaid will be deducted from Wallet on OTP verification)" else ""
+                val extraMsg = if (estimatedExtraTip > 0L) " with +₹$estimatedExtraTip Extra" else ""
                 val seatNote = if (selectedCategory.isSharing) " ($effectiveSeats ${if (effectiveSeats == 1) "Seat" else "Seats"})" else ""
-                showMessage("Searching nearby ${selectedCategory.displayName}$seatNote captains in Bijnor...$walletMsg")
+                showMessage("Searching nearby ${selectedCategory.displayName}$seatNote captains$extraMsg in Bijnor...$walletMsg")
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "Could not search for captains")
+            }
+        }
+    }
+
+    fun updateSearchingDispatchExtraTip(requestId: String, passengerUid: String, extraTipInr: Long) {
+        if (!requireLiveInternetOrWarn("Updating extra boost")) return
+        val targetExtra = clampPassengerTipInr(extraTipInr)
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.updateDispatchExtraTip(requestId, passengerUid, targetExtra)
+            _isBusy.value = false
+            res.onSuccess { savedTip ->
+                if (savedTip > 0L) {
+                    showMessage("Extra ₹$savedTip added! Nearby Captains see your boosted ride.")
+                } else {
+                    showMessage("Extra amount cleared.")
+                }
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Could not update extra amount")
             }
         }
     }
@@ -3932,6 +3992,7 @@ class SawariViewModel(
 
     fun submitKyc(
         captain: SawariCaptain,
+        captainName: String = captain.name,
         vehicleSubType: String = captain.vehicleSubType,
         vehicleNumber: String,
         aadhaarNumber: String,
@@ -3948,11 +4009,15 @@ class SawariViewModel(
         captainWithEvPhotoBase64: String = "",
         selfieBase64: String
     ) {
+        val cleanCaptainName = captainName.trim()
+            .ifBlank { captain.name.trim() }
+            .ifBlank { pendingName.trim() }
+            .ifBlank { sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim() }
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.submitKycRequest(
                 captainId = captain.userId,
-                name = captain.name,
+                name = cleanCaptainName,
                 phone = captain.phone,
                 vehicleType = VehicleType.fromRaw(captain.vehicleType),
                 vehicleSubType = vehicleSubType,
@@ -3976,12 +4041,14 @@ class SawariViewModel(
             )
             _isBusy.value = false
             res.onSuccess {
+                sessionPrefs?.edit()?.remove(PREF_PENDING_CAPTAIN_NAME)?.apply()
                 val resolvedVehNo = if (vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true) && vehicleNumber.isBlank()) {
                     "EV-NO-PLATE"
                 } else {
                     vehicleNumber.trim().uppercase()
                 }
                 _captainApplicantDraft.value = captain.copy(
+                    name = cleanCaptainName,
                     vehicleSubType = vehicleSubType,
                     vehicleNumber = resolvedVehNo,
                     panNumber = panNumber.trim().uppercase(),
@@ -4037,17 +4104,25 @@ class SawariViewModel(
         captain: SawariCaptain,
         result: FaceVerificationResult
     ) {
+        val effectiveRegisteredSelfie = captain.selfieBase64.ifBlank {
+            (currentKycState.value as? UiState.Success)?.data?.selfieBase64.orEmpty()
+        }
+        val verifiedStrictly = result.matched &&
+            result.livenessPassed &&
+            result.confidenceScore >= CaptainFaceVerifier.MATCH_CONFIDENCE_THRESHOLD &&
+            effectiveRegisteredSelfie.isNotBlank()
+
         viewModelScope.launch {
             _isBusy.value = true
             repository.recordOnDutySelfieLog(
                 captain = captain,
-                matched = result.matched,
+                matched = verifiedStrictly,
                 livenessPassed = result.livenessPassed,
                 confidenceScore = result.confidenceScore,
-                failureReason = if (result.matched) "" else result.reason,
+                failureReason = if (verifiedStrictly) "" else result.reason.ifBlank { CaptainFaceVerifier.FAILURE_USER_MESSAGE },
                 selfieBase64 = result.liveSelfieBase64
             )
-            if (result.matched) {
+            if (verifiedStrictly) {
                 val lat = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lat
                 else BijnorGeoFence.DISTRICT_CENTER.latitude
                 val lng = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lng
@@ -4069,7 +4144,7 @@ class SawariViewModel(
                 }
             } else {
                 _isBusy.value = false
-                showMessage(CaptainFaceVerifier.FAILURE_USER_MESSAGE)
+                showMessage(result.reason.ifBlank { CaptainFaceVerifier.FAILURE_USER_MESSAGE })
             }
         }
     }
@@ -4261,31 +4336,22 @@ class SawariViewModel(
         }
     }
 
-    fun confirmQrOnlinePaymentAndCompleteRide(rideId: String, amountInr: Long) {
-        if (!requireLiveInternetOrWarn("Confirming online payment")) return
+    fun requestRideOnlineRazorpayPayment(
+        rideId: String,
+        amountInr: Long,
+        onGatewayQrReady: (String?) -> Unit = {}
+    ) {
+        if (!requireLiveInternetOrWarn("Online payment")) return
         viewModelScope.launch {
-            _isBusy.value = true
-            val res = repository.confirmCaptainQrOnlinePaymentAndComplete(rideId, amountInr)
-            _isBusy.value = false
-            res.onSuccess { outcome ->
-                _lastCompletedRideBill.value = outcome
-                viewModelScope.launch {
-                    retentionCleaner.cleanupFinishedRideTracking(rideId)
-                }
-                val parts = mutableListOf("Online QR payment of ₹$amountInr settled!")
-                if (outcome.walletCreditedInr > 0L) {
-                    parts.add("₹${outcome.walletCreditedInr} credited to your wallet.")
-                }
-                if (outcome.promoCreditedInr > 0L) {
-                    parts.add("₹${outcome.promoCreditedInr} Promo Bonus credited.")
-                }
-                if (outcome.challengeRewardGranted) {
-                    parts.add("Ride Challenge Met — 24h Free Duty Pass unlocked!")
-                }
-                showMessage(parts.joinToString(" "))
-            }.onFailure { err ->
-                showMessage(err.localizedMessage ?: "Failed to confirm online QR payment")
-            }
+            repository.requestRideOnlineRazorpayPayment(rideId)
+            val backendUrlOverride = operationsSettings.value.razorpayBackendUrl
+            val qrRes = SawariRazorpayHelper.createBackendPaymentQrIfConfigured(
+                referenceId = rideId,
+                amountInr = amountInr.coerceAtLeast(1L),
+                purposeTag = "RIDE_ONLINE_PAYMENT",
+                backendUrlOverride = backendUrlOverride
+            )
+            onGatewayQrReady(qrRes.getOrNull()?.qrPayload)
         }
     }
 
@@ -5065,25 +5131,6 @@ class SawariViewModel(
         }
     }
 
-    fun logSafetyRadarCheckSafe(
-        ride: SawariRide,
-        alertType: String,
-        triggeredBy: String,
-        latitude: Double,
-        longitude: Double
-    ) {
-        viewModelScope.launch {
-            safetyRadarRepository.logSafeCheckResponse(
-                rideId = ride.id,
-                alertType = alertType,
-                triggeredBy = triggeredBy,
-                latitude = latitude,
-                longitude = longitude
-            )
-            showMessage("Marked safe. Sawari Safety Radar continues monitoring your ride.")
-        }
-    }
-
     override fun onCleared() {
         super.onCleared()
         otpResendTimerJob?.cancel()
@@ -5104,6 +5151,7 @@ class SawariViewModel(
         private const val PREF_ACTIVE_CAPTAIN_UID = "active_captain_uid"
         private const val PREF_LAST_ACTIVE_ROLE = "last_active_role"
         private const val PREF_IS_DIRECT_LOGIN_SESSION = "is_direct_login_session"
+        private const val PREF_PENDING_CAPTAIN_NAME = "pending_captain_name"
         private const val PREF_SEEN_CHALLENGE_TS_PREFIX = "seen_challenge_ts_"
         internal const val PREF_APP_THEME = "cached_app_theme"
         internal const val PREF_LOCAL_THEME_OVERRIDE = "local_device_theme_override"

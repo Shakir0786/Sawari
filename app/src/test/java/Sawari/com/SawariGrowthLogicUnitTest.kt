@@ -873,6 +873,28 @@ class SawariGrowthLogicUnitTest {
         )
         assertEquals(null, carComplete)
 
+        // Missing Captain Full Name when supplied -> rejected
+        val missingNameError = validateCaptainKycSubmission(
+            vehicleType = VehicleType.BIKE.name,
+            vehicleSubType = VEHICLE_SUBTYPE_LOW_SPEED_EV,
+            vehicleNumber = "",
+            aadhaarNumber = "123456789012",
+            panNumber = "ABCDE1234F",
+            dlNumber = "",
+            chassisNumber = "EVCHASSIS90210",
+            aadhaarFront = "af",
+            aadhaarBack = "ab",
+            panPhoto = "pan",
+            dlFront = "",
+            dlBack = "",
+            rcPhoto = "",
+            evPurchaseBill = "",
+            captainWithEvPhoto = "cap_ev",
+            selfie = "selfie",
+            captainName = " "
+        )
+        assertTrue(missingNameError?.contains("name", ignoreCase = true) == true)
+
         // Low-Speed EV Captain has vehicleType = "BIKE" so it matches Bike Taxi rides automatically
         val evCaptain = SawariCaptain(
             userId = "ev_cap_1",
@@ -892,6 +914,13 @@ class SawariGrowthLogicUnitTest {
         assertEquals(1.0, CaptainFaceVerifier.computeCosineSimilarity(vecA, vecSame), 0.001)
         assertEquals(0.0, CaptainFaceVerifier.computeCosineSimilarity(vecA, vecOpposite), 0.001)
 
+        // Zero-mean cosine similarity must reject orthogonal / opposing patterns cleanly at 0.0
+        val patA = floatArrayOf(1f, -1f, 1f, -1f)
+        val patSame = floatArrayOf(2f, -2f, 2f, -2f)
+        val patOrth = floatArrayOf(1f, 1f, -1f, -1f)
+        assertEquals(1.0, CaptainFaceVerifier.computeZeroMeanCosineSimilarity(patA, patSame), 0.001)
+        assertEquals(0.0, CaptainFaceVerifier.computeZeroMeanCosineSimilarity(patA, patOrth), 0.001)
+
         val geoSame = CaptainFaceVerifier.computeLandmarkGeometrySimilarity(
             floatArrayOf(0.45f, 0.50f, 0.52f, 0.72f, 0.48f, 0.42f),
             floatArrayOf(0.46f, 0.50f, 0.51f, 0.73f, 0.48f, 0.43f)
@@ -905,6 +934,31 @@ class SawariGrowthLogicUnitTest {
         )
         assertTrue(matchedOk)
         assertTrue(matchedScore >= 0.75)
+
+        // Different face in borderline 0.60-0.70 range must be strictly rejected
+        val (borderlineOk, _) = CaptainFaceVerifier.evaluateFaceMatchDecision(
+            cropSimilarity = 0.66,
+            landmarkSimilarity = 0.68,
+            livenessPassed = true
+        )
+        assertFalse(borderlineOk)
+
+        // High crop score with weak landmark match (or vice-versa) must fail both-gate requirement
+        val (splitFailOk, _) = CaptainFaceVerifier.evaluateFaceMatchDecision(
+            cropSimilarity = 0.90,
+            landmarkSimilarity = 0.55,
+            livenessPassed = true
+        )
+        assertFalse(splitFailOk)
+
+        // Missing landmarks must fail strictly
+        val (nullLandmarkOk, nullLandmarkScore) = CaptainFaceVerifier.evaluateFaceMatchDecision(
+            cropSimilarity = 0.92,
+            landmarkSimilarity = null,
+            livenessPassed = true
+        )
+        assertFalse(nullLandmarkOk)
+        assertEquals(0.0, nullLandmarkScore, 0.0001)
 
         val (diffOk, diffScore) = CaptainFaceVerifier.evaluateFaceMatchDecision(
             cropSimilarity = 0.35,
@@ -1989,30 +2043,30 @@ class SawariGrowthLogicUnitTest {
     }
 
     @Test
-    fun sawariUpiPaymentHelper_buildsPrefilledUriAndParsesCallback() {
-        val uri = Sawari.com.util.buildSawariUpiUriString(
-            amountInr = 200L,
-            txnRef = "SAWARI123456"
+    fun razorpayGatewayPurpose_formatsExactInrPaiseAndPhoneWithoutStaticUpiVpa() {
+        val ride = SawariRide(
+            id = "ride_rzp_1234",
+            passengerUid = "user_1",
+            passengerName = "Rohan",
+            passengerPhone = "9876543210",
+            fareInr = 200L
         )
-        assertTrue(uri.startsWith("upi://pay?"))
-        assertTrue(uri.contains("pa=sawariapp@axl"))
-        assertTrue(uri.contains("pn=Sawari"))
-        assertTrue(uri.contains("am=200.00"))
-        assertTrue(uri.contains("cu=INR"))
-        assertTrue(uri.contains("tr=SAWARI123456"))
-
-        val successRes = Sawari.com.util.parseUpiPaymentResponse(
-            "txnId=AXI987654&responseCode=00&ApprovalRefNo=432198765432&Status=SUCCESS&txnRef=SAWARI123456"
+        val user = Sawari.com.model.SawariUser(
+            userId = "user_1",
+            name = "Rohan",
+            phone = "9876543210"
         )
-        assertEquals(Sawari.com.util.UpiPaymentStatus.SUCCESS, successRes.status)
-        assertEquals("432198765432", successRes.utr12Digits)
-
-        val failedRes = Sawari.com.util.parseUpiPaymentResponse("Status=FAILURE&responseCode=ZM")
-        assertEquals(Sawari.com.util.UpiPaymentStatus.FAILURE, failedRes.status)
-        assertEquals("", failedRes.utr12Digits)
-
-        val cancelledRes = Sawari.com.util.parseUpiPaymentResponse(null)
-        assertEquals(Sawari.com.util.UpiPaymentStatus.CANCELLED, cancelledRes.status)
+        val purpose = Sawari.com.payment.RazorpayCheckoutPurpose.UserRideOnlinePayment(
+            ride = ride,
+            user = user,
+            amountInr = 200L
+        )
+        assertEquals(20_000L, Sawari.com.payment.SawariRazorpayHelper.toRazorpayAmountPaise(purpose.amountInr))
+        assertEquals("RIDE_ONLINE_PAYMENT", purpose.purposeTag)
+        assertEquals("ride_rzp_1234", purpose.referenceId)
+        assertEquals("+919876543210", Sawari.com.payment.SawariRazorpayHelper.normalizeIndianPhoneForRazorpay(purpose.prefillPhone))
+        assertNull(Sawari.com.payment.SawariRazorpayHelper.validatePurposeAmount(purpose))
+        assertFalse(purpose.description.contains("sawariapp@axl"))
     }
 
     @Test
@@ -3688,7 +3742,7 @@ class SawariGrowthLogicUnitTest {
             paymentMethod = "ONLINE_GATEWAY"
         )
         assertTrue(settledOnlineQrRide.isOnlinePaidRide)
-        assertEquals("Online (Sawari QR)", settledOnlineQrRide.paymentMethodDisplayLabel)
+        assertEquals("Online (Payment Gateway)", settledOnlineQrRide.paymentMethodDisplayLabel)
         assertEquals(88L, settledOnlineQrRide.netSettledCaptainEarningInr)
 
         val settledCashRide = SawariRide(
@@ -3706,17 +3760,24 @@ class SawariGrowthLogicUnitTest {
     }
 
     @Test
-    fun ridePaymentQrPayload_formatsExactAmountAndSawariUpiFields() {
-        val payload = Sawari.com.util.SawariPaymentQrGenerator.buildRidePaymentQrPayload(
-            rideId = "ride_ab12cd3456",
+    fun ridePaymentQrPayload_usesRazorpayGatewayPayloadAndNeverHardcodesUpiVpa() {
+        val defaultPayload = Sawari.com.util.SawariPaymentQrGenerator.buildRazorpayGatewayQrPayload(
+            referenceId = "ride_ab12cd3456",
             amountInr = 100L
         )
-        assertTrue(payload.startsWith("upi://pay?"))
-        assertTrue(payload.contains("pa=${Sawari.com.model.SAWARI_UPI_ID}"))
-        assertTrue(payload.contains("pn=Sawari"))
-        assertTrue(payload.contains("am=100.00"))
-        assertTrue(payload.contains("cu=INR"))
-        assertTrue(payload.contains("tr=SWR"))
+        assertTrue(defaultPayload.startsWith("sawari://pay/razorpay?"))
+        assertTrue(defaultPayload.contains("amount=100"))
+        assertTrue(defaultPayload.contains("currency=INR"))
+        assertFalse(defaultPayload.contains("upi://pay"))
+        assertFalse(defaultPayload.contains("@axl"))
+
+        val backendGatewayUrl = "https://rzp.io/i/AbCdEf12"
+        val resolved = Sawari.com.util.SawariPaymentQrGenerator.buildRazorpayGatewayQrPayload(
+            referenceId = "ride_ab12cd3456",
+            amountInr = 100L,
+            gatewayQrPayload = backendGatewayUrl
+        )
+        assertEquals(backendGatewayUrl, resolved)
     }
 
     @Test

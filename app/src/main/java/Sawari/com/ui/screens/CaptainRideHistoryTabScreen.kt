@@ -2,10 +2,13 @@ package Sawari.com.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,22 +24,20 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.BarChart
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.LocalShipping
-import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -99,6 +101,7 @@ private enum class CaptainHistoryFilter {
  * Captain Ride History Tab displaying complete completed & cancelled trip history,
  * Captain earning/tip KPIs, quick link to full Analytics, status filters, and per-ride support.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CaptainRideHistoryTabScreen(
     captainRides: List<SawariRide>,
@@ -472,7 +475,7 @@ fun CaptainRideHistoryTabScreen(
                                     border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.45f))
                                 ) {
                                     Text(
-                                        text = if (isCancelled) "Cancelled" else "+₹$netEarning • Delivered",
+                                        text = if (isCancelled) strings.cancelledStatus else "Delivered",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = statusAccent,
                                         fontWeight = FontWeight.ExtraBold,
@@ -525,23 +528,42 @@ fun CaptainRideHistoryTabScreen(
                             if (!isCancelled) {
                                 Row(
                                     modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    if (parcel.isPaidOnline) {
-                                        CaptainHistoryBadge("${parcel.paymentMethodDisplayLabel} ₹${parcel.fareInr}", SawariBlue)
-                                        val cut = parcel.sawariCommissionInr.coerceAtLeast(0L)
-                                        if (cut > 0L) {
-                                            CaptainHistoryBadge("Sawari -₹$cut", SawariCoral)
+                                    FlowRow(
+                                        modifier = Modifier.weight(1f),
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        CaptainHistoryBadge(
+                                            text = if (parcel.isPaidOnline) parcel.paymentMethodDisplayLabel else "Cash",
+                                            color = if (parcel.isPaidOnline) SawariBlue else SawariAmberDark
+                                        )
+                                        val feeCut = if (parcel.isPaidOnline) {
+                                            parcel.sawariCommissionInr.coerceAtLeast(0L)
+                                        } else {
+                                            baseFare.coerceAtLeast(0L)
                                         }
-                                        val credit = parcel.captainOnlineCreditInr.takeIf { it > 0L } ?: netEarning
-                                        CaptainHistoryBadge("Wallet +₹$credit", SawariEmerald)
-                                    } else {
-                                        CaptainHistoryBadge("Cash ₹${parcel.fareInr}", SawariBlue)
-                                        if (baseFare > 0L) {
-                                            CaptainHistoryBadge("Wallet -₹$baseFare", SawariCoral)
+                                        if (feeCut > 0L) {
+                                            CaptainHistoryBadge("Fee -₹$feeCut", SawariCoral)
                                         }
-                                        CaptainHistoryBadge("Net +₹$netEarning", SawariEmerald)
+                                    }
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(horizontalAlignment = Alignment.End) {
+                                        Text(
+                                            text = "+₹$netEarning",
+                                            style = MaterialTheme.typography.titleMedium,
+                                            fontSize = 18.sp,
+                                            color = SawariEmerald,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                        Text(
+                                            text = "Earned",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 10.sp,
+                                            color = TextSecondary
+                                        )
                                     }
                                 }
                             }
@@ -809,22 +831,44 @@ fun CaptainRideHistoryTabScreen(
                                     fontWeight = FontWeight.Bold
                                 )
                             }
-                            Surface(
-                                shape = CircleShape,
-                                color = statusBg,
-                                border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.45f))
+                            Box(
+                                contentAlignment = Alignment.CenterEnd,
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        role = Role.Button,
+                                        onClick = { onOpenSupport(ride) }
+                                    )
+                                    .testTag("captain_history_support_${ride.id}")
                             ) {
-                                Text(
-                                    text = if (isCancelled) {
-                                        strings.cancelledStatus
-                                    } else {
-                                        "+₹${ride.netSettledCaptainEarningInr} • ${strings.completedStatus}"
-                                    },
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = statusAccent,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = SawariBlue.copy(alpha = 0.12f),
+                                    border = BorderStroke(1.dp, SawariBlue.copy(alpha = 0.35f))
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.HelpOutline,
+                                            contentDescription = null,
+                                            tint = SawariBlue,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Text(
+                                            text = strings.helpLabel,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 11.sp,
+                                            color = SawariBlue,
+                                            fontWeight = FontWeight.Bold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -870,49 +914,82 @@ fun CaptainRideHistoryTabScreen(
                             }
                         }
 
-                        // Earning & Settlement Breakdown Strip (Cash OR Online)
+                        // Clean Status, Payment Method & Single Earning Display
                         if (!isCancelled) {
-                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FlowRow(
+                                    modifier = Modifier.weight(1f),
                                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
+                                    CaptainHistoryBadge(
+                                        text = strings.completedStatus,
+                                        color = statusAccent
+                                    )
                                     CaptainHistoryBadge(
                                         text = ride.paymentMethodDisplayLabel,
                                         color = if (ride.isOnlinePaidRide) SawariBlue else SawariAmberDark
                                     )
-                                    CaptainHistoryBadge(
-                                        text = "Net ₹${ride.netSettledCaptainEarningInr}",
-                                        color = SawariEmerald
-                                    )
-                                    if (ride.captainOnlineCreditInr > 0L) {
+                                    if (ride.captainCashDebitInr > 0L) {
                                         CaptainHistoryBadge(
-                                            text = "Wallet +₹${ride.captainOnlineCreditInr}",
-                                            color = SawariEmerald
-                                        )
-                                    } else if (ride.captainCashDebitInr > 0L) {
-                                        CaptainHistoryBadge(
-                                            text = "Wallet -₹${ride.captainCashDebitInr}",
+                                            text = "Fee -₹${ride.captainCashDebitInr}",
                                             color = SawariCoral
                                         )
-                                    } else if (ride.platformFeeInr > 0L) {
+                                    } else if (!ride.isOnlinePaidRide && ride.platformFeeInr > 0L) {
                                         CaptainHistoryBadge(
                                             text = "Fee ₹${ride.platformFeeInr}",
                                             color = SawariAmberDark
                                         )
                                     }
+                                    if (ride.tipInr > 0L) {
+                                        CaptainHistoryBadge(
+                                            text = "Tip +₹${ride.tipInr}",
+                                            color = SawariBlue
+                                        )
+                                    }
                                 }
-                                if (ride.tipInr > 0L) {
-                                    CaptainHistoryBadge("Tip +₹${ride.tipInr}", SawariBlue)
+                                Spacer(Modifier.width(8.dp))
+                                Column(horizontalAlignment = Alignment.End) {
+                                    Text(
+                                        text = "+₹${ride.netSettledCaptainEarningInr}",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontSize = 18.sp,
+                                        color = SawariEmerald,
+                                        fontWeight = FontWeight.ExtraBold
+                                    )
+                                    Text(
+                                        text = "Earned",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontSize = 10.sp,
+                                        color = TextSecondary
+                                    )
                                 }
                             }
-                        } else if (ride.cancellationReason.isNotBlank()) {
-                            Text(
-                                text = "Reason: ${ride.cancellationReason}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SawariCoral
-                            )
+                        } else {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CaptainHistoryBadge(
+                                    text = strings.cancelledStatus,
+                                    color = statusAccent
+                                )
+                                if (ride.cancellationReason.isNotBlank()) {
+                                    Text(
+                                        text = ride.cancellationReason,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SawariCoral,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                            }
                         }
 
                         HorizontalDivider(color = GlassBorder)
@@ -922,55 +999,33 @@ fun CaptainRideHistoryTabScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = "Rider: ${ride.passengerName.ifBlank { "Passenger" }}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                if (ride.rating > 0L) {
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Star,
-                                            contentDescription = "Rider Rating",
-                                            tint = SawariAmber,
-                                            modifier = Modifier.size(13.dp)
-                                        )
-                                        Text(
-                                            text = "Rated ${ride.rating}/5",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = SawariAmberDark,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                            Text(
+                                text = "Rider: ${ride.passengerName.ifBlank { "Passenger" }}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            if (ride.rating > 0L) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Star,
+                                        contentDescription = "Rider Rating",
+                                        tint = SawariAmber,
+                                        modifier = Modifier.size(14.dp)
+                                    )
+                                    Text(
+                                        text = "${ride.rating}/5",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = SawariAmberDark,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 }
-                            }
-
-                            OutlinedButton(
-                                onClick = { onOpenSupport(ride) },
-                                border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.65f)),
-                                shape = RoundedCornerShape(12.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("captain_history_support_${ride.id}")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.ReportProblem,
-                                    contentDescription = null,
-                                    tint = SawariCoral,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(Modifier.width(5.dp))
-                                Text(
-                                    text = strings.reportIssue,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = SawariCoral,
-                                    fontWeight = FontWeight.Bold
-                                )
                             }
                         }
                     }

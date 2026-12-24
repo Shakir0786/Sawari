@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
+import android.os.Looper
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -116,6 +117,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -135,9 +137,24 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import Sawari.com.geo.BijnorGeoFence
+import Sawari.com.geo.BijnorRoutingService
+import Sawari.com.geo.OsrmRouteResult
+import Sawari.com.model.BijnorLocation
+import Sawari.com.ui.components.CAPTAIN_ORDER_TIMEOUT_MS
+import Sawari.com.ui.components.CaptainEnterRideOtpScreen
+import Sawari.com.ui.components.CaptainGoToDropView
+import Sawari.com.ui.components.CaptainGoToPickupZoneView
+import Sawari.com.ui.components.CaptainInAppNavigationOverlay
+import Sawari.com.ui.components.CaptainIncomingOrderQueuePanel
+import Sawari.com.ui.components.CaptainMeetCustomerView
+import Sawari.com.ui.components.CaptainOrderQueueHeaderBar
+import Sawari.com.ui.components.GoToDestinationPickerDialog
+import kotlin.math.roundToInt
 import Sawari.com.ui.i18n.localizedName
 import Sawari.com.model.ActiveCaptain
 import Sawari.com.model.BANNER_TARGET_CAPTAIN
@@ -161,8 +178,6 @@ import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariFeatureConfig
 import Sawari.com.model.SawariRide
-import Sawari.com.model.calculateRideSettlement
-import Sawari.com.util.SawariPaymentQrGenerator
 import Sawari.com.model.ServiceBookingStatus
 import Sawari.com.model.UiState
 import Sawari.com.model.UserNotificationItem
@@ -176,18 +191,19 @@ import Sawari.com.model.validateCaptainKycSubmission
 import Sawari.com.ui.components.Base64ImageThumbnail
 import Sawari.com.ui.components.BijnorDistrictMapView
 import Sawari.com.ui.components.CancelRideReasonDialog
+import Sawari.com.ui.components.CaptainCustomerChatScreen
 import Sawari.com.ui.components.CaptainLiveSelfieCaptureDialog
+import Sawari.com.ui.components.CaptainOrderCompleteScreen
+import Sawari.com.ui.components.CaptainOrderOptionsScreen
+import Sawari.com.ui.components.CaptainRidePaymentCollectionScreen
 import Sawari.com.ui.components.FullScreenBase64ViewerDialog
 import Sawari.com.ui.components.OnDutySelfieVerificationDialog
 import Sawari.com.ui.components.OtpInputField
-import Sawari.com.ui.components.PickupWaitingTimerBanner
-import Sawari.com.ui.components.RideQuickChatDialog
 import Sawari.com.ui.components.SawariBannerAdSlot
 import Sawari.com.ui.components.Sawari3DGlassCard
 import androidx.compose.material.icons.rounded.Shield
 import Sawari.com.safety.SAFETY_ALERT_SOS
 import Sawari.com.safety.SAFETY_TRIGGER_CAPTAIN
-import Sawari.com.ui.components.ActiveRideSafetyRadarMonitor
 import Sawari.com.ui.components.NotificationBellTopButton
 import Sawari.com.ui.components.SafetyShieldSosMenuDialog
 import Sawari.com.ui.components.SosEmergencyDialog
@@ -219,7 +235,11 @@ import Sawari.com.viewmodel.AuthMode
 import Sawari.com.viewmodel.DirectLoginPortalPrompt
 import Sawari.com.viewmodel.PhoneAuthUiState
 import Sawari.com.viewmodel.PinSelectionMode
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.launch
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
 import com.google.android.gms.location.LocationServices
 import com.google.android.gms.location.Priority
 import com.google.android.gms.tasks.CancellationTokenSource
@@ -242,7 +262,7 @@ fun CaptainAuthScreen(
     onClearLoginError: () -> Unit,
     onSwitchToUserLogin: () -> Unit = {},
     onRequestOtp: (Activity?, String, String, VehicleType, AuthMode, Boolean, String, String) -> Unit,
-    onVerifyOtp: (String, AuthMode) -> Unit,
+    onVerifyOtp: (String, AuthMode, String) -> Unit,
     onClearOtpError: () -> Unit = {},
     onChangePhone: () -> Unit,
     onBack: () -> Unit
@@ -252,11 +272,11 @@ fun CaptainAuthScreen(
 
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
-    var name by remember { mutableStateOf("") }
-    var phone by remember { mutableStateOf("") }
-    var referralCode by remember { mutableStateOf("") }
+    var name by rememberSaveable { mutableStateOf("") }
+    var phone by rememberSaveable { mutableStateOf("") }
+    var referralCode by rememberSaveable { mutableStateOf("") }
     var selectedVehicle by remember { mutableStateOf(VehicleType.BIKE) }
-    var isLowSpeedEv by remember { mutableStateOf(false) }
+    var isLowSpeedEv by rememberSaveable { mutableStateOf(false) }
     var otpInput by remember { mutableStateOf("") }
     var privacyAccepted by rememberSaveable { mutableStateOf(false) }
     val resolvedVehicleSubType = if (selectedVehicle == VehicleType.BIKE && isLowSpeedEv) {
@@ -665,7 +685,7 @@ fun CaptainAuthScreen(
                                 Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
                             }
                             Button(
-                                onClick = { onVerifyOtp(otpInput, AuthMode.LOGIN) },
+                                onClick = { onVerifyOtp(otpInput, AuthMode.LOGIN, "") },
                                 enabled = otpInput.length == 6 && !isBusy,
                                 shape = RoundedCornerShape(14.dp),
                                 modifier = Modifier
@@ -907,7 +927,7 @@ fun CaptainAuthScreen(
                                 Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
                             }
                             Button(
-                                onClick = { onVerifyOtp(otpInput, authMode) },
+                                onClick = { onVerifyOtp(otpInput, authMode, name.trim()) },
                                 enabled = otpInput.length == 6 && !isBusy,
                                 modifier = Modifier.weight(1.6f).height(52.dp).testTag("captain_verify_otp_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText)
@@ -934,6 +954,7 @@ fun CaptainKycScreen(
     onCompressUri: (Context, Uri, (String) -> Unit) -> Unit,
     onCompressBitmap: (android.graphics.Bitmap, (String) -> Unit) -> Unit,
     onSubmitKyc: (
+        captainName: String,
         vehicleSubType: String,
         vehicleNumber: String,
         aadhaarNumber: String,
@@ -970,6 +991,9 @@ fun CaptainKycScreen(
     }
     val isPanRequired = isCarTaxi || isLowSpeedEv
 
+    var captainFullName by rememberSaveable(captain.userId, existingKyc?.name) {
+        mutableStateOf(captain.name.ifBlank { existingKyc?.name.orEmpty() })
+    }
     var vehicleNumber by remember(existingKyc) { mutableStateOf(existingKyc?.vehicleNumber ?: captain.vehicleNumber) }
     var aadhaarNumber by remember(existingKyc) { mutableStateOf(existingKyc?.aadhaarNumber.orEmpty()) }
     var panNumber by remember(existingKyc) { mutableStateOf(existingKyc?.panNumber ?: captain.panNumber) }
@@ -1067,7 +1091,8 @@ fun CaptainKycScreen(
         rcPhoto = rcPhoto,
         evPurchaseBill = evPurchaseBill,
         captainWithEvPhoto = captainWithEvPhoto,
-        selfie = selfie
+        selfie = selfie,
+        captainName = captainFullName
     )
     val allReady = kycValidationError == null
 
@@ -1140,6 +1165,29 @@ fun CaptainKycScreen(
                         )
                     }
                 }
+            }
+        }
+
+        // Captain Full Name (Confirmed & saved to /kyc_requests and /captains)
+        Sawari3DGlassCard(highlighted = captainFullName.trim().length >= 2, accentColor = SawariEmerald) {
+            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = strings.captainFullNameLabel,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.Bold
+                )
+                OutlinedTextField(
+                    value = captainFullName,
+                    onValueChange = { captainFullName = it.take(80) },
+                    label = { Text(strings.captainFullNameLabel) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("kyc_captain_name_input")
+                )
             }
         }
 
@@ -1390,6 +1438,7 @@ fun CaptainKycScreen(
         Button(
             onClick = {
                 onSubmitKyc(
+                    captainFullName.trim(),
                     effectiveSubType,
                     vehicleNumber,
                     aadhaarNumber,
@@ -1429,7 +1478,7 @@ fun CaptainKycScreen(
 
     if (showLiveSelfieDialog) {
         CaptainLiveSelfieCaptureDialog(
-            captainName = captain.name.ifBlank { "Captain" },
+            captainName = captainFullName.trim().ifBlank { captain.name.ifBlank { "Captain" } },
             onSelfieCaptured = { b64 ->
                 selfie = b64
                 showLiveSelfieDialog = false
@@ -1674,11 +1723,12 @@ fun CaptainDashboardScreen(
     onReachedDropLocation: (String) -> Unit,
     onProceedToPayment: (String) -> Unit,
     onCollectAmount: (String) -> Unit,
-    onConfirmQrOnlinePayment: (String, Long) -> Unit = { _, _ -> },
+    onRequestOnlineRazorpayPayment: (String, Long, (String?) -> Unit) -> Unit = { _, _, cb -> cb(null) },
     onSubmitPassengerRating: (String, Long, Boolean) -> Unit,
     onEmergencyEndRide: (String, String) -> Unit = { _, _ -> },
     onDismissCompletedRideBill: () -> Unit,
     onUpdateGps: (Double, Double) -> Unit,
+    onUpdateLiveGpsWithBearing: ((Double, Double, Double?) -> Unit)? = null,
     onOpenAnalytics: () -> Unit = {},
     onOpenDutyPass: () -> Unit,
     onOpenPromoWallet: () -> Unit,
@@ -1687,7 +1737,6 @@ fun CaptainDashboardScreen(
     onOpenMyChallenges: () -> Unit = {},
     onOpenSupport: (SawariRide?) -> Unit = {},
     onTriggerSafetyAlert: (SawariRide, String, String, Double, Double) -> Unit = { _, _, _, _, _ -> },
-    onLogSafetyCheckSafe: (SawariRide, String, String, Double, Double) -> Unit = { _, _, _, _, _ -> },
     activeTab: CaptainMainTab = CaptainMainTab.HOME,
     onSelectTab: (CaptainMainTab) -> Unit = {},
     dutyPassPlans: List<DutyPassPlan> = emptyList(),
@@ -1804,18 +1853,56 @@ fun CaptainDashboardScreen(
     val canReceiveIncomingAlerts = captain.onlineActive &&
         canGoOnline &&
         !hasAnyActiveOrder &&
+        completedRideBill == null &&
         batteryState.canReceiveNewOrders
 
-    val incomingDispatchEntry = remember(openDispatchRequests, captain, canReceiveIncomingAlerts, operationsSettings.effectiveDispatchRadiusKm) {
-        if (!canReceiveIncomingAlerts) null
-        else Sawari.com.model.filterAndRankDispatchesForCaptain(
+    var stayInLocalOnly by remember { mutableStateOf(false) }
+    var goToDestination by remember { mutableStateOf<BijnorLocation?>(null) }
+    var showGoToPickerDialog by remember { mutableStateOf(false) }
+    var showOrdersMapView by remember { mutableStateOf(false) }
+    var selectedQueueDispatchId by remember { mutableStateOf<String?>(null) }
+    val orderFirstSeenAtMs = remember { mutableStateMapOf<String, Long>() }
+    var queueTickerMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
+
+    val eligibleDispatchQueue = remember(
+        openDispatchRequests,
+        captain,
+        canReceiveIncomingAlerts,
+        operationsSettings.effectiveDispatchRadiusKm,
+        stayInLocalOnly,
+        goToDestination
+    ) {
+        if (!canReceiveIncomingAlerts) emptyList()
+        else Sawari.com.model.filterCaptainDispatchesWithGoToStayIn(
             requests = openDispatchRequests,
             captain = captain,
-            configuredRadiusKm = operationsSettings.effectiveDispatchRadiusKm
-        ).firstOrNull()
+            configuredRadiusKm = operationsSettings.effectiveDispatchRadiusKm,
+            stayInLocalOnly = stayInLocalOnly,
+            goToTarget = goToDestination
+        )
+    }
+
+    LaunchedEffect(eligibleDispatchQueue) {
+        val now = System.currentTimeMillis()
+        val activeIds = eligibleDispatchQueue.map { it.first.id }.toSet()
+        eligibleDispatchQueue.forEach { (req, _) ->
+            if (!orderFirstSeenAtMs.containsKey(req.id)) {
+                orderFirstSeenAtMs[req.id] = now
+            }
+        }
+        val staleIds = orderFirstSeenAtMs.keys.filter { it !in activeIds }
+        staleIds.forEach { orderFirstSeenAtMs.remove(it) }
+        if (selectedQueueDispatchId == null || selectedQueueDispatchId !in activeIds) {
+            selectedQueueDispatchId = eligibleDispatchQueue.firstOrNull()?.first?.id
+        }
+        queueTickerMs = now
+    }
+
+    val incomingDispatchEntry = remember(eligibleDispatchQueue, selectedQueueDispatchId) {
+        eligibleDispatchQueue.firstOrNull { it.first.id == selectedQueueDispatchId }
+            ?: eligibleDispatchQueue.firstOrNull()
     }
     val incomingDispatch = incomingDispatchEntry?.first
-    val incomingPickupDistanceKm = incomingDispatchEntry?.second
 
     val matchingOpenParcels = remember(captainParcels, captain) {
         Sawari.com.model.filterIncomingParcelsForCaptain(captainParcels, captain)
@@ -1825,16 +1912,26 @@ fun CaptainDashboardScreen(
         else matchingOpenParcels.firstOrNull()
     }
 
-    var incomingCountdown by remember(incomingDispatch?.id) { mutableIntStateOf(30) }
-    LaunchedEffect(incomingDispatch?.id) {
-        if (incomingDispatch != null) {
-            incomingCountdown = 30
-            while (incomingCountdown > 0) {
-                delay(1000L)
-                incomingCountdown -= 1
+    val hasQueuedOrders = eligibleDispatchQueue.isNotEmpty()
+    LaunchedEffect(hasQueuedOrders) {
+        if (hasQueuedOrders) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                queueTickerMs = now
+                val expiredIds = eligibleDispatchQueue
+                    .map { it.first.id }
+                    .filter { id ->
+                        val seenAt = orderFirstSeenAtMs[id] ?: now
+                        now - seenAt >= CAPTAIN_ORDER_TIMEOUT_MS
+                    }
+                if (expiredIds.isNotEmpty()) {
+                    expiredIds.forEach { id ->
+                        orderFirstSeenAtMs.remove(id)
+                        onRejectDispatch(id)
+                    }
+                }
+                delay(250L)
             }
-            Sawari.com.notifications.RideAlertSoundController.stopAlert(context)
-            onRejectDispatch(incomingDispatch.id)
         } else if (incomingParcel == null) {
             Sawari.com.notifications.RideAlertSoundController.stopAlert(context)
         }
@@ -1872,7 +1969,8 @@ fun CaptainDashboardScreen(
     var otpInput by remember { mutableStateOf("") }
     var otpErrorMessage by remember { mutableStateOf<String?>(null) }
     var showSosDialog by remember { mutableStateOf(false) }
-    var showChatDialog by remember { mutableStateOf(false) }
+    var showOrderOptionsScreen by rememberSaveable(activeRide?.id) { mutableStateOf(false) }
+    var showCustomerChatScreen by rememberSaveable(activeRide?.id) { mutableStateOf(false) }
     var showCancelDialog by remember { mutableStateOf(false) }
     var showEmergencyEndDialog by remember { mutableStateOf(false) }
     var showPastRidesDialog by remember { mutableStateOf(false) }
@@ -1881,9 +1979,7 @@ fun CaptainDashboardScreen(
     var showNegativeWalletDialog by remember { mutableStateOf(false) }
     var showOnDutySelfieDialog by remember { mutableStateOf(false) }
     var showReachedDropConfirmDialog by remember { mutableStateOf(false) }
-    var pendingQrOnlineConfirmRide by remember { mutableStateOf<Pair<SawariRide, Long>?>(null) }
-    var pendingPassengerRatingRide by remember { mutableStateOf<SawariRide?>(null) }
-    var passengerRatingStars by remember(pendingPassengerRatingRide?.id) { mutableIntStateOf(5) }
+    var liveCaptainSpeedKmh by remember { mutableIntStateOf(0) }
     val captainPastRides = remember(captainRides) {
         captainRides.filter {
             it.status == RideStatus.COMPLETED.wireValue || it.status == RideStatus.CANCELLED.wireValue
@@ -1917,33 +2013,88 @@ fun CaptainDashboardScreen(
         }
     }
 
-    // Continuously refresh Captain's real live GPS while On-Duty or fulfilling an active ride/order
+    // Continuously stream Captain's real live GPS + bearing while On-Duty or fulfilling an active ride/order
     val shouldTrackLiveGps = captain.onlineActive || activeRide != null || activeOrderLock != null
     LaunchedEffect(shouldTrackLiveGps, activeRide?.id) {
-        if (shouldTrackLiveGps) {
-            while (true) {
-                val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
-                if (fine || coarse) {
-                    try {
-                        val client = LocationServices.getFusedLocationProviderClient(context)
-                        val tokenSource = CancellationTokenSource()
-                        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, tokenSource.token)
-                            .addOnSuccessListener { loc ->
-                                if (loc != null) {
-                                    onUpdateGps(loc.latitude, loc.longitude)
-                                } else {
-                                    runCatching {
-                                        client.lastLocation.addOnSuccessListener { fallbackLoc ->
-                                            if (fallbackLoc != null) onUpdateGps(fallbackLoc.latitude, fallbackLoc.longitude)
-                                        }
-                                    }
-                                }
-                            }
-                    } catch (_: SecurityException) {}
-                }
-                delay(5000L)
+        if (!shouldTrackLiveGps) return@LaunchedEffect
+        val fine = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val coarse = ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!fine && !coarse) return@LaunchedEffect
+
+        val client = LocationServices.getFusedLocationProviderClient(context)
+        var prevLat: Double? = captain.lat.takeIf { it != 0.0 && BijnorGeoFence.isInsideBijnorBounds(it, captain.lng) }
+        var prevLng: Double? = captain.lng.takeIf { it != 0.0 && BijnorGeoFence.isInsideBijnorBounds(captain.lat, it) }
+        var lastPushedAtMs = 0L
+
+        fun pushLocationSample(loc: android.location.Location, forcePush: Boolean = false) {
+            val nowMs = System.currentTimeMillis()
+            val lat = loc.latitude
+            val lng = loc.longitude
+            if (lat == 0.0 && lng == 0.0) return
+            liveCaptainSpeedKmh = if (loc.hasSpeed()) {
+                (loc.speed * 3.6f).roundToInt().coerceAtLeast(0)
+            } else {
+                0
             }
+            val pLat = prevLat
+            val pLng = prevLng
+            val movedMeters = if (pLat != null && pLng != null) {
+                BijnorGeoFence.calculateStraightDistanceMeters(pLat, pLng, lat, lng)
+            } else {
+                Double.MAX_VALUE
+            }
+            val bearingDeg = when {
+                loc.hasBearing() && loc.bearing != 0f -> loc.bearing.toDouble()
+                pLat != null && pLng != null && movedMeters >= 3.0 ->
+                    BijnorGeoFence.calculateBearingDegrees(pLat, pLng, lat, lng)
+                else -> null
+            }
+            if (forcePush || movedMeters >= 3.0 || (nowMs - lastPushedAtMs) >= 4000L) {
+                prevLat = lat
+                prevLng = lng
+                lastPushedAtMs = nowMs
+                if (onUpdateLiveGpsWithBearing != null) {
+                    onUpdateLiveGpsWithBearing(lat, lng, bearingDeg)
+                } else {
+                    onUpdateGps(lat, lng)
+                }
+            }
+        }
+
+        // Immediate initial position kick-off
+        try {
+            val tokenSource = CancellationTokenSource()
+            client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, tokenSource.token)
+                .addOnSuccessListener { loc ->
+                    if (loc != null) {
+                        pushLocationSample(loc, forcePush = true)
+                    } else {
+                        runCatching {
+                            client.lastLocation.addOnSuccessListener { fallbackLoc ->
+                                if (fallbackLoc != null) pushLocationSample(fallbackLoc, forcePush = true)
+                            }
+                        }
+                    }
+                }
+        } catch (_: SecurityException) {}
+
+        val locationRequest = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 2000L)
+            .setMinUpdateIntervalMillis(1200L)
+            .setMinUpdateDistanceMeters(3f)
+            .build()
+        val locationCallback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val loc = result.lastLocation ?: return
+                pushLocationSample(loc)
+            }
+        }
+
+        try {
+            client.requestLocationUpdates(locationRequest, locationCallback, Looper.getMainLooper())
+            awaitCancellation()
+        } catch (_: SecurityException) {
+        } finally {
+            runCatching { client.removeLocationUpdates(locationCallback) }
         }
     }
 
@@ -1972,7 +2123,12 @@ fun CaptainDashboardScreen(
         } else if (isPassPausedByAdmin) {
             showDutyPassPausedDialog = true
         } else if (canGoOnline) {
-            showOnDutySelfieDialog = true
+            val effectiveKycSelfie = captain.selfieBase64.ifBlank { kycRequest?.selfieBase64.orEmpty() }
+            if (effectiveKycSelfie.isBlank()) {
+                onShowMessage("Registered KYC selfie not found. Please upload your live selfie in KYC Center before going On-Duty.")
+            } else {
+                showOnDutySelfieDialog = true
+            }
         } else {
             showDutyPassRequiredDialog = true
         }
@@ -2002,7 +2158,46 @@ fun CaptainDashboardScreen(
         ).size
     }
 
-    var isRideSheetExpanded by remember(activeRide?.id) { mutableStateOf(true) }
+    val pickupRoutingService = remember { BijnorRoutingService() }
+    var captainToPickupRoute by remember(activeRide?.id) { mutableStateOf<OsrmRouteResult?>(null) }
+    var captainToDropRoute by remember(activeRide?.id) { mutableStateOf<OsrmRouteResult?>(null) }
+    var showQuickMessagePrompt by rememberSaveable(activeRide?.id) { mutableStateOf(true) }
+    var isInAppPickupNavigation by rememberSaveable(activeRide?.id) { mutableStateOf(false) }
+    var isInAppDropNavigation by rememberSaveable(activeRide?.id) { mutableStateOf(false) }
+    var showUseDropMapsPrompt by rememberSaveable(activeRide?.id) { mutableStateOf(false) }
+
+    val captainLatBucket = kotlin.math.round(captain.lat * 1000.0).toLong()
+    val captainLngBucket = kotlin.math.round(captain.lng * 1000.0).toLong()
+    LaunchedEffect(activeRide?.id, activeRide?.status, activeRide?.arrivedAtPickupAt, captainLatBucket, captainLngBucket) {
+        if (activeRide != null &&
+            activeRide.status == RideStatus.ACCEPTED.wireValue &&
+            activeRide.arrivedAtPickupAt <= 0L
+        ) {
+            captainToPickupRoute = pickupRoutingService.fetchRoute(
+                pickupLat = captain.lat,
+                pickupLng = captain.lng,
+                dropLat = activeRide.pickupLat,
+                dropLng = activeRide.pickupLng
+            )
+            captainToDropRoute = null
+        } else if (activeRide != null && activeRide.status == RideStatus.ONGOING.wireValue) {
+            captainToPickupRoute = null
+            if (isInAppPickupNavigation) {
+                isInAppPickupNavigation = false
+            }
+            captainToDropRoute = pickupRoutingService.fetchRoute(
+                pickupLat = captain.lat,
+                pickupLng = captain.lng,
+                dropLat = activeRide.dropLat,
+                dropLng = activeRide.dropLng
+            )
+        } else {
+            captainToPickupRoute = null
+            captainToDropRoute = null
+            if (isInAppPickupNavigation) isInAppPickupNavigation = false
+            if (isInAppDropNavigation) isInAppDropNavigation = false
+        }
+    }
 
     val capStrings = Sawari.com.ui.i18n.LocalSawariStrings.current
     val localizedCaptainVehicle = VehicleType.fromRaw(captain.vehicleType).localizedName(capStrings.language)
@@ -2706,13 +2901,10 @@ fun CaptainDashboardScreen(
                                 freeSpinsRemaining = captainSpinState.effectiveFreeSpinsRemaining(nowMillis),
                                 onOpenSpinAndWin = onOpenSpinAndWin,
                                 adMobSettings = adMobSettings,
-                                openDispatchRequests = openDispatchRequests,
                                 featureConfig = featureConfig,
-                                captainDailyGoalInr = captainDailyGoalInr,
                                 openScheduledCount = openScheduledCount,
                                 openParcelCount = openParcelCount,
                                 openRentalCount = openRentalCount,
-                                onSaveDailyGoal = onSaveDailyGoal,
                                 onOpenServiceOrders = onOpenServiceOrders,
                                 allRideChallenges = allRideChallenges,
                                 joinedChallenges = joinedChallenges,
@@ -2720,157 +2912,166 @@ fun CaptainDashboardScreen(
                                 onAcceptChallenge = onAcceptChallenge,
                                 kycRequest = kycRequest,
                                 onOpenKycCenter = onOpenKycCenter,
-                                referralSettings = referralSettings,
-                                captainReferrals = captainReferrals,
-                                onOpenReferral = onOpenReferral,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
 
                         CaptainMainTab.SEARCH_RIDE -> {
-                            // Active Trip Seeking Mode: Top Status Strip + Strictly Constrained Non-Overlapping Map Container
-                            Column(modifier = Modifier.fillMaxSize()) {
-                                Surface(
-                                    color = if (captain.onlineActive) SawariEmeraldSurface else CharcoalSurface,
-                                    border = BorderStroke(
-                                        1.dp,
-                                        if (captain.onlineActive) SawariEmerald.copy(alpha = 0.55f) else GlassBorder
-                                    ),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("captain_search_ride_status_bar")
-                                ) {
-                                    Column(
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(ObsidianBg)
+                            ) {
+                                CaptainOrderQueueHeaderBar(
+                                    orderCount = eligibleDispatchQueue.size,
+                                    isOnline = captain.onlineActive,
+                                    isBusy = isBusy,
+                                    stayInLocalOnly = stayInLocalOnly,
+                                    goToDestination = goToDestination,
+                                    onToggleDuty = { goOnline -> handleDutyToggleRequest(goOnline) },
+                                    onToggleStayIn = { stayInLocalOnly = !stayInLocalOnly },
+                                    onOpenGoToPicker = { showGoToPickerDialog = true },
+                                    onClearGoTo = { goToDestination = null },
+                                    showMapToggle = true,
+                                    isMapViewVisible = showOrdersMapView,
+                                    onToggleMapView = { showOrdersMapView = !showOrdersMapView }
+                                )
+
+                                if (eligibleDispatchQueue.isNotEmpty() && !showOrdersMapView) {
+                                    CaptainIncomingOrderQueuePanel(
+                                        eligibleDispatches = eligibleDispatchQueue,
+                                        selectedDispatchId = selectedQueueDispatchId,
+                                        onSelectDispatch = { id -> selectedQueueDispatchId = id },
+                                        orderFirstSeenAtMs = orderFirstSeenAtMs,
+                                        nowMillis = queueTickerMs,
+                                        isBusy = isBusy,
+                                        onAcceptDispatch = { req ->
+                                            Sawari.com.notifications.RideAlertSoundController.stopAlert(context)
+                                            onAcceptDispatch(req)
+                                        },
+                                        onRejectDispatch = { reqId ->
+                                            Sawari.com.notifications.RideAlertSoundController.stopAlert(context)
+                                            onRejectDispatch(reqId)
+                                        },
                                         modifier = Modifier
                                             .fillMaxWidth()
-                                            .padding(horizontal = 14.dp, vertical = 10.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                                            .weight(1f)
+                                    )
+                                } else {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .weight(1f)
+                                            .clipToBounds()
+                                            .testTag("captain_constrained_map_container")
                                     ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            verticalAlignment = Alignment.CenterVertically
+                                        BijnorDistrictMapView(
+                                            pickupLatLng = GeoPoint(captain.lat, captain.lng),
+                                            dropLatLng = goToDestination?.let { GeoPoint(it.lat, it.lng) },
+                                            routePoints = emptyList(),
+                                            onlineCaptains = onlineCaptains,
+                                            isSatellite = isSatellite,
+                                            pinMode = PinSelectionMode.NONE,
+                                            interactivePins = false,
+                                            onToggleSatellite = onToggleSatellite,
+                                            onPinMoved = { _, _ -> },
+                                            onRequestGpsCenter = ::requestCaptainGps,
+                                            controlsTopPadding = 6.dp,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+
+                                        Surface(
+                                            shape = RoundedCornerShape(16.dp),
+                                            color = CharcoalSurface.copy(alpha = 0.94f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                if (captain.onlineActive) SawariEmerald.copy(alpha = 0.5f) else GlassBorder
+                                            ),
+                                            shadowElevation = 6.dp,
+                                            modifier = Modifier
+                                                .align(Alignment.BottomCenter)
+                                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                                                .fillMaxWidth()
                                         ) {
                                             Row(
-                                                modifier = Modifier.weight(1f),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
                                             ) {
-                                                Box(
-                                                    modifier = Modifier
-                                                        .size(10.dp)
-                                                        .clip(CircleShape)
-                                                        .background(if (captain.onlineActive) SawariEmerald else SawariCoral)
-                                                )
                                                 Column(modifier = Modifier.weight(1f)) {
                                                     Text(
-                                                        text = if (captain.onlineActive) {
-                                                            capStrings.captainSeekingRidesTitle
-                                                        } else {
-                                                            capStrings.captainSeekingPausedTitle
+                                                        text = when {
+                                                            !captain.onlineActive -> capStrings.captainSeekingPausedTitle
+                                                            eligibleDispatchQueue.isEmpty() && (stayInLocalOnly || goToDestination != null) ->
+                                                                "No orders matching filter"
+                                                            else -> capStrings.captainSeekingRidesTitle
                                                         },
                                                         style = MaterialTheme.typography.titleSmall,
                                                         color = if (captain.onlineActive) SawariEmeraldBright else TextPrimary,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        maxLines = 1,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        fontWeight = FontWeight.ExtraBold
                                                     )
-                                                    val totalOpenNearby = nearbyMatchingDispatchesCount + matchingOpenParcels.size
                                                     Text(
-                                                        text = if (captain.onlineActive) {
-                                                            "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km • $totalOpenNearby open (${nearbyMatchingDispatchesCount} ride • ${matchingOpenParcels.size} parcel)"
-                                                        } else {
-                                                            "Go On-Duty to receive live ride & parcel requests."
+                                                        text = when {
+                                                            !captain.onlineActive -> "Tap ON above to receive ride orders"
+                                                            stayInLocalOnly || goToDestination != null ->
+                                                                "Adjust or clear Go To / Stay In filters to see all nearby orders"
+                                                            else -> "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km • ${matchingOpenParcels.size} parcel open"
                                                         },
                                                         style = MaterialTheme.typography.labelSmall,
-                                                        color = TextSecondary,
-                                                        maxLines = 2,
-                                                        overflow = TextOverflow.Ellipsis
+                                                        color = TextSecondary
                                                     )
+                                                }
+                                                if (stayInLocalOnly || goToDestination != null) {
+                                                    Spacer(Modifier.width(8.dp))
+                                                    TextButton(
+                                                        onClick = {
+                                                            stayInLocalOnly = false
+                                                            goToDestination = null
+                                                        }
+                                                    ) {
+                                                        Text("Clear", color = SawariAmberBright, fontWeight = FontWeight.Bold)
+                                                    }
+                                                } else if (!captain.onlineActive) {
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Button(
+                                                        onClick = { handleDutyToggleRequest(true) },
+                                                        enabled = !isBusy,
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = SawariEmerald,
+                                                            contentColor = MaterialTheme.colorScheme.onSecondary
+                                                        ),
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier
+                                                            .height(44.dp)
+                                                            .testTag("captain_search_go_online_button")
+                                                    ) {
+                                                        Text(
+                                                            text = capStrings.dutyOnShort,
+                                                            style = MaterialTheme.typography.labelLarge,
+                                                            fontWeight = FontWeight.ExtraBold
+                                                        )
+                                                    }
+                                                } else if (activeParcel != null) {
+                                                    Spacer(Modifier.width(8.dp))
+                                                    Button(
+                                                        onClick = onOpenParcelOrders,
+                                                        colors = ButtonDefaults.buttonColors(
+                                                            containerColor = SawariAmber,
+                                                            contentColor = OnAmberText
+                                                        ),
+                                                        shape = RoundedCornerShape(12.dp),
+                                                        modifier = Modifier
+                                                            .height(44.dp)
+                                                            .testTag("captain_active_parcel_shortcut_button")
+                                                    ) {
+                                                        Text("Active Parcel", fontWeight = FontWeight.ExtraBold)
+                                                    }
                                                 }
                                             }
-                                            if (!captain.onlineActive) {
-                                                Spacer(Modifier.width(8.dp))
-                                                Button(
-                                                    onClick = { handleDutyToggleRequest(true) },
-                                                    enabled = !isBusy,
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = SawariEmerald,
-                                                        contentColor = MaterialTheme.colorScheme.onSecondary
-                                                    ),
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                                    modifier = Modifier
-                                                        .height(44.dp)
-                                                        .testTag("captain_search_go_online_button")
-                                                ) {
-                                                    Text(
-                                                        text = capStrings.dutyOnShort,
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            } else if (activeParcel != null) {
-                                                Spacer(Modifier.width(8.dp))
-                                                Button(
-                                                    onClick = onOpenParcelOrders,
-                                                    colors = ButtonDefaults.buttonColors(
-                                                        containerColor = SawariAmber,
-                                                        contentColor = OnAmberText
-                                                    ),
-                                                    shape = RoundedCornerShape(12.dp),
-                                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                                    modifier = Modifier
-                                                        .height(44.dp)
-                                                        .testTag("captain_active_parcel_shortcut_button")
-                                                ) {
-                                                    Text(
-                                                        text = "Active Parcel",
-                                                        style = MaterialTheme.typography.labelLarge,
-                                                        fontWeight = FontWeight.ExtraBold,
-                                                        maxLines = 1,
-                                                        softWrap = false
-                                                    )
-                                                }
-                                            }
-                                        }
-                                        if (captain.onlineActive) {
-                                            LinearProgressIndicator(
-                                                color = SawariEmerald,
-                                                trackColor = SawariEmerald.copy(alpha = 0.18f),
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .height(3.dp)
-                                                    .clip(CircleShape)
-                                            )
                                         }
                                     }
-                                }
-
-                                // Strictly Constrained Live Map Container (below top UI elements, clipped to bounds)
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .weight(1f)
-                                        .clipToBounds()
-                                        .testTag("captain_constrained_map_container")
-                                ) {
-                                    BijnorDistrictMapView(
-                                        pickupLatLng = GeoPoint(captain.lat, captain.lng),
-                                        dropLatLng = null,
-                                        routePoints = emptyList(),
-                                        onlineCaptains = onlineCaptains,
-                                        isSatellite = isSatellite,
-                                        pinMode = PinSelectionMode.NONE,
-                                        interactivePins = false,
-                                        onToggleSatellite = onToggleSatellite,
-                                        onPinMoved = { _, _ -> },
-                                        onRequestGpsCenter = ::requestCaptainGps,
-                                        controlsTopPadding = 6.dp,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
                                 }
                             }
                         }
@@ -2955,7 +3156,15 @@ fun CaptainDashboardScreen(
                         icon = {
                             BadgedBox(
                                 badge = {
-                                    if (captain.onlineActive) {
+                                    if (eligibleDispatchQueue.isNotEmpty()) {
+                                        Badge(containerColor = SawariAmber) {
+                                            Text(
+                                                text = "${eligibleDispatchQueue.size}",
+                                                color = OnAmberText,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    } else if (captain.onlineActive) {
                                         Badge(containerColor = SawariEmerald)
                                     }
                                 }
@@ -3054,11 +3263,10 @@ fun CaptainDashboardScreen(
                 }
             }
         } else {
-            // ACTIVE RIDE LAYOUT: Strictly stacked Column (Top Header Bar -> Constrained Map Container -> Bottom Ride Sheet)
-            val isAccepted = activeRide.status == RideStatus.ACCEPTED.wireValue
-            val isOngoing = activeRide.status == RideStatus.ONGOING.wireValue
-            val isReachedDrop = activeRide.status == RideStatus.REACHED_DROP.wireValue
-            val isAwaitingPayment = activeRide.status == RideStatus.AWAITING_PAYMENT.wireValue
+            val isAccepted = activeRide.status.equals(RideStatus.ACCEPTED.wireValue, ignoreCase = true) ||
+                activeRide.status.equals("arrived", ignoreCase = true)
+            val isOngoing = activeRide.status.equals(RideStatus.ONGOING.wireValue, ignoreCase = true)
+            val isReachedDrop = activeRide.status.equals(RideStatus.REACHED_DROP.wireValue, ignoreCase = true)
             val hasArrived = activeRide.arrivedAtPickupAt > 0L
             val cleanPickupLabel = BijnorGeoFence.sanitizeLocationLabel(
                 rawLabel = activeRide.pickupAddress,
@@ -3082,397 +3290,185 @@ fun CaptainDashboardScreen(
             }
             val isWithinPickupProximity = distanceToPickupMeters <= BijnorGeoFence.ARRIVAL_PROXIMITY_METERS
             val formattedDistanceAway = BijnorGeoFence.formatDistanceMeters(distanceToPickupMeters)
-            val navTargetLat = if (isAccepted) activeRide.pickupLat else activeRide.dropLat
-            val navTargetLng = if (isAccepted) activeRide.pickupLng else activeRide.dropLng
-            val navButtonLabel = if (isAccepted) capStrings.navigateToPickup else capStrings.navigateToDrop
 
-            Column(modifier = Modifier.fillMaxSize()) {
-                // 1. Safe Top Header Bar (strictly ABOVE the map container — zero overlap!)
-                Surface(
-                    color = CharcoalSurface,
-                    border = BorderStroke(1.dp, GlassBorder),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .statusBarsPadding()
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Base64ImageThumbnail(
-                                base64 = captain.selfieBase64,
-                                contentDescription = "Captain Avatar",
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = when {
-                                        isAwaitingPayment -> capStrings.awaitingPaymentTitle
-                                        isReachedDrop -> capStrings.atDropLocationTitle
-                                        isOngoing -> capStrings.rideOngoingTitle
-                                        hasArrived -> capStrings.atPickupTitle
-                                        else -> capStrings.headToPickupTitle
-                                    },
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = if (!isAccepted || hasArrived) SawariEmerald else SawariAmberBright,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = "${captain.name} • ${captain.vehicleNumber}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
+            if (isAccepted) {
+                val captainHasSentMessage = activeRideMessages.any { it.senderRole.equals("CAPTAIN", ignoreCase = true) }
+
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (!hasArrived) {
+                        CaptainGoToPickupZoneView(
+                            captain = captain,
+                            ride = activeRide,
+                            cleanPickupLabel = cleanPickupLabel,
+                            pickupRoute = captainToPickupRoute,
+                            distanceToPickupMeters = distanceToPickupMeters,
+                            isWithinPickupProximity = isWithinPickupProximity,
+                            formattedDistanceAway = formattedDistanceAway,
+                            isSatellite = isSatellite,
+                            isBusy = isBusy,
+                            showQuickMessagePrompt = showQuickMessagePrompt && !captainHasSentMessage,
+                            activeMessagesCount = activeRideMessages.size,
+                            onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                            onOpenOrderOptions = { showOrderOptionsScreen = true },
+                            onToggleSatellite = onToggleSatellite,
+                            onRequestGpsCenter = ::requestCaptainGps,
+                            onOpenSos = { showSosDialog = true },
+                            onLaunchInAppNavigation = { isInAppPickupNavigation = true },
+                            onSendQuickMessage = { msg -> onSendChatMessage(activeRide.id, msg) },
+                            onDismissQuickMessage = { showQuickMessagePrompt = false },
+                            onOpenFullChat = { showCustomerChatScreen = true },
+                            onArrivedAtPickup = {
+                                isInAppPickupNavigation = false
+                                onArrivedAtPickup(activeRide)
+                            },
+                            onOpenOtpModal = {
+                                otpErrorMessage = null
+                                showOtpModal = true
+                            },
+                            onOpenCancelDialog = { showCancelDialog = true },
+                            fareBreakdownContent = {
+                                CaptainFareBreakdownCard(
+                                    totalRideFare = activeRide.totalRideFareInr,
+                                    captainEarningInr = activeRide.effectiveCaptainEarningInr,
+                                    extraTipInr = activeRide.extraTipInr,
+                                    platformFeeInr = activeRide.platformFeeInr,
+                                    promoDiscount = activeRide.discountInr,
+                                    promoCode = activeRide.promoCode,
+                                    walletPaidAmount = activeRide.walletPaidAmount,
+                                    collectFromUser = activeRide.effectiveCashToPayInr,
+                                    distanceKm = activeRide.distanceKm,
+                                    waitingChargeInr = activeRide.waitingChargeInr
                                 )
                             }
-                        }
-
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            if (isOngoing || isReachedDrop) {
-                                OutlinedButton(
-                                    onClick = { showEmergencyEndDialog = true },
-                                    enabled = !isBusy,
-                                    border = BorderStroke(1.2.dp, SawariCoral),
-                                    shape = CircleShape,
-                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                    modifier = Modifier
-                                        .height(48.dp)
-                                        .testTag("captain_emergency_end_button")
-                                ) {
-                                    Text(
-                                        text = capStrings.endTripAction,
-                                        color = SawariCoral,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        fontWeight = FontWeight.Bold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            Button(
-                                onClick = { showSosDialog = true },
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = SawariCoral,
-                                    contentColor = Color.White
-                                ),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("captain_sos_emergency_button")
-                            ) {
-                                Icon(Icons.Rounded.Shield, contentDescription = "Safety Shield / SOS", modifier = Modifier.size(16.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = "Safety SOS",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    softWrap = false
+                        )
+                    } else {
+                        CaptainMeetCustomerView(
+                            captain = captain,
+                            ride = activeRide,
+                            cleanPickupLabel = cleanPickupLabel,
+                            fareSettings = fareSettings,
+                            pickupRoute = captainToPickupRoute,
+                            isSatellite = isSatellite,
+                            isBusy = isBusy,
+                            activeMessagesCount = activeRideMessages.size,
+                            onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                            onOpenOrderOptions = { showOrderOptionsScreen = true },
+                            onToggleSatellite = onToggleSatellite,
+                            onRequestGpsCenter = ::requestCaptainGps,
+                            onOpenSos = { showSosDialog = true },
+                            onLaunchInAppNavigation = { isInAppPickupNavigation = true },
+                            onOpenFullChat = { showCustomerChatScreen = true },
+                            onStartRideSlideConfirmed = {
+                                otpInput = ""
+                                otpErrorMessage = null
+                                showOtpModal = true
+                            },
+                            onOpenCancelDialog = { showCancelDialog = true },
+                            fareBreakdownContent = {
+                                CaptainFareBreakdownCard(
+                                    totalRideFare = activeRide.totalRideFareInr,
+                                    captainEarningInr = activeRide.effectiveCaptainEarningInr,
+                                    extraTipInr = activeRide.extraTipInr,
+                                    platformFeeInr = activeRide.platformFeeInr,
+                                    promoDiscount = activeRide.discountInr,
+                                    promoCode = activeRide.promoCode,
+                                    walletPaidAmount = activeRide.walletPaidAmount,
+                                    collectFromUser = activeRide.effectiveCashToPayInr,
+                                    distanceKm = activeRide.distanceKm,
+                                    waitingChargeInr = activeRide.waitingChargeInr
                                 )
                             }
-                        }
-                    }
-                }
-
-                // 2. Strictly Constrained Live Active Ride Map Container (below Top Bar, above Bottom Sheet)
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f)
-                        .clipToBounds()
-                        .testTag("captain_active_ride_map_container")
-                ) {
-                    BijnorDistrictMapView(
-                        pickupLatLng = GeoPoint(activeRide.pickupLat, activeRide.pickupLng),
-                        dropLatLng = GeoPoint(activeRide.dropLat, activeRide.dropLng),
-                        routePoints = activeRideRoutePoints,
-                        onlineCaptains = onlineCaptains,
-                        isSatellite = isSatellite,
-                        pinMode = PinSelectionMode.NONE,
-                        interactivePins = false,
-                        onToggleSatellite = onToggleSatellite,
-                        onPinMoved = { _, _ -> },
-                        onRequestGpsCenter = ::requestCaptainGps,
-                        controlsTopPadding = 6.dp,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                }
-
-                // 3. Collapsible / Minimizable Bottom Active Ride Sheet (below map — zero overlap!)
-                Surface(
-                    color = CharcoalSurface,
-                    shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
-                    border = BorderStroke(1.dp, GlassBorder),
-                    shadowElevation = 16.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .navigationBarsPadding()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                    // Tappable Drag Handle & Expand / Full-Map Toggle Bar
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { isRideSheetExpanded = !isRideSheetExpanded }
-                            .padding(vertical = 2.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(42.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(GlassBorder)
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = activeRide.passengerName.ifBlank { "Passenger" },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = if (isAccepted) "Pickup: $cleanPickupLabel" else "Drop: $cleanDropLabel",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Spacer(Modifier.width(6.dp))
-                        val effectivePassengerPhone = activeRide.passengerPhone.ifBlank { activeRide.passengerUid }
-                        val canCallPassenger = effectivePassengerPhone.count { it.isDigit() } >= 6
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    dialPassengerNumber(
-                                        context = context,
-                                        rawPhone = activeRide.passengerPhone,
-                                        fallbackUid = activeRide.passengerUid,
-                                        unavailableMessage = capStrings.passengerPhoneUnavailable
-                                    )
-                                },
-                                enabled = canCallPassenger,
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (canCallPassenger) SawariEmerald.copy(alpha = 0.18f)
-                                        else ElevatedCard
-                                    )
-                                    .testTag("captain_call_passenger_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Call,
-                                    contentDescription = capStrings.callPassenger,
-                                    tint = if (canCallPassenger) SawariEmerald else TextSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                            OutlinedButton(
-                                onClick = { showChatDialog = true },
-                                border = BorderStroke(1.dp, SawariAmber),
-                                shape = CircleShape,
-                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("captain_ride_chat_button")
-                            ) {
-                                Icon(Icons.Rounded.ChatBubble, contentDescription = capStrings.chatLabel, tint = SawariAmberBright, modifier = Modifier.size(14.dp))
-                                Spacer(Modifier.width(4.dp))
-                                Text(
-                                    text = if (activeRideMessages.isNotEmpty()) "${capStrings.chatLabel} (${activeRideMessages.size})" else capStrings.chatLabel,
-                                    color = SawariAmberBright,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                            Surface(
-                                onClick = { isRideSheetExpanded = !isRideSheetExpanded },
-                                shape = CircleShape,
-                                color = ElevatedCard,
-                                border = BorderStroke(1.dp, GlassBorder),
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("captain_toggle_map_sheet_button")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Text(
-                                        text = if (isRideSheetExpanded) capStrings.fullMap else capStrings.detailsLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = TextPrimary,
-                                        fontWeight = FontWeight.SemiBold,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                    Icon(
-                                        imageVector = if (isRideSheetExpanded) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-                                        contentDescription = if (isRideSheetExpanded) "Minimize to Full Map" else "Expand Ride Details",
-                                        tint = TextPrimary,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                }
-                            }
-                        }
+                    if (isInAppPickupNavigation) {
+                        CaptainInAppNavigationOverlay(
+                            captain = captain,
+                            ride = activeRide,
+                            cleanPickupLabel = cleanPickupLabel,
+                            pickupRoute = captainToPickupRoute,
+                            distanceToPickupMeters = distanceToPickupMeters,
+                            isWithinPickupProximity = isWithinPickupProximity,
+                            isSatellite = isSatellite,
+                            onToggleSatellite = onToggleSatellite,
+                            onRequestGpsCenter = ::requestCaptainGps,
+                            onOpenSos = { showSosDialog = true },
+                            onOpenChat = { showCustomerChatScreen = true },
+                            onCloseNavigation = { isInAppPickupNavigation = false }
+                        )
                     }
 
-                    // Prominent 1-Tap Blue Google Maps Navigation Button (Visible while navigating to Pickup or Drop)
-                    if (!isAwaitingPayment) {
-                        Button(
-                            onClick = { launchGoogleMapsNavigation(context, navTargetLat, navTargetLng) },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SawariBlue,
-                                contentColor = Color.White
-                            ),
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(48.dp)
-                                .testTag("captain_google_maps_nav_button")
-                        ) {
-                            Icon(Icons.Rounded.Navigation, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(Modifier.width(8.dp))
-                            Text(navButtonLabel, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
-
-                    if (isRideSheetExpanded) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 360.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (captain.isEffectivelySuspended) {
-                                Surface(
-                                    shape = RoundedCornerShape(12.dp),
-                                    color = SawariCoral.copy(alpha = 0.12f),
-                                    border = BorderStroke(1.dp, SawariCoral),
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Account Suspended — Finish this active ride safely. Access locks afterward.",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = SawariCoral,
-                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                                    )
-                                }
-                            }
-
-                            // Live 3-Minute Free Waiting Countdown & Auto-Charge Banner
-                            PickupWaitingTimerBanner(ride = activeRide, fareSettings = fareSettings)
-
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = ElevatedCard,
-                                border = BorderStroke(1.dp, GlassBorder),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(10.dp),
-                                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.SpaceBetween,
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        val displayPhone = activeRide.passengerPhone.ifBlank { activeRide.passengerUid }
-                                        Column(modifier = Modifier.weight(1f)) {
-                                            Text(
-                                                text = activeRide.passengerName.ifBlank { "Passenger" },
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = TextPrimary,
-                                                fontWeight = FontWeight.Bold,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (displayPhone.isNotBlank()) {
-                                                Text(
-                                                    text = displayPhone,
-                                                    style = MaterialTheme.typography.labelMedium,
-                                                    color = SawariEmerald,
-                                                    fontWeight = FontWeight.SemiBold
-                                                )
-                                            }
-                                        }
-                                        Spacer(Modifier.width(8.dp))
-                                        Button(
-                                            onClick = {
-                                                dialPassengerNumber(
-                                                    context = context,
-                                                    rawPhone = activeRide.passengerPhone,
-                                                    fallbackUid = activeRide.passengerUid,
-                                                    unavailableMessage = capStrings.passengerPhoneUnavailable
-                                                )
-                                            },
-                                            enabled = displayPhone.count { it.isDigit() } >= 6,
-                                            colors = ButtonDefaults.buttonColors(
-                                                containerColor = SawariEmerald,
-                                                contentColor = MaterialTheme.colorScheme.onSecondary
-                                            ),
-                                            shape = CircleShape,
-                                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                                            modifier = Modifier
-                                                .heightIn(min = 48.dp)
-                                                .testTag("captain_call_passenger_detail_button")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Call,
-                                                contentDescription = capStrings.callPassenger,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(Modifier.width(6.dp))
-                                            Text(
-                                                text = capStrings.callLabel,
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
+                    if (showOtpModal) {
+                        CaptainEnterRideOtpScreen(
+                            ride = activeRide,
+                            otpValue = otpInput,
+                            otpErrorMessage = otpErrorMessage,
+                            isBusy = isBusy,
+                            onOtpChange = {
+                                otpInput = it
+                                otpErrorMessage = null
+                            },
+                            onOpenOrderOptions = { showOrderOptionsScreen = true },
+                            onSubmitOtp = {
+                                onVerifyOtpAndStart(activeRide, otpInput) { result ->
+                                    if (result.isSuccess) {
+                                        otpInput = ""
+                                        otpErrorMessage = null
+                                        showOtpModal = false
+                                        showUseDropMapsPrompt = true
+                                    } else {
+                                        otpErrorMessage = result.exceptionOrNull()?.localizedMessage
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?: "Invalid OTP"
                                     }
-                                    Text("Pickup: $cleanPickupLabel", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                    Text("Drop: $cleanDropLabel", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 }
+                            },
+                            onBack = {
+                                otpErrorMessage = null
+                                showOtpModal = false
                             }
+                        )
+                    }
+                }
+            } else if (isOngoing || isReachedDrop) {
+                val distanceToDropMeters = remember(captain.lat, captain.lng, activeRide.dropLat, activeRide.dropLng) {
+                    BijnorGeoFence.calculateStraightDistanceMeters(
+                        captain.lat,
+                        captain.lng,
+                        activeRide.dropLat,
+                        activeRide.dropLng
+                    )
+                }
+                val isWithinDropProximity = distanceToDropMeters <= BijnorGeoFence.ARRIVAL_PROXIMITY_METERS
+                val effectiveDropPoints = captainToDropRoute?.points?.takeIf { it.size >= 2 } ?: activeRideRoutePoints
 
+                Box(modifier = Modifier.fillMaxSize()) {
+                    CaptainGoToDropView(
+                        captain = captain,
+                        ride = activeRide,
+                        cleanDropLabel = cleanDropLabel,
+                        dropRoutePoints = effectiveDropPoints,
+                        liveSpeedKmh = liveCaptainSpeedKmh,
+                        isSatellite = isSatellite,
+                        isBusy = isBusy,
+                        showUseMapsPrompt = showUseDropMapsPrompt,
+                        activeMessagesCount = activeRideMessages.size,
+                        onOpenDrawer = { drawerScope.launch { drawerState.open() } },
+                        onOpenOrderOptions = { showOrderOptionsScreen = true },
+                        onToggleSatellite = onToggleSatellite,
+                        onRequestGpsCenter = ::requestCaptainGps,
+                        onOpenSos = { showSosDialog = true },
+                        onDismissUseMapsPrompt = { showUseDropMapsPrompt = false },
+                        onOpenDropNavigation = { isInAppDropNavigation = true },
+                        onOpenFullChat = { showCustomerChatScreen = true },
+                        onReachedDropLocation = { showReachedDropConfirmDialog = true },
+                        onProceedToPayment = { onProceedToPayment(activeRide.id) },
+                        onEmergencyEndTrip = { showEmergencyEndDialog = true },
+                        fareBreakdownContent = {
                             CaptainFareBreakdownCard(
                                 totalRideFare = activeRide.totalRideFareInr,
                                 captainEarningInr = activeRide.effectiveCaptainEarningInr,
+                                extraTipInr = activeRide.extraTipInr,
                                 platformFeeInr = activeRide.platformFeeInr,
                                 promoDiscount = activeRide.discountInr,
                                 promoCode = activeRide.promoCode,
@@ -3481,476 +3477,130 @@ fun CaptainDashboardScreen(
                                 distanceKm = activeRide.distanceKm,
                                 waitingChargeInr = activeRide.waitingChargeInr
                             )
+                        }
+                    )
 
-                        }
-                    }
-
-                    // Primary Trip Action Controls (Always visible even when sheet is collapsed)
-                    if (isAccepted) {
-                        if (!hasArrived) {
-                            Button(
-                                onClick = {
-                                    onArrivedAtPickup(activeRide)
-                                    otpInput = ""
-                                    otpErrorMessage = null
-                                    showOtpModal = true
-                                },
-                                enabled = isWithinPickupProximity && !isBusy,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 50.dp)
-                                    .testTag("captain_arrived_pickup_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(
-                                    containerColor = SawariEmerald,
-                                    contentColor = MaterialTheme.colorScheme.onSecondary,
-                                    disabledContainerColor = ElevatedCard,
-                                    disabledContentColor = TextSecondary
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = if (isWithinPickupProximity) Icons.Rounded.MyLocation else Icons.Rounded.Lock,
-                                    contentDescription = null,
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = if (isWithinPickupProximity) {
-                                        capStrings.arrivedAtPickupCta
-                                    } else {
-                                        "${capStrings.arrivedAtPickupCta} ($formattedDistanceAway)"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            Button(
-                                onClick = {
-                                    otpErrorMessage = null
-                                    showOtpModal = true
-                                },
-                                enabled = !isBusy,
-                                modifier = Modifier
-                                    .weight(1.5f)
-                                    .height(48.dp)
-                                    .testTag("captain_enter_otp_button"),
-                                shape = RoundedCornerShape(14.dp),
-                                colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText)
-                            ) {
-                                Text(capStrings.enter4DigitOtp, fontWeight = FontWeight.Bold)
-                            }
-                            OutlinedButton(
-                                onClick = { showCancelDialog = true },
-                                enabled = !isBusy,
-                                border = BorderStroke(1.dp, SawariCoral),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(48.dp)
-                                    .testTag("captain_cancel_ride_button")
-                            ) {
-                                Text(capStrings.cancel, color = SawariCoral, fontWeight = FontWeight.Bold)
-                            }
-                        }
-                    } else if (isOngoing) {
-                        Button(
-                            onClick = { showReachedDropConfirmDialog = true },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("captain_reached_drop_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText)
-                        ) {
-                            Icon(Icons.Rounded.Flag, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(capStrings.reachedDropLocation, fontWeight = FontWeight.Bold)
-                        }
-                    } else if (isReachedDrop) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = SawariEmerald.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(18.dp))
-                                Text(
-                                    text = capStrings.atDropLocationTitle,
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = SawariEmerald,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                        Button(
-                            onClick = { onProceedToPayment(activeRide.id) },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("captain_complete_ride_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SawariEmerald,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            )
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(capStrings.completeRideCta, fontWeight = FontWeight.Bold)
-                        }
-                    } else if (isAwaitingPayment) {
-                        val cashDue = activeRide.effectiveCashToPayInr
-                        val cashPreview = remember(
-                            activeRide.id,
-                            activeRide.fareInr,
-                            activeRide.walletPaidAmount,
-                            activeRide.onlinePaidAmount,
-                            cashDue,
-                            operationsSettings
-                        ) {
-                            calculateRideSettlement(
-                                baseFareInr = activeRide.effectiveCaptainEarningInr,
-                                platformFeeInr = activeRide.platformFeeInr,
-                                discountInr = activeRide.discountInr,
-                                walletPaidInr = activeRide.walletPaidAmount,
-                                cashToCollectInr = cashDue,
-                                onlinePaidInr = activeRide.onlinePaidAmount,
-                                operationsSettings = operationsSettings
-                            )
-                        }
-                        val onlinePreview = remember(
-                            activeRide.id,
-                            activeRide.fareInr,
-                            activeRide.walletPaidAmount,
-                            activeRide.onlinePaidAmount,
-                            cashDue,
-                            operationsSettings
-                        ) {
-                            calculateRideSettlement(
-                                baseFareInr = activeRide.effectiveCaptainEarningInr,
-                                platformFeeInr = activeRide.platformFeeInr,
-                                discountInr = activeRide.discountInr,
-                                walletPaidInr = activeRide.walletPaidAmount,
-                                cashToCollectInr = 0L,
-                                onlinePaidInr = activeRide.onlinePaidAmount + cashDue,
-                                operationsSettings = operationsSettings
-                            )
-                        }
-                        val qrBitmap = remember(activeRide.id, cashDue) {
-                            if (cashDue > 0L) {
-                                val payload = SawariPaymentQrGenerator.buildRidePaymentQrPayload(
-                                    rideId = activeRide.id,
-                                    amountInr = cashDue
-                                )
-                                SawariPaymentQrGenerator.generateQrBitmap(payload, sizePx = 440)
-                            } else {
-                                null
-                            }
-                        }
-
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(max = 390.dp)
-                                .verticalScroll(rememberScrollState()),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            // 1. Bill Summary Card
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = SawariEmerald.copy(alpha = 0.10f),
-                                border = BorderStroke(1.5.dp, SawariEmerald),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("captain_payment_summary_card")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Icon(Icons.Rounded.Payments, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(20.dp))
-                                            Text(
-                                                text = capStrings.syncPaymentSummary,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = TextPrimary,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = SawariEmerald.copy(alpha = 0.18f)
-                                        ) {
-                                            Text(
-                                                text = if (cashDue > 0L) "Bill ₹$cashDue" else "Paid Online",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SawariEmerald,
-                                                fontWeight = FontWeight.ExtraBold,
-                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-                                            )
-                                        }
-                                    }
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Total Ride Bill", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                        Text("₹${activeRide.fareInr}", style = MaterialTheme.typography.bodyMedium, color = TextPrimary, fontWeight = FontWeight.ExtraBold)
-                                    }
-                                    if (activeRide.discountInr > 0L) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(capStrings.promoDiscountLabel, style = MaterialTheme.typography.bodySmall, color = SawariAmberBright)
-                                            Text("-₹${activeRide.discountInr}", style = MaterialTheme.typography.bodySmall, color = SawariAmberBright, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                    if (activeRide.walletPaidAmount > 0L) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(capStrings.paidViaWalletLabel, style = MaterialTheme.typography.bodySmall, color = SawariBlue)
-                                            Text("-₹${activeRide.walletPaidAmount}", style = MaterialTheme.typography.bodySmall, color = SawariBlue, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                    if (activeRide.onlinePaidAmount > 0L) {
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text("Paid Online", style = MaterialTheme.typography.bodySmall, color = SawariBlue)
-                                            Text("-₹${activeRide.onlinePaidAmount}", style = MaterialTheme.typography.bodySmall, color = SawariBlue, fontWeight = FontWeight.Bold)
-                                        }
-                                    }
-                                    HorizontalDivider(color = SawariEmerald.copy(alpha = 0.30f))
-                                    Text(
-                                        text = if (cashDue > 0L) {
-                                            "Collect ₹$cashDue (Cash OR Online QR)"
-                                        } else {
-                                            "${capStrings.totalToCollectLabel}: ₹0 (${capStrings.walletPaidTag})"
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        color = SawariEmerald,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                }
-                            }
-
-                            // 2. Automatic Exact-Amount Payment QR Code Card (when cashDue > 0)
-                            if (cashDue > 0L && qrBitmap != null) {
-                                Surface(
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = CharcoalSurface,
-                                    border = BorderStroke(1.2.dp, SawariBlue.copy(alpha = 0.55f)),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("captain_ride_payment_qr_card")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(12.dp),
-                                        horizontalAlignment = Alignment.CenterHorizontally,
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.fillMaxWidth(),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween
-                                        ) {
-                                            Row(
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                            ) {
-                                                Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = SawariBlue, modifier = Modifier.size(20.dp))
-                                                Text(
-                                                    text = "Auto QR Code • ₹$cashDue",
-                                                    style = MaterialTheme.typography.titleSmall,
-                                                    color = TextPrimary,
-                                                    fontWeight = FontWeight.ExtraBold
-                                                )
-                                            }
-                                            Surface(
-                                                shape = CircleShape,
-                                                color = SawariBlue.copy(alpha = 0.16f)
-                                            ) {
-                                                Text(
-                                                    text = "Sawari Online",
-                                                    style = MaterialTheme.typography.labelSmall,
-                                                    color = SawariBlue,
-                                                    fontWeight = FontWeight.Bold,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                                )
-                                            }
-                                        }
-                                        Surface(
-                                            shape = RoundedCornerShape(14.dp),
-                                            color = Color.White,
-                                            border = BorderStroke(1.dp, GlassBorder),
-                                            modifier = Modifier.size(164.dp)
-                                        ) {
-                                            Image(
-                                                bitmap = qrBitmap.asImageBitmap(),
-                                                contentDescription = "Scan QR code to pay ₹$cashDue online to Sawari",
-                                                contentScale = ContentScale.Fit,
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .padding(8.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = "User ₹$cashDue ka QR scan karke Online (GPay/PhonePe/Paytm/Razorpay) pay kar sakta hai ya Cash de sakta hai.",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary,
-                                            textAlign = TextAlign.Center
-                                        )
-                                    }
-                                }
-                            }
-
-                            // 3. Captain's Transparent Per-Ride Earning Breakdown (Cash vs Online)
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = ElevatedCard,
-                                border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.45f)),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .testTag("captain_expected_earning_card")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    Text(
-                                        text = "Is Ride Par Aapko Kitna Milega (Your Earning)",
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = SawariAmberBright,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
-                                    if (cashDue > 0L) {
-                                        val onlineNetCredit = onlinePreview.walletEarningCreditInr + onlinePreview.promoCreditInr
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(
-                                                text = "Online (QR/App) -> Wallet Credit",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextPrimary,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            Text(
-                                                text = "+₹$onlineNetCredit",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = SawariEmerald,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
-                                        Text(
-                                            text = "Platform fee + commission: ₹${onlinePreview.sawariRetainedInr} (${operationsSettings.onlineCreditSummaryLabel(activeRide.platformFeeInr)})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
-                                        HorizontalDivider(color = GlassBorder)
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(
-                                                text = "Cash -> Net Earning (Wallet -₹${cashPreview.platformFeeDebitInr})",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextPrimary,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                            Text(
-                                                text = "₹${cashPreview.captainNetRideEarningInr}",
-                                                style = MaterialTheme.typography.labelLarge,
-                                                color = SawariEmerald,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
-                                        Text(
-                                            text = "Keep ₹$cashDue Cash • Wallet deduction: ₹${cashPreview.platformFeeDebitInr} (${operationsSettings.cashDebitSummaryLabel(activeRide.platformFeeInr)})",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = TextSecondary
-                                        )
-                                    } else {
-                                        val onlineNetCredit = onlinePreview.walletEarningCreditInr + onlinePreview.promoCreditInr
-                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                            Text(
-                                                text = "Credited to Your Wallet",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = TextPrimary,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                            Text(
-                                                text = "+₹$onlineNetCredit",
-                                                style = MaterialTheme.typography.titleMedium,
-                                                color = SawariEmerald,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        }
-                                        if (onlinePreview.sawariRetainedInr > 0L) {
-                                            Text(
-                                                text = "After ₹${onlinePreview.sawariRetainedInr} platform fee & commission.",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = TextSecondary
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // 4. Dual Settlement Actions: Collect Cash OR Confirm Online QR Payment
-                        Button(
-                            onClick = { onCollectAmount(activeRide.id) },
-                            enabled = !isBusy,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(52.dp)
-                                .testTag("captain_collect_amount_button"),
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = SawariEmerald,
-                                contentColor = MaterialTheme.colorScheme.onSecondary
-                            )
-                        ) {
-                            Icon(Icons.Rounded.CheckCircle, contentDescription = null)
-                            Spacer(Modifier.width(8.dp))
-                            Text(
-                                text = if (cashDue > 0L) "Collect ₹$cashDue Cash & Complete" else capStrings.collectAmountFinishCta,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        if (cashDue > 0L) {
-                            OutlinedButton(
-                                onClick = { pendingQrOnlineConfirmRide = activeRide to cashDue },
-                                enabled = !isBusy,
-                                border = BorderStroke(1.5.dp, SawariBlue),
-                                shape = RoundedCornerShape(14.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(50.dp)
-                                    .testTag("captain_confirm_qr_online_button")
-                            ) {
-                                Icon(Icons.Rounded.QrCode2, contentDescription = null, tint = SawariBlue, modifier = Modifier.size(18.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text(
-                                    text = "Online QR Paid (₹$cashDue) • Credit +₹${onlinePreview.walletEarningCreditInr + onlinePreview.promoCreditInr}",
-                                    color = SawariBlue,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                    if (isInAppDropNavigation) {
+                        CaptainInAppNavigationOverlay(
+                            captain = captain,
+                            ride = activeRide,
+                            cleanPickupLabel = cleanDropLabel,
+                            pickupRoute = captainToDropRoute,
+                            distanceToPickupMeters = distanceToDropMeters,
+                            isWithinPickupProximity = isWithinDropProximity,
+                            isSatellite = isSatellite,
+                            onToggleSatellite = onToggleSatellite,
+                            onRequestGpsCenter = ::requestCaptainGps,
+                            onOpenSos = { showSosDialog = true },
+                            onOpenChat = { showCustomerChatScreen = true },
+                            onCloseNavigation = { isInAppDropNavigation = false },
+                            destinationPointOverride = GeoPoint(activeRide.dropLat, activeRide.dropLng),
+                            destinationLabelOverride = cleanDropLabel,
+                            voiceDestinationWord = "drop",
+                            arrivalBannerText = "You have reached the drop location \uD83D\uDE4C"
+                        )
                     }
                 }
+            } else {
+                CaptainRidePaymentCollectionScreen(
+                    ride = activeRide,
+                    operationsSettings = operationsSettings,
+                    isBusy = isBusy,
+                    onCollectCash = { onCollectAmount(activeRide.id) },
+                    onRequestRazorpayPayment = { cashDueAmount, onGatewayQrReady ->
+                        onRequestOnlineRazorpayPayment(activeRide.id, cashDueAmount, onGatewayQrReady)
+                    },
+                    onOpenSupport = { onOpenSupport(activeRide) }
+                )
             }
-            } // End Active Ride Column
+        }
+
+        if (completedRideBill != null) {
+            CaptainOrderCompleteScreen(
+                completedRideBill = completedRideBill,
+                isBusy = isBusy,
+                onDone = { selectedStars ->
+                    onSubmitPassengerRating(
+                        completedRideBill.ride.id,
+                        selectedStars.toLong(),
+                        selectedStars == 0
+                    )
+                    onDismissCompletedRideBill()
+                    onSelectTab(CaptainMainTab.SEARCH_RIDE)
+                },
+                onOpenSupport = { onOpenSupport(completedRideBill.ride) }
+            )
+        }
+
+        if (activeRide != null &&
+            activeRide.status != RideStatus.AWAITING_PAYMENT.wireValue &&
+            completedRideBill == null
+        ) {
+            val orderEffectivePhone = activeRide.passengerPhone.ifBlank { activeRide.passengerUid }
+            val orderCanCallPassenger = orderEffectivePhone.count { it.isDigit() } >= 6
+            val orderIsPickupPhase = activeRide.status == RideStatus.ACCEPTED.wireValue
+            val orderCleanLocationLabel = BijnorGeoFence.sanitizeLocationLabel(
+                rawLabel = if (orderIsPickupPhase) activeRide.pickupAddress else activeRide.dropAddress,
+                lat = if (orderIsPickupPhase) activeRide.pickupLat else activeRide.dropLat,
+                lng = if (orderIsPickupPhase) activeRide.pickupLng else activeRide.dropLng,
+                isPickup = orderIsPickupPhase
+            )
+
+            if (showOrderOptionsScreen) {
+                CaptainOrderOptionsScreen(
+                    canCancelOrder = orderIsPickupPhase,
+                    onBack = { showOrderOptionsScreen = false },
+                    onContactCustomer = { showCustomerChatScreen = true },
+                    onCancelOrder = {
+                        showOrderOptionsScreen = false
+                        if (orderIsPickupPhase) {
+                            showCancelDialog = true
+                        } else {
+                            showEmergencyEndDialog = true
+                        }
+                    },
+                    onCallPolice = {
+                        val policeIntent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")).apply {
+                            if (context !is Activity) {
+                                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                            }
+                        }
+                        runCatching { context.startActivity(policeIntent) }
+                            .onFailure {
+                                Toast.makeText(
+                                    context,
+                                    "Phone dialer app not found on this device.",
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                            }
+                    },
+                    onGetHelp = {
+                        showOrderOptionsScreen = false
+                        onOpenSupport(activeRide)
+                    }
+                )
+            }
+
+            if (showCustomerChatScreen) {
+                CaptainCustomerChatScreen(
+                    customerName = activeRide.passengerName,
+                    messages = activeRideMessages,
+                    canCallPassenger = orderCanCallPassenger,
+                    captainLat = captain.lat,
+                    captainLng = captain.lng,
+                    cleanPickupLabel = orderCleanLocationLabel,
+                    onBack = { showCustomerChatScreen = false },
+                    onCallPassenger = {
+                        dialPassengerNumber(
+                            context = context,
+                            rawPhone = activeRide.passengerPhone,
+                            fallbackUid = activeRide.passengerUid,
+                            unavailableMessage = capStrings.passengerPhoneUnavailable
+                        )
+                    },
+                    onSendMessage = { txt -> onSendChatMessage(activeRide.id, txt) }
+                )
+            }
         }
 
         // Right-side sliding Captain Notification Sidebar with per-card Remove option
@@ -4003,139 +3653,67 @@ fun CaptainDashboardScreen(
         )
     }
 
-    // Incoming Dispatch Request Alert Popup with 30-second countdown (clean horizontal pill, zero raw coordinates)
-    if (incomingDispatch != null) {
-        val cleanReqPickup = BijnorGeoFence.sanitizeLocationLabel(
-            rawLabel = incomingDispatch.pickupAddress,
-            lat = incomingDispatch.pickupLat,
-            lng = incomingDispatch.pickupLng,
-            isPickup = true
-        )
-        val cleanReqDrop = BijnorGeoFence.sanitizeLocationLabel(
-            rawLabel = incomingDispatch.dropAddress,
-            lat = incomingDispatch.dropLat,
-            lng = incomingDispatch.dropLng,
-            isPickup = false
-        )
-        AlertDialog(
+    // Rapido-Style Incoming Order Queue Overlay when Captain is on Home/Wallet/History tabs
+    if (canReceiveIncomingAlerts && eligibleDispatchQueue.isNotEmpty() && activeTab != CaptainMainTab.SEARCH_RIDE) {
+        Dialog(
             onDismissRequest = {},
-            containerColor = CharcoalSurface,
-            title = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = capStrings.incomingRideTitle,
-                        color = SawariAmberBright,
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 2
+            properties = DialogProperties(
+                usePlatformDefaultWidth = false,
+                dismissOnBackPress = false,
+                dismissOnClickOutside = false
+            )
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = ObsidianBg,
+                border = BorderStroke(1.2.dp, GlassBorder),
+                shadowElevation = 14.dp,
+                modifier = Modifier
+                    .fillMaxWidth(0.96f)
+                    .heightIn(min = 420.dp, max = 640.dp)
+                    .testTag("captain_incoming_orders_overlay")
+            ) {
+                Column(modifier = Modifier.fillMaxSize()) {
+                    CaptainOrderQueueHeaderBar(
+                        orderCount = eligibleDispatchQueue.size,
+                        isOnline = captain.onlineActive,
+                        isBusy = isBusy,
+                        stayInLocalOnly = stayInLocalOnly,
+                        goToDestination = goToDestination,
+                        onToggleDuty = { goOnline -> handleDutyToggleRequest(goOnline) },
+                        onToggleStayIn = { stayInLocalOnly = !stayInLocalOnly },
+                        onOpenGoToPicker = { showGoToPickerDialog = true },
+                        onClearGoTo = { goToDestination = null }
                     )
-                    Surface(
-                        shape = CircleShape,
-                        color = SawariCoral.copy(alpha = 0.14f),
-                        border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = "${incomingCountdown}s",
-                            color = SawariCoral,
-                            style = MaterialTheme.typography.labelLarge,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
-                }
-            },
-            text = {
-                val reqCategory = BookingCategory.fromRaw(incomingDispatch.bookingCategory, incomingDispatch.vehicleType)
-                val localizedCatName = reqCategory.localizedName(capStrings.language)
-                val categoryPillText = if (reqCategory.isSharing) {
-                    "$localizedCatName • ${incomingDispatch.seatsCount} ${if (incomingDispatch.seatsCount == 1) capStrings.seatLabel else capStrings.seatsLabel}"
-                } else {
-                    localizedCatName
-                }
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = SawariAmber.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.5f))
-                        ) {
-                            Text(
-                                text = categoryPillText,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = SawariAmberBright,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                            )
-                        }
-                        if (incomingPickupDistanceKm != null) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = SawariEmeraldSurface,
-                                border = BorderStroke(1.dp, SawariEmerald)
-                            ) {
-                                Text(
-                                    text = "${"%.1f".format(incomingPickupDistanceKm)} ${capStrings.kmAwaySuffix}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = SawariEmerald,
-                                    fontWeight = FontWeight.ExtraBold,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                                )
-                            }
-                        }
-                    }
-                    Text("${capStrings.pickupPoint}: $cleanReqPickup", color = TextPrimary, fontWeight = FontWeight.Medium)
-                    Text("${capStrings.dropDestination}: $cleanReqDrop", color = TextSecondary)
-                    CaptainFareBreakdownCard(
-                        totalRideFare = incomingDispatch.totalRideFareInr,
-                        captainEarningInr = incomingDispatch.effectiveCaptainEarningInr,
-                        platformFeeInr = incomingDispatch.platformFeeInr,
-                        promoDiscount = incomingDispatch.discountInr,
-                        promoCode = incomingDispatch.promoCode,
-                        walletPaidAmount = incomingDispatch.walletPaidAmount,
-                        collectFromUser = incomingDispatch.effectiveCashToPayInr,
-                        distanceKm = incomingDispatch.distanceKm
+                    CaptainIncomingOrderQueuePanel(
+                        eligibleDispatches = eligibleDispatchQueue,
+                        selectedDispatchId = selectedQueueDispatchId,
+                        onSelectDispatch = { id -> selectedQueueDispatchId = id },
+                        orderFirstSeenAtMs = orderFirstSeenAtMs,
+                        nowMillis = queueTickerMs,
+                        isBusy = isBusy,
+                        onAcceptDispatch = { req ->
+                            Sawari.com.notifications.RideAlertSoundController.stopAlert(context)
+                            onAcceptDispatch(req)
+                        },
+                        onRejectDispatch = { reqId ->
+                            Sawari.com.notifications.RideAlertSoundController.stopAlert(context)
+                            onRejectDispatch(reqId)
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
                     )
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        Sawari.com.notifications.RideAlertSoundController.stopAlert(context)
-                        onAcceptDispatch(incomingDispatch)
-                    },
-                    enabled = !isBusy,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SawariEmerald,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    modifier = Modifier.testTag("accept_ride_button")
-                ) {
-                    Text(capStrings.acceptRide, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = {
-                        Sawari.com.notifications.RideAlertSoundController.stopAlert(context)
-                        onRejectDispatch(incomingDispatch.id)
-                    },
-                    enabled = !isBusy,
-                    border = BorderStroke(1.dp, SawariCoral),
-                    modifier = Modifier.testTag("reject_ride_button")
-                ) {
-                    Text(capStrings.rejectRide, color = SawariCoral)
                 }
             }
+        }
+    }
+
+    if (showGoToPickerDialog) {
+        GoToDestinationPickerDialog(
+            currentTarget = goToDestination,
+            onSelectTarget = { target -> goToDestination = target },
+            onDismiss = { showGoToPickerDialog = false }
         )
     }
 
@@ -4306,90 +3884,6 @@ fun CaptainDashboardScreen(
         )
     }
 
-    // 4-Digit Ride Start OTP Dialog
-    if (showOtpModal && activeRide != null) {
-        AlertDialog(
-            onDismissRequest = {
-                otpErrorMessage = null
-                showOtpModal = false
-            },
-            containerColor = CharcoalSurface,
-            title = { Text(capStrings.enterPassengerOtpTitle, color = TextPrimary) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(
-                        text = "Passenger se 4-digit Ride OTP pooch kar verify karein taaki ride start ho sake.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    OtpInputField(
-                        otpValue = otpInput,
-                        onOtpChange = {
-                            otpInput = it
-                            otpErrorMessage = null
-                        },
-                        expectedLength = 4,
-                        label = capStrings.enter4DigitOtp,
-                        testTag = "captain_ride_otp_input"
-                    )
-                    if (!otpErrorMessage.isNullOrBlank()) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = SawariCoralSurface,
-                            border = BorderStroke(1.dp, SawariCoral),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("captain_ride_otp_error")
-                        ) {
-                            Text(
-                                text = otpErrorMessage.orEmpty(),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = SawariCoral,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
-                            )
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        onVerifyOtpAndStart(activeRide, otpInput) { result ->
-                            if (result.isSuccess) {
-                                otpInput = ""
-                                otpErrorMessage = null
-                                showOtpModal = false
-                            } else {
-                                otpErrorMessage = result.exceptionOrNull()?.localizedMessage
-                                    ?.takeIf { it.isNotBlank() }
-                                    ?: "Invalid OTP"
-                            }
-                        }
-                    },
-                    enabled = otpInput.length == 4 && !isBusy,
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SawariEmerald,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    modifier = Modifier.testTag("confirm_ride_otp_button")
-                ) {
-                    Text(capStrings.startRideCta, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = {
-                        otpErrorMessage = null
-                        showOtpModal = false
-                    }
-                ) {
-                    Text(capStrings.cancel, color = TextSecondary)
-                }
-            }
-        )
-    }
-
     // Duty Pass Gate Popup when tapping On Duty without an active pass / campaign
     if (showDutyPassRequiredDialog) {
         AlertDialog(
@@ -4535,433 +4029,6 @@ fun CaptainDashboardScreen(
         )
     }
 
-    // Confirm Online QR Payment dialog so Captain verifies passenger's QR payment before settling
-    val qrConfirmPair = pendingQrOnlineConfirmRide
-    if (qrConfirmPair != null) {
-        val (qrRide, qrAmount) = qrConfirmPair
-        val expectedCredit = operationsSettings.resolveOnlineRideCaptainCreditInr(
-            onlinePaidAmountInr = qrRide.walletPaidAmount + qrRide.onlinePaidAmount + qrAmount,
-            fallbackPlatformFeeInr = qrRide.platformFeeInr
-        )
-        AlertDialog(
-            onDismissRequest = { pendingQrOnlineConfirmRide = null },
-            containerColor = CharcoalSurface,
-            title = {
-                Text(
-                    text = "Confirm Online QR Payment",
-                    color = TextPrimary,
-                    fontWeight = FontWeight.ExtraBold
-                )
-            },
-            text = {
-                Text(
-                    text = "Kya passenger ne ₹$qrAmount Sawari QR par Online pay kar diya hai?\n\nConfirm karne par ₹$expectedCredit aapke Captain Wallet mein credit ho jayega (Platform fee + % katne ke baad).",
-                    color = TextSecondary,
-                    style = MaterialTheme.typography.bodyMedium
-                )
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingQrOnlineConfirmRide = null
-                        onConfirmQrOnlinePayment(qrRide.id, qrAmount)
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = SawariBlue, contentColor = Color.White),
-                    modifier = Modifier.testTag("confirm_qr_online_yes_button")
-                ) {
-                    Text("Yes, Paid Online", fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                OutlinedButton(
-                    onClick = { pendingQrOnlineConfirmRide = null },
-                    modifier = Modifier.testTag("confirm_qr_online_cancel_button")
-                ) {
-                    Text(capStrings.cancel, color = TextSecondary)
-                }
-            }
-        )
-    }
-
-    // Green Tick Congratulations Popup after ride payment settles (Cash OR Online QR / Razorpay)
-    if (completedRideBill != null) {
-        val ride = completedRideBill.ride
-        val cleanBillPickup = BijnorGeoFence.sanitizeLocationLabel(ride.pickupAddress, ride.pickupLat, ride.pickupLng, true)
-        val cleanBillDrop = BijnorGeoFence.sanitizeLocationLabel(ride.dropAddress, ride.dropLat, ride.dropLng, false)
-        val totalWalletCredited = completedRideBill.walletCreditedInr + completedRideBill.promoCreditedInr
-        AlertDialog(
-            onDismissRequest = {
-                pendingPassengerRatingRide = ride
-                onDismissCompletedRideBill()
-            },
-            containerColor = CharcoalSurface,
-            title = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(60.dp)
-                            .clip(CircleShape)
-                            .background(SawariEmerald.copy(alpha = 0.14f)),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = capStrings.collectedCta,
-                            tint = SawariEmerald,
-                            modifier = Modifier.size(42.dp)
-                        )
-                    }
-                    Text(
-                        text = capStrings.congratulationsTitle,
-                        style = MaterialTheme.typography.headlineSmall,
-                        color = SawariEmerald,
-                        fontWeight = FontWeight.ExtraBold,
-                        textAlign = TextAlign.Center
-                    )
-                    Text(
-                        text = capStrings.rideCompletedSettled,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                }
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    // Prominent Per-Ride Captain Earnings Card (Cash OR Online)
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SawariEmerald.copy(alpha = 0.14f),
-                        border = BorderStroke(1.5.dp, SawariEmerald),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("captain_completed_ride_net_earning_card")
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(14.dp),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = "Is Ride Par Aapko Mila",
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Surface(
-                                    shape = CircleShape,
-                                    color = if (completedRideBill.isOnlineSettled) SawariBlue.copy(alpha = 0.20f) else SawariAmber.copy(alpha = 0.20f)
-                                ) {
-                                    Text(
-                                        text = completedRideBill.paymentMethodLabel,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = if (completedRideBill.isOnlineSettled) SawariBlue else SawariAmberBright,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                    )
-                                }
-                            }
-                            Text(
-                                text = "₹${completedRideBill.captainNetRideEarningInr}",
-                                style = MaterialTheme.typography.headlineMedium,
-                                color = SawariEmerald,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            HorizontalDivider(color = SawariEmerald.copy(alpha = 0.30f))
-                            if (completedRideBill.isOnlineSettled) {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("User Paid Online", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                    Text("₹${ride.totalOnlineOrWalletPaidInr}", style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                }
-                                if (completedRideBill.sawariRetainedInr > 0L) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Platform Fee + Commission", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                        Text("-₹${completedRideBill.sawariRetainedInr}", style = MaterialTheme.typography.labelSmall, color = SawariAmberBright, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Credited to Your Wallet", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
-                                    Text("+₹$totalWalletCredited", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
-                                }
-                            } else {
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Cash Collected", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                    Text("₹${completedRideBill.cashToCollectInr}", style = MaterialTheme.typography.labelSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                }
-                                if (completedRideBill.platformFeeAdjustedInr > 0L) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Deducted from Wallet (Fee + %)", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                        Text("-₹${completedRideBill.platformFeeAdjustedInr}", style = MaterialTheme.typography.labelSmall, color = SawariCoral, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                if (completedRideBill.walletCreditedInr > 0L) {
-                                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                        Text("Online/Wallet Share Credited", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
-                                        Text("+₹${completedRideBill.walletCreditedInr}", style = MaterialTheme.typography.labelSmall, color = SawariEmerald, fontWeight = FontWeight.Bold)
-                                    }
-                                }
-                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Net Ride Earning", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
-                                    Text("₹${completedRideBill.captainNetRideEarningInr}", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
-                                }
-                            }
-                            Text(
-                                text = "Updated Captain Wallet Balance: ${formatSignedInr(completedRideBill.newCaptainWalletBalance)}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SawariBlue,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                    }
-                    Text(
-                        text = "Passenger: ${ride.passengerName}",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "$cleanBillPickup -> $cleanBillDrop",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = TextSecondary
-                    )
-                    CaptainFareBreakdownCard(
-                        totalRideFare = ride.totalRideFareInr,
-                        captainEarningInr = ride.effectiveCaptainEarningInr,
-                        platformFeeInr = ride.platformFeeInr,
-                        promoDiscount = ride.discountInr,
-                        promoCode = ride.promoCode,
-                        walletPaidAmount = ride.totalOnlineOrWalletPaidInr,
-                        collectFromUser = ride.effectiveCashToPayInr,
-                        distanceKm = ride.distanceKm,
-                        waitingChargeInr = ride.waitingChargeInr
-                    )
-                    if (completedRideBill.walletCreditedInr > 0L) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = SawariEmerald.copy(alpha = 0.14f),
-                            border = BorderStroke(1.5.dp, SawariEmerald),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("captain_wallet_credited_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Rounded.AccountBalanceWallet, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(20.dp))
-                                Text(
-                                    text = "₹${completedRideBill.walletCreditedInr} Added to Your Wallet!",
-                                    style = MaterialTheme.typography.titleSmall,
-                                    color = SawariEmerald,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-                            }
-                        }
-                    }
-                    if (completedRideBill.platformFeeAdjustedInr > 0L && completedRideBill.cashToCollectInr > 0L) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = SawariBlue.copy(alpha = 0.10f),
-                            border = BorderStroke(1.dp, SawariBlue.copy(alpha = 0.45f)),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Cash Ride Settlement: ₹${completedRideBill.platformFeeAdjustedInr} deducted from your wallet. Current Balance: ${formatSignedInr(completedRideBill.newCaptainWalletBalance)}.",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SawariBlue,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-                    if (completedRideBill.autoOffDutyTriggered) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = SawariCoral.copy(alpha = 0.14f),
-                            border = BorderStroke(1.5.dp, SawariCoral),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .testTag("captain_auto_off_duty_banner")
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(8.dp)
-                            ) {
-                                Icon(Icons.Rounded.Warning, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(20.dp))
-                                Text(
-                                    text = "Auto Off-Duty Triggered: Your wallet (${formatSignedInr(completedRideBill.newCaptainWalletBalance)}) dropped below the ${formatSignedInr(completedRideBill.maxNegativeLimitInr)} limit. Please top up to ₹0 or positive before going On-Duty again.",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = SawariCoral,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-                    }
-                    if (completedRideBill.promoCreditedInr > 0L) {
-                        Text(
-                            text = "₹${completedRideBill.promoCreditedInr} promo discount has been automatically credited to your Promo Wallet.",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = SawariAmberBright
-                        )
-                    }
-                    if (completedRideBill.emergencyEnded) {
-                        Surface(
-                            shape = RoundedCornerShape(10.dp),
-                            color = SawariCoral.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, SawariCoral),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Text(
-                                text = "Emergency End Trip logged for Admin review (${ride.emergencyEndReason.ifBlank { "Early termination" }}).",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = SawariCoral,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    }
-                    if (completedRideBill.challengeRewardGranted) {
-                        Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = SawariEmerald.copy(alpha = 0.14f),
-                            border = BorderStroke(1.dp, SawariEmerald)
-                        ) {
-                            Text(
-                                text = "Ride Challenge Completed! 24-Hour Free Duty Pass Credited!",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = SawariEmerald,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(10.dp)
-                            )
-                        }
-                    } else if (completedRideBill.challengeProgressText.isNotBlank()) {
-                        Text(
-                            text = completedRideBill.challengeProgressText,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingPassengerRatingRide = ride
-                        onDismissCompletedRideBill()
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SawariEmerald,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .testTag("captain_congrats_collected_button")
-                ) {
-                    Text(capStrings.collectedCta, fontWeight = FontWeight.ExtraBold)
-                }
-            }
-        )
-    }
-
-    // Quick Passenger Rating Prompt after Captain taps "Collected" -> returns cleanly to On Duty / Searching
-    val rideToRate = pendingPassengerRatingRide
-    if (rideToRate != null) {
-        AlertDialog(
-            onDismissRequest = {
-                pendingPassengerRatingRide = null
-                onSubmitPassengerRating(rideToRate.id, 0L, true)
-            },
-            containerColor = CharcoalSurface,
-            title = {
-                Text(
-                    text = capStrings.ratePassengerTitle,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "${capStrings.paymentSettledRatePrompt} ${rideToRate.passengerName.ifBlank { "" }}?",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = TextSecondary,
-                        textAlign = TextAlign.Center
-                    )
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                        for (star in 1..5) {
-                            IconButton(
-                                onClick = { passengerRatingStars = star },
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Icon(
-                                    imageVector = if (star <= passengerRatingStars) Icons.Rounded.Star else Icons.Rounded.StarBorder,
-                                    contentDescription = "$star Star",
-                                    tint = SawariAmber,
-                                    modifier = Modifier.size(32.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        pendingPassengerRatingRide = null
-                        onSubmitPassengerRating(rideToRate.id, passengerRatingStars.toLong(), false)
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = SawariEmerald,
-                        contentColor = MaterialTheme.colorScheme.onSecondary
-                    ),
-                    modifier = Modifier.testTag("captain_submit_passenger_rating_button")
-                ) {
-                    Text(capStrings.submitRatingOnly, fontWeight = FontWeight.Bold)
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        pendingPassengerRatingRide = null
-                        onSubmitPassengerRating(rideToRate.id, 0L, true)
-                    },
-                    modifier = Modifier.testTag("captain_skip_passenger_rating_button")
-                ) {
-                    Text(capStrings.skip, color = TextSecondary, fontWeight = FontWeight.SemiBold)
-                }
-            }
-        )
-    }
-
-    if (showChatDialog && activeRide != null) {
-        RideQuickChatDialog(
-            otherPartyName = activeRide.passengerName,
-            currentRole = "CAPTAIN",
-            messages = activeRideMessages,
-            onSendMessage = { txt -> onSendChatMessage(activeRide.id, txt) },
-            onDismiss = { showChatDialog = false }
-        )
-    }
-
     if (showCancelDialog && activeRide != null) {
         CancelRideReasonDialog(
             isCaptain = true,
@@ -4984,15 +4051,6 @@ fun CaptainDashboardScreen(
             }
         )
     }
-
-    ActiveRideSafetyRadarMonitor(
-        activeRide = activeRide,
-        isCaptain = true,
-        liveVehicleLocation = GeoPoint(captain.lat, captain.lng),
-        plannedRoutePoints = activeRideRoutePoints,
-        onEscalateAlert = onTriggerSafetyAlert,
-        onLogSafe = onLogSafetyCheckSafe
-    )
 
     if (showSosDialog) {
         if (activeRide != null) {
@@ -5186,32 +4244,14 @@ fun CaptainDashboardScreen(
     // Mandatory On-Duty Live Front-Camera Selfie & Automatic ML Kit Face Verification Dialog
     if (showOnDutySelfieDialog) {
         OnDutySelfieVerificationDialog(
-            captainName = captain.name,
-            registeredKycSelfieBase64 = captain.selfieBase64,
+            captainName = captain.name.ifBlank { kycRequest?.name.orEmpty() },
+            registeredKycSelfieBase64 = captain.selfieBase64.ifBlank { kycRequest?.selfieBase64.orEmpty() },
             onVerificationFinished = { result ->
                 showOnDutySelfieDialog = false
                 onOnDutySelfieVerificationResult(result)
             },
             onDismiss = { showOnDutySelfieDialog = false }
         )
-    }
-}
-
-private fun launchGoogleMapsNavigation(context: Context, lat: Double, lng: Double) {
-    val navUri = Uri.parse("google.navigation:q=$lat,$lng&mode=d")
-    val mapsIntent = Intent(Intent.ACTION_VIEW, navUri).apply {
-        setPackage("com.google.android.apps.maps")
-    }
-    try {
-        context.startActivity(mapsIntent)
-    } catch (_: ActivityNotFoundException) {
-        val geoUri = Uri.parse("geo:$lat,$lng?q=$lat,$lng")
-        val geoIntent = Intent(Intent.ACTION_VIEW, geoUri)
-        try {
-            context.startActivity(geoIntent)
-        } catch (_: ActivityNotFoundException) {
-            Toast.makeText(context, "Google Maps app not installed", Toast.LENGTH_SHORT).show()
-        }
     }
 }
 
@@ -5303,6 +4343,7 @@ private fun EmergencyEndTripDialog(
 private fun CaptainFareBreakdownCard(
     totalRideFare: Long,
     captainEarningInr: Long = totalRideFare,
+    extraTipInr: Long = 0L,
     platformFeeInr: Long = 0L,
     promoDiscount: Long,
     promoCode: String,
@@ -5337,6 +4378,22 @@ private fun CaptainFareBreakdownCard(
                     color = SawariEmerald,
                     fontWeight = FontWeight.ExtraBold
                 )
+            }
+            if (extraTipInr > 0L) {
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text(
+                        text = "Extra Added by User",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SawariEmeraldBright,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "incl. +₹$extraTipInr",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = SawariEmeraldBright,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
             }
             if (platformFeeInr > 0L) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {

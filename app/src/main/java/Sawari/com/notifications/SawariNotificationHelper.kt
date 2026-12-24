@@ -289,7 +289,8 @@ object SawariNotificationHelper {
         cashToPayInr: Long,
         passengerName: String = "Sawari Passenger",
         platformFeeInr: Long = 0L,
-        captainEarningInr: Long = (totalFareInr - platformFeeInr).coerceAtLeast(0L)
+        captainEarningInr: Long = (totalFareInr - platformFeeInr).coerceAtLeast(0L),
+        extraTipInr: Long = 0L
     ) {
         val appContext = context.applicationContext
         ensureChannelsCreated(appContext)
@@ -308,7 +309,8 @@ object SawariNotificationHelper {
             cashToPayInr = cashToPayInr,
             passengerName = passengerName,
             platformFeeInr = platformFeeInr,
-            captainEarningInr = captainEarningInr
+            captainEarningInr = captainEarningInr,
+            extraTipInr = extraTipInr
         )
 
         val fullScreenPendingIntent = PendingIntent.getActivity(
@@ -344,7 +346,8 @@ object SawariNotificationHelper {
 
         if (!hasPostNotificationsPermission(appContext)) return
 
-        val title = "New Sawari Ride • Your Earning ₹$captainEarningInr"
+        val extraBadge = if (extraTipInr > 0L) " (+₹$extraTipInr Extra)" else ""
+        val title = "New Sawari Ride • Your Earning ₹$captainEarningInr$extraBadge"
         val body = "Pickup: $pickupAddress → Drop: $dropAddress (Total to Collect ₹$cashToPayInr)"
 
         val builder = NotificationCompat.Builder(appContext, NOTIFICATION_CHANNEL_RIDE_ALERTS)
@@ -394,7 +397,8 @@ object SawariNotificationHelper {
             cashToPayInr = request.effectiveCashToPayInr,
             passengerName = request.passengerName.ifBlank { "Sawari Passenger" },
             platformFeeInr = request.platformFeeInr,
-            captainEarningInr = request.effectiveCaptainEarningInr
+            captainEarningInr = request.effectiveCaptainEarningInr,
+            extraTipInr = request.extraTipInr
         )
     }
 

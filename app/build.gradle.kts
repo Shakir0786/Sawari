@@ -136,7 +136,7 @@ dependencies {
   implementation(libs.okhttp)
   implementation(libs.play.services.location)
   implementation(libs.play.services.ads)
-  implementation(libs.play.services.mlkit.face.detection)
+  implementation(libs.mlkit.face.detection)
   implementation(libs.razorpay.checkout)
   implementation(libs.zxing.core)
   // implementation(libs.retrofit)

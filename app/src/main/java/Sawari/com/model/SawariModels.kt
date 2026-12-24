@@ -649,6 +649,7 @@ data class ActiveCaptain(
     val onlineActive: Boolean = false,
     val lat: Double = 29.3724,
     val lng: Double = 78.3700,
+    val bearingDeg: Double? = null,
     val updatedAt: Long = 0L
 )
 
@@ -1056,8 +1057,12 @@ fun validateCaptainKycSubmission(
     rcPhoto: String,
     evPurchaseBill: String,
     captainWithEvPhoto: String,
-    selfie: String
+    selfie: String,
+    captainName: String? = null
 ): String? {
+    if (captainName != null && captainName.trim().length < 2) {
+        return "Please enter your full name."
+    }
     val isLowSpeedEv = vehicleType == VehicleType.BIKE.name &&
         vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true)
     val isCarTaxi = vehicleType == VehicleType.MINI_CAB.name
@@ -1103,8 +1108,6 @@ data class DutyPass(
     val activatedBy: String = ""
 )
 
-const val SAWARI_UPI_ID = "sawariapp@axl"
-const val SAWARI_UPI_PAYEE_NAME = "Sawari"
 const val MIN_CAPTAIN_WALLET_TOPUP_INR = 200L
 const val FAKE_PROOF_TOPUP_BLOCK_MS = 24L * 3_600_000L
 const val SAWARI_PRIVACY_POLICY_URL = "https://docs.google.com/document/d/1WGKa7CZlhU7CKBI74-G3Ot7_WhVHX_ozIKclwS_1CaU/edit?usp=drivesdk"
@@ -1288,6 +1291,10 @@ data class SawariRide(
     val captainPhone: String = "",
     val captainVehicleNumber: String = "",
     val captainSelfieBase64: String = "",
+    val captainLat: Double = 0.0,
+    val captainLng: Double = 0.0,
+    val captainBearingDeg: Double? = null,
+    val captainLocationUpdatedAt: Long = 0L,
     val vehicleType: String = VehicleType.BIKE.name,
     val bookingCategory: String = "",
     val seatsCount: Int = 1,
@@ -1307,12 +1314,14 @@ data class SawariRide(
     val distanceChargeInr: Long = 0L,
     val platformFeeInr: Long = 0L,
     val captainEarningInr: Long = 0L,
+    val extraTipInr: Long = 0L,
     val tipInr: Long = 0L,
     val useWallet: Boolean = false,
     val walletPaidAmount: Long = 0L,
     val onlinePaidAmount: Long = 0L,
     val onlinePaymentId: String = "",
     val onlinePaymentGateway: String = "",
+    val onlinePaymentRequestedAt: Long = 0L,
     val cashToPay: Long = 0L,
     val captainWalletDeltaInr: Long = 0L,
     val captainOnlineCreditInr: Long = 0L,
@@ -1345,6 +1354,11 @@ data class SawariRide(
     val totalRideFareInr: Long
         get() = if (originalFareInr > 0L) originalFareInr else (fareInr + discountInr)
 
+    val hasValidCaptainLocation: Boolean
+        get() = captainLat != 0.0 &&
+            captainLng != 0.0 &&
+            Sawari.com.geo.BijnorGeoFence.isInsideBijnorBounds(captainLat, captainLng)
+
     val effectiveCaptainEarningInr: Long
         get() = when {
             captainEarningInr > 0L -> captainEarningInr + waitingChargeInr.coerceAtLeast(0L)
@@ -1371,9 +1385,10 @@ data class SawariRide(
 
     val paymentMethodDisplayLabel: String
         get() = when {
-            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) && effectiveCashToPayInr == 0L -> "Online (Sawari QR)"
-            onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) && effectiveCashToPayInr == 0L && walletPaidAmount > 0L -> "Online + Wallet"
+            (onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) || onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true)) &&
+                effectiveCashToPayInr == 0L && walletPaidAmount > 0L -> "Online + Wallet"
             onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) && effectiveCashToPayInr == 0L -> "Online (Razorpay)"
+            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) && effectiveCashToPayInr == 0L -> "Online (Payment Gateway)"
             paymentMethod.equals("ONLINE_GATEWAY", ignoreCase = true) -> "Online Payment"
             paymentMethod.equals("ONLINE_AND_WALLET", ignoreCase = true) -> "Online + Wallet"
             paymentMethod.equals("WALLET", ignoreCase = true) || (effectiveCashToPayInr == 0L && walletPaidAmount > 0L) -> "Sawari Wallet"
@@ -1496,6 +1511,7 @@ data class DispatchRequest(
     val distanceChargeInr: Long = 0L,
     val platformFeeInr: Long = 0L,
     val captainEarningInr: Long = 0L,
+    val extraTipInr: Long = 0L,
     val dispatchRadiusKm: Double = DEFAULT_AUTO_DISPATCH_RADIUS_KM,
     val useWallet: Boolean = false,
     val walletPaidAmount: Long = 0L,
@@ -2882,6 +2898,103 @@ fun filterAndRankDispatchesForCaptain(
             null
         }
     }.sortedBy { it.second }
+}
+
+const val CAPTAIN_STAY_IN_PICKUP_RADIUS_KM = 3.0
+const val CAPTAIN_STAY_IN_DROP_RADIUS_KM = 5.0
+const val CAPTAIN_GO_TO_ARRIVAL_RADIUS_KM = 3.5
+
+/**
+ * Applies Captain queue filters ("Stay In" local radius & "Go To" target direction) on top of
+ * standard vehicle/radius eligibility, keeping higher-boosted & closer orders prioritized.
+ */
+fun filterCaptainDispatchesWithGoToStayIn(
+    requests: List<DispatchRequest>,
+    captain: SawariCaptain,
+    configuredRadiusKm: Double = DEFAULT_AUTO_DISPATCH_RADIUS_KM,
+    stayInLocalOnly: Boolean = false,
+    goToTarget: BijnorLocation? = null
+): List<Pair<DispatchRequest, Double>> {
+    val base = filterAndRankDispatchesForCaptain(requests, captain, configuredRadiusKm)
+    val stayFiltered = if (stayInLocalOnly) {
+        base.filter { (req, pickupDistKm) ->
+            val dropFromCaptainKm = distanceKmBetween(captain.lat, captain.lng, req.dropLat, req.dropLng)
+            pickupDistKm <= CAPTAIN_STAY_IN_PICKUP_RADIUS_KM &&
+                dropFromCaptainKm <= CAPTAIN_STAY_IN_DROP_RADIUS_KM
+        }
+    } else {
+        base
+    }
+    if (goToTarget == null) {
+        return stayFiltered.sortedWith(
+            compareBy<Pair<DispatchRequest, Double>> { it.second }
+                .thenByDescending { it.first.extraTipInr }
+        )
+    }
+    val directed = stayFiltered.filter { (req, _) ->
+        val pickupToTarget = distanceKmBetween(req.pickupLat, req.pickupLng, goToTarget.lat, goToTarget.lng)
+        val dropToTarget = distanceKmBetween(req.dropLat, req.dropLng, goToTarget.lat, goToTarget.lng)
+        dropToTarget <= CAPTAIN_GO_TO_ARRIVAL_RADIUS_KM || dropToTarget < pickupToTarget
+    }
+    return directed.sortedWith(
+        compareBy<Pair<DispatchRequest, Double>> { (req, _) ->
+            distanceKmBetween(req.dropLat, req.dropLng, goToTarget.lat, goToTarget.lng)
+        }.thenBy { it.second }
+            .thenByDescending { it.first.extraTipInr }
+    )
+}
+
+data class DispatchExtraTipAmounts(
+    val extraTipInr: Long,
+    val originalFareInr: Long,
+    val payableFareInr: Long,
+    val captainEarningInr: Long,
+    val walletPaidAmount: Long,
+    val cashToPay: Long
+)
+
+fun computeDispatchAmountsWithExtraTip(
+    baseRideFareInr: Long,
+    platformFeeInr: Long,
+    discountInr: Long,
+    extraTipInr: Long,
+    usableWalletBalanceInr: Long = 0L,
+    useWallet: Boolean = false
+): DispatchExtraTipAmounts {
+    val safeBase = baseRideFareInr.coerceAtLeast(0L)
+    val safePlatform = platformFeeInr.coerceAtLeast(0L)
+    val safeDiscount = discountInr.coerceIn(0L, safeBase)
+    val safeExtra = clampPassengerTipInr(extraTipInr)
+    val originalTotal = safeBase + safePlatform + safeExtra
+    val payable = (safeBase - safeDiscount).coerceAtLeast(0L) + safePlatform + safeExtra
+    val captainEarning = safeBase + safeExtra
+    val (walletPaid, cashDue) = calculateWalletPaymentSplit(
+        payableFareInr = payable,
+        usableWalletBalanceInr = usableWalletBalanceInr.coerceAtLeast(0L),
+        useWallet = useWallet
+    )
+    return DispatchExtraTipAmounts(
+        extraTipInr = safeExtra,
+        originalFareInr = originalTotal,
+        payableFareInr = payable,
+        captainEarningInr = captainEarning,
+        walletPaidAmount = walletPaid,
+        cashToPay = cashDue
+    )
+}
+
+fun splitLocationTitleAndAddress(sanitizedLabel: String): Pair<String, String> {
+    val clean = sanitizedLabel.trim()
+    if (clean.isBlank()) return "Bijnor Location" to "Bijnor District"
+    val separatorIdx = clean.indexOfFirst { it == ',' || it == '•' }
+    if (separatorIdx in 1 until clean.length - 1) {
+        val title = clean.substring(0, separatorIdx).trim()
+        val subtitle = clean.substring(separatorIdx + 1).trim().trimStart(',', '•', '-').trim()
+        if (title.isNotBlank() && subtitle.isNotBlank()) {
+            return title to subtitle
+        }
+    }
+    return clean to "Bijnor District"
 }
 
 // ---------- Captain Analytics & 3-Day History ----------

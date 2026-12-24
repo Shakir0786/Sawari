@@ -2,6 +2,13 @@ package Sawari.com.ui.components
 
 import android.graphics.Paint
 import android.graphics.Typeface
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -95,12 +102,25 @@ fun BijnorDistrictMapView(
     onRequestGpsCenter: () -> Unit,
     modifier: Modifier = Modifier,
     controlsTopPadding: Dp = 0.dp,
+    activeCaptainId: String? = null,
     activeCaptainLocation: GeoPoint? = null,
     activeCaptainVehicleType: String? = null,
     activeCaptainLabel: String = "",
+    activeCaptainBearingDeg: Double? = null,
+    approachingRoutePoints: List<GeoPoint> = emptyList(),
     cameraFocusTarget: GeoPoint? = null,
     cameraFocusZoom: Double = MercatorMapProjection.DETAIL_PIN_ZOOM,
-    cameraFocusSeq: Int = 0
+    cameraFocusSeq: Int = 0,
+    showDistrictBanner: Boolean = true,
+    showDefaultMapControls: Boolean = true,
+    showTileAttribution: Boolean = true,
+    showPickupHereBadge: Boolean = false,
+    showPickupGeofenceCircle: Boolean = false,
+    useRedDestinationPinForPickup: Boolean = false,
+    useRedDestinationPinForDrop: Boolean = false,
+    dropBadgeLabel: String? = null,
+    dashedRoute: Boolean = false,
+    routeZeroMinTag: String? = null
 ) {
     val density = LocalDensity.current
     val tileSizePx = remember(density.density) {
@@ -119,6 +139,78 @@ fun BijnorDistrictMapView(
     var lastHandledFocusSeq by remember { mutableIntStateOf(0) }
     var suppressNextAutoFit by remember { mutableStateOf(false) }
     var lastFittedPairKey by remember { mutableStateOf("") }
+    var hasUserPannedOrZoomed by remember { mutableStateOf(false) }
+
+    // Smooth double-precision interpolation & movement bearing for live approaching Captain
+    var animStartCaptain by remember { mutableStateOf(activeCaptainLocation) }
+    var animTargetCaptain by remember { mutableStateOf(activeCaptainLocation) }
+    val captainMoveProgress = remember { Animatable(1f) }
+    var liveMovementBearing by remember { mutableStateOf<Double?>(null) }
+
+    LaunchedEffect(activeCaptainLocation) {
+        val next = activeCaptainLocation
+        if (next == null) {
+            animStartCaptain = null
+            animTargetCaptain = null
+            liveMovementBearing = null
+            captainMoveProgress.snapTo(1f)
+            return@LaunchedEffect
+        }
+        val prevEnd = animTargetCaptain
+        val prevStart = animStartCaptain
+        if (prevEnd == null || prevStart == null) {
+            animStartCaptain = next
+            animTargetCaptain = next
+            captainMoveProgress.snapTo(1f)
+        } else if (prevEnd.latitude != next.latitude || prevEnd.longitude != next.longitude) {
+            val t = captainMoveProgress.value.toDouble().coerceIn(0.0, 1.0)
+            val curLat = prevStart.latitude + (prevEnd.latitude - prevStart.latitude) * t
+            val curLng = prevStart.longitude + (prevEnd.longitude - prevStart.longitude) * t
+            val movedMeters = BijnorGeoFence.calculateStraightDistanceMeters(curLat, curLng, next.latitude, next.longitude)
+            if (movedMeters >= 2.0) {
+                liveMovementBearing = BijnorGeoFence.calculateBearingDegrees(curLat, curLng, next.latitude, next.longitude)
+            }
+            if (movedMeters > 1500.0) {
+                // Large jump (initial sync / teleport): snap immediately
+                animStartCaptain = next
+                animTargetCaptain = next
+                captainMoveProgress.snapTo(1f)
+            } else {
+                animStartCaptain = GeoPoint(curLat, curLng)
+                animTargetCaptain = next
+                captainMoveProgress.snapTo(0f)
+                captainMoveProgress.animateTo(
+                    targetValue = 1f,
+                    animationSpec = tween(durationMillis = 900, easing = FastOutSlowInEasing)
+                )
+            }
+        }
+    }
+
+    val animatedCaptainPoint = remember(animStartCaptain, animTargetCaptain, captainMoveProgress.value, activeCaptainLocation) {
+        val start = animStartCaptain
+        val end = animTargetCaptain ?: activeCaptainLocation
+        if (start != null && end != null) {
+            val t = captainMoveProgress.value.toDouble().coerceIn(0.0, 1.0)
+            GeoPoint(
+                latitude = start.latitude + (end.latitude - start.latitude) * t,
+                longitude = start.longitude + (end.longitude - start.longitude) * t
+            )
+        } else {
+            activeCaptainLocation
+        }
+    }
+
+    val radarTransition = rememberInfiniteTransition(label = "captain_live_radar")
+    val radarPulse by radarTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1500, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "captain_radar_pulse"
+    )
 
     var camera by remember {
         mutableStateOf(
@@ -158,11 +250,21 @@ fun BijnorDistrictMapView(
         }
     }
 
-    // Fit camera bounds automatically on live ride tracking, or when user explicitly taps "Route"
-    LaunchedEffect(pickupLatLng, dropLatLng, routePoints, viewportSize, fitRouteSeq) {
-        if (pickupLatLng != null && dropLatLng != null && viewportSize.width > 0 && viewportSize.height > 0) {
-            val pairKey = "${"%.4f".format(pickupLatLng.latitude)},${"%.4f".format(pickupLatLng.longitude)}|" +
-                "${"%.4f".format(dropLatLng.latitude)},${"%.4f".format(dropLatLng.longitude)}"
+    // Fit camera bounds automatically on live ride tracking, Captain pickup overview, or when user explicitly taps "Route"
+    LaunchedEffect(pickupLatLng, dropLatLng, activeCaptainLocation, routePoints, approachingRoutePoints, viewportSize, fitRouteSeq) {
+        val fitTargetReady = pickupLatLng != null && (dropLatLng != null || activeCaptainLocation != null)
+        if (fitTargetReady && viewportSize.width > 0 && viewportSize.height > 0) {
+            val secondLat = dropLatLng?.latitude ?: activeCaptainLocation!!.latitude
+            val secondLng = dropLatLng?.longitude ?: activeCaptainLocation!!.longitude
+            val hasApproachingRoute = approachingRoutePoints.size >= 2
+            val capFrameKey = if (!interactivePins && activeCaptainLocation != null && !hasUserPannedOrZoomed) {
+                "${"%.2f".format(activeCaptainLocation.latitude)},${"%.2f".format(activeCaptainLocation.longitude)}"
+            } else {
+                ""
+            }
+            val pairKey = "${"%.4f".format(pickupLatLng!!.latitude)},${"%.4f".format(pickupLatLng.longitude)}|" +
+                "${"%.4f".format(secondLat)},${"%.4f".format(secondLng)}|" +
+                "cap=${activeCaptainLocation != null}|app=$hasApproachingRoute|$capFrameKey"
             val explicitFit = fitRouteSeq > 0
             // While interactively picking pins, preserve the zoomed-in house/street focus unless user taps "Route"
             if (interactivePins && !explicitFit) {
@@ -172,44 +274,59 @@ fun BijnorDistrictMapView(
                     return@LaunchedEffect
                 }
             }
-            if (pairKey != lastFittedPairKey || explicitFit) {
+            if (!interactivePins && cameraFocusSeq > 0 && !explicitFit && dropLatLng == null) {
+                return@LaunchedEffect
+            }
+            if ((pairKey != lastFittedPairKey && (!hasUserPannedOrZoomed || !interactivePins && activeCaptainLocation != null && !lastFittedPairKey.contains("cap=true"))) || explicitFit) {
                 lastFittedPairKey = pairKey
                 val fitPoints = buildList {
-                    if (routePoints.size >= 2) {
-                        addAll(routePoints)
-                    } else {
+                    if (hasApproachingRoute && activeCaptainLocation != null) {
+                        // Frame arriving Captain + Pickup route cleanly so the user sees the Captain coming live!
+                        addAll(approachingRoutePoints)
                         add(pickupLatLng)
-                        add(dropLatLng)
+                        add(activeCaptainLocation)
+                    } else {
+                        if (routePoints.size >= 2) {
+                            addAll(routePoints)
+                        } else {
+                            add(pickupLatLng)
+                            dropLatLng?.let { add(it) }
+                        }
+                        activeCaptainLocation?.let { add(it) }
                     }
-                    activeCaptainLocation?.let { add(it) }
                 }
                 MercatorMapProjection.computeFitBoundsCamera(
                     points = fitPoints,
                     viewportWidthPx = viewportSize.width.toFloat(),
                     viewportHeightPx = viewportSize.height.toFloat(),
                     tileSizePx = tileSizePx,
-                    paddingPx = with(density) { 56.dp.toPx() }
+                    paddingPx = with(density) { 68.dp.toPx() }
                 )?.let { fitted ->
                     camera = fitted
                 }
             }
-        } else if (pickupLatLng == null || dropLatLng == null) {
+        } else if (pickupLatLng == null || (dropLatLng == null && activeCaptainLocation == null)) {
             lastFittedPairKey = ""
         }
     }
 
-    // Explicit GPS recenter trigger (zooms directly to crisp house/road level)
+    // Explicit GPS recenter trigger (or live Captain+Pickup frame when ride is active)
     LaunchedEffect(recenterSeq) {
         if (recenterSeq > 0) {
-            val target = pickupLatLng ?: BijnorGeoFence.DISTRICT_CENTER
-            val clamped = MercatorMapProjection.clampToBijnorBounds(target.latitude, target.longitude)
-            camera = CameraPosition(
-                centerLat = clamped.latitude,
-                centerLng = clamped.longitude,
-                zoom = if (pickupLatLng != null) MercatorMapProjection.DETAIL_PIN_ZOOM else MercatorMapProjection.DEFAULT_ZOOM
-            )
-            if (interactivePins) {
-                suppressNextAutoFit = true
+            hasUserPannedOrZoomed = false
+            if (!interactivePins && activeCaptainLocation != null && pickupLatLng != null) {
+                fitRouteSeq += 1
+            } else {
+                val target = pickupLatLng ?: BijnorGeoFence.DISTRICT_CENTER
+                val clamped = MercatorMapProjection.clampToBijnorBounds(target.latitude, target.longitude)
+                camera = CameraPosition(
+                    centerLat = clamped.latitude,
+                    centerLng = clamped.longitude,
+                    zoom = if (pickupLatLng != null) MercatorMapProjection.DETAIL_PIN_ZOOM else MercatorMapProjection.DEFAULT_ZOOM
+                )
+                if (interactivePins) {
+                    suppressNextAutoFit = true
+                }
             }
         }
     }
@@ -265,6 +382,7 @@ fun BijnorDistrictMapView(
             .onSizeChanged { viewportSize = it }
             .pointerInput(tileSizePx) {
                 detectTransformGestures { _, pan, zoomChange, _ ->
+                    hasUserPannedOrZoomed = true
                     val nextZoom = if (zoomChange != 1f && zoomChange > 0f) {
                         (camera.zoom + log2(zoomChange.toDouble()))
                             .coerceIn(MercatorMapProjection.MIN_ZOOM, MercatorMapProjection.MAX_ZOOM)
@@ -437,6 +555,7 @@ fun BijnorDistrictMapView(
             val effectiveRoute = when {
                 routePoints.size >= 2 -> routePoints
                 pickupLatLng != null && dropLatLng != null -> listOf(pickupLatLng, dropLatLng)
+                activeCaptainLocation != null && pickupLatLng != null -> listOf(activeCaptainLocation, pickupLatLng)
                 else -> emptyList()
             }
             if (effectiveRoute.size >= 2) {
@@ -448,29 +567,99 @@ fun BijnorDistrictMapView(
                         lineTo(p.x, p.y)
                     }
                 }
+                if (dashedRoute) {
+                    drawPath(
+                        path = routePath,
+                        color = Color(0xFF0F766E).copy(alpha = 0.85f),
+                        style = Stroke(
+                            width = 3.2.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round,
+                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 12f), 0f)
+                        )
+                    )
+                } else {
+                    drawPath(
+                        path = routePath,
+                        color = Color(0xFF1E3A8A).copy(alpha = 0.38f),
+                        style = Stroke(
+                            width = 8.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                    drawPath(
+                        path = routePath,
+                        color = Color(0xFF2563EB),
+                        style = Stroke(
+                            width = 4.5.dp.toPx(),
+                            cap = StrokeCap.Round,
+                            join = StrokeJoin.Round
+                        )
+                    )
+                }
+                if (!routeZeroMinTag.isNullOrBlank()) {
+                    val midPoint = effectiveRoute[effectiveRoute.size / 2]
+                    val midScreen = toScreen(midPoint.latitude, midPoint.longitude)
+                    drawIntoCanvas { canvas ->
+                        val textW = labelTextPaint.measureText(routeZeroMinTag)
+                        val padH = 8.dp.toPx()
+                        val padV = 4.dp.toPx()
+                        val fm = labelTextPaint.fontMetrics
+                        val textH = fm.descent - fm.ascent
+                        val rectH = textH + padV * 2f
+                        val left = midScreen.x + 8.dp.toPx()
+                        val top = midScreen.y - rectH / 2f
+                        val right = left + textW + padH * 2f
+                        val bottom = top + rectH
+                        val corner = 6.dp.toPx()
+                        val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                            color = android.graphics.Color.parseColor("#1D4ED8")
+                            style = Paint.Style.FILL
+                        }
+                        canvas.nativeCanvas.drawRoundRect(left, top, right, bottom, corner, corner, tagPaint)
+                        val baseline = top + padV - fm.ascent
+                        canvas.nativeCanvas.drawText(routeZeroMinTag, (left + right) / 2f, baseline, labelTextPaint)
+                    }
+                }
+            }
+
+            // 4b. Live Approaching Captain Route (Captain -> Pickup while Captain is arriving)
+            if (approachingRoutePoints.size >= 2) {
+                val appPath = Path().apply {
+                    val first = toScreen(approachingRoutePoints[0].latitude, approachingRoutePoints[0].longitude)
+                    moveTo(first.x, first.y)
+                    for (i in 1 until approachingRoutePoints.size) {
+                        val p = toScreen(approachingRoutePoints[i].latitude, approachingRoutePoints[i].longitude)
+                        lineTo(p.x, p.y)
+                    }
+                }
                 drawPath(
-                    path = routePath,
-                    color = Color(0xFF1E3A8A).copy(alpha = 0.38f),
+                    path = appPath,
+                    color = Color(0xFF10B981).copy(alpha = 0.28f),
                     style = Stroke(
-                        width = 8.dp.toPx(),
+                        width = 7.dp.toPx(),
                         cap = StrokeCap.Round,
                         join = StrokeJoin.Round
                     )
                 )
                 drawPath(
-                    path = routePath,
-                    color = Color(0xFF2563EB),
+                    path = appPath,
+                    color = Color(0xFF059669),
                     style = Stroke(
-                        width = 4.5.dp.toPx(),
+                        width = 3.8.dp.toPx(),
                         cap = StrokeCap.Round,
-                        join = StrokeJoin.Round
+                        join = StrokeJoin.Round,
+                        pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 10f), 0f)
                     )
                 )
             }
 
-            // 5. Online Captains Markers
+            // 5. Online Captains Markers (skipping assigned live captain so markers don't double-render)
             val capRadius = 11.dp.toPx()
             onlineCaptains.forEach { cap ->
+                val isAssignedSame = !activeCaptainId.isNullOrBlank() && cap.captainId == activeCaptainId
+                if (isAssignedSame) return@forEach
                 val pt = toScreen(cap.lat, cap.lng)
                 if (pt.x in -40f..(w + 40f) && pt.y in -40f..(h + 40f)) {
                     val accent = when (cap.vehicleType.uppercase()) {
@@ -495,63 +684,165 @@ fun BijnorDistrictMapView(
                 }
             }
 
-            // 6. Pickup Marker ("P")
+            // 6. Pickup Marker ("P" or Red Destination Teardrop Pin)
             pickupLatLng?.let { p ->
                 val pt = toScreen(p.latitude, p.longitude)
-                val r = 14.dp.toPx()
-                if (interactivePins && pinMode == PinSelectionMode.PICKUP) {
+                if (useRedDestinationPinForPickup) {
+                    val headR = 11.dp.toPx()
+                    val stemH = 14.dp.toPx()
+                    val headCenter = Offset(pt.x, pt.y - stemH)
                     drawCircle(
-                        color = Color(0xFF10B981).copy(alpha = 0.28f),
-                        radius = r + 7.dp.toPx(),
+                        color = Color.Black.copy(alpha = 0.22f),
+                        radius = 4.5.dp.toPx(),
                         center = pt
                     )
-                }
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.25f),
-                    radius = r + 1.5.dp.toPx(),
-                    center = Offset(pt.x, pt.y + 2.dp.toPx())
-                )
-                drawCircle(color = Color(0xFF10B981), radius = r, center = pt)
-                drawCircle(
-                    color = Color.White,
-                    radius = r,
-                    center = pt,
-                    style = Stroke(width = 2.8.dp.toPx())
-                )
-                drawIntoCanvas { canvas ->
-                    pinTextPaint.color = android.graphics.Color.WHITE
-                    val baseline = pt.y - (pinTextPaint.descent() + pinTextPaint.ascent()) / 2f
-                    canvas.nativeCanvas.drawText("P", pt.x, baseline, pinTextPaint)
+                    val pinPath = Path().apply {
+                        moveTo(pt.x, pt.y)
+                        lineTo(pt.x - headR * 0.72f, headCenter.y + headR * 0.45f)
+                        lineTo(pt.x + headR * 0.72f, headCenter.y + headR * 0.45f)
+                        close()
+                    }
+                    drawPath(pinPath, color = Color(0xFFDC2626))
+                    drawCircle(color = Color(0xFFDC2626), radius = headR, center = headCenter)
+                    drawCircle(color = Color(0xFF7F1D1D), radius = 4.dp.toPx(), center = headCenter)
+                } else {
+                    if (showPickupGeofenceCircle) {
+                        val zoneRadius = 74.dp.toPx()
+                        drawCircle(
+                            color = Color(0xFF10B981).copy(alpha = 0.16f),
+                            radius = zoneRadius,
+                            center = pt
+                        )
+                        drawCircle(
+                            color = Color(0xFF059669).copy(alpha = 0.45f),
+                            radius = zoneRadius,
+                            center = pt,
+                            style = Stroke(
+                                width = 1.6.dp.toPx(),
+                                pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+                            )
+                        )
+                    }
+                    val r = 14.dp.toPx()
+                    if (interactivePins && pinMode == PinSelectionMode.PICKUP) {
+                        drawCircle(
+                            color = Color(0xFF10B981).copy(alpha = 0.28f),
+                            radius = r + 7.dp.toPx(),
+                            center = pt
+                        )
+                    }
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.25f),
+                        radius = r + 1.5.dp.toPx(),
+                        center = Offset(pt.x, pt.y + 2.dp.toPx())
+                    )
+                    drawCircle(color = Color(0xFF10B981), radius = r, center = pt)
+                    drawCircle(
+                        color = Color.White,
+                        radius = r,
+                        center = pt,
+                        style = Stroke(width = 2.8.dp.toPx())
+                    )
+                    drawIntoCanvas { canvas ->
+                        pinTextPaint.color = android.graphics.Color.WHITE
+                        val baseline = pt.y - (pinTextPaint.descent() + pinTextPaint.ascent()) / 2f
+                        canvas.nativeCanvas.drawText("P", pt.x, baseline, pinTextPaint)
+                    }
+                    if (showPickupHereBadge) {
+                        val badgeLabel = "Pick up here"
+                        drawIntoCanvas { canvas ->
+                            val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.parseColor("#059669")
+                                style = Paint.Style.FILL
+                            }
+                            val textW = labelTextPaint.measureText(badgeLabel)
+                            val padH = 10.dp.toPx()
+                            val padV = 5.dp.toPx()
+                            val fm = labelTextPaint.fontMetrics
+                            val textH = fm.descent - fm.ascent
+                            val rectH = textH + padV * 2f
+                            val bottom = pt.y - r - 8.dp.toPx()
+                            val top = bottom - rectH
+                            val left = pt.x - textW / 2f - padH
+                            val right = pt.x + textW / 2f + padH
+                            val corner = rectH / 2f
+                            canvas.nativeCanvas.drawRoundRect(left, top, right, bottom, corner, corner, badgePaint)
+                            val baseline = top + padV - fm.ascent
+                            canvas.nativeCanvas.drawText(badgeLabel, pt.x, baseline, labelTextPaint)
+                        }
+                    }
                 }
             }
 
-            // 7. Drop Marker ("D")
+            // 7. Drop Marker ("D" or Red Destination Pin + Optional "Drop location" badge)
             dropLatLng?.let { d ->
                 val pt = toScreen(d.latitude, d.longitude)
-                val r = 15.dp.toPx()
-                if (interactivePins && pinMode == PinSelectionMode.DROP) {
+                if (useRedDestinationPinForDrop) {
+                    val headR = 11.dp.toPx()
+                    val stemH = 14.dp.toPx()
+                    val headCenter = Offset(pt.x, pt.y - stemH)
                     drawCircle(
-                        color = Color(0xFFF59E0B).copy(alpha = 0.30f),
-                        radius = r + 7.dp.toPx(),
+                        color = Color.Black.copy(alpha = 0.22f),
+                        radius = 4.5.dp.toPx(),
                         center = pt
                     )
-                }
-                drawCircle(
-                    color = Color.Black.copy(alpha = 0.25f),
-                    radius = r + 1.5.dp.toPx(),
-                    center = Offset(pt.x, pt.y + 2.dp.toPx())
-                )
-                drawCircle(color = Color(0xFFF59E0B), radius = r, center = pt)
-                drawCircle(
-                    color = Color.White,
-                    radius = r,
-                    center = pt,
-                    style = Stroke(width = 2.8.dp.toPx())
-                )
-                drawIntoCanvas { canvas ->
-                    pinTextPaint.color = android.graphics.Color.parseColor("#111827")
-                    val baseline = pt.y - (pinTextPaint.descent() + pinTextPaint.ascent()) / 2f
-                    canvas.nativeCanvas.drawText("D", pt.x, baseline, pinTextPaint)
+                    val pinPath = Path().apply {
+                        moveTo(pt.x, pt.y)
+                        lineTo(pt.x - headR * 0.72f, headCenter.y + headR * 0.45f)
+                        lineTo(pt.x + headR * 0.72f, headCenter.y + headR * 0.45f)
+                        close()
+                    }
+                    drawPath(pinPath, color = Color(0xFFDC2626))
+                    drawCircle(color = Color(0xFFDC2626), radius = headR, center = headCenter)
+                    drawCircle(color = Color(0xFF7F1D1D), radius = 4.dp.toPx(), center = headCenter)
+                    if (!dropBadgeLabel.isNullOrBlank()) {
+                        drawIntoCanvas { canvas ->
+                            val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                                color = android.graphics.Color.parseColor("#DC2626")
+                                style = Paint.Style.FILL
+                            }
+                            val textW = labelTextPaint.measureText(dropBadgeLabel)
+                            val padH = 10.dp.toPx()
+                            val padV = 5.dp.toPx()
+                            val fm = labelTextPaint.fontMetrics
+                            val textH = fm.descent - fm.ascent
+                            val rectH = textH + padV * 2f
+                            val bottom = headCenter.y - headR - 8.dp.toPx()
+                            val top = bottom - rectH
+                            val left = pt.x - textW / 2f - padH
+                            val right = pt.x + textW / 2f + padH
+                            val corner = rectH / 2f
+                            canvas.nativeCanvas.drawRoundRect(left, top, right, bottom, corner, corner, badgePaint)
+                            val baseline = top + padV - fm.ascent
+                            canvas.nativeCanvas.drawText(dropBadgeLabel, pt.x, baseline, labelTextPaint)
+                        }
+                    }
+                } else {
+                    val r = 15.dp.toPx()
+                    if (interactivePins && pinMode == PinSelectionMode.DROP) {
+                        drawCircle(
+                            color = Color(0xFFF59E0B).copy(alpha = 0.30f),
+                            radius = r + 7.dp.toPx(),
+                            center = pt
+                        )
+                    }
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.25f),
+                        radius = r + 1.5.dp.toPx(),
+                        center = Offset(pt.x, pt.y + 2.dp.toPx())
+                    )
+                    drawCircle(color = Color(0xFFF59E0B), radius = r, center = pt)
+                    drawCircle(
+                        color = Color.White,
+                        radius = r,
+                        center = pt,
+                        style = Stroke(width = 2.8.dp.toPx())
+                    )
+                    drawIntoCanvas { canvas ->
+                        pinTextPaint.color = android.graphics.Color.parseColor("#111827")
+                        val baseline = pt.y - (pinTextPaint.descent() + pinTextPaint.ascent()) / 2f
+                        canvas.nativeCanvas.drawText("D", pt.x, baseline, pinTextPaint)
+                    }
                 }
             }
 
@@ -614,78 +905,175 @@ fun BijnorDistrictMapView(
                 }
             }
 
-            // 8. Active Assigned Captain Live GPS Marker
-            activeCaptainLocation?.let { c ->
+            // 8. Active Assigned Captain Live GPS Marker (smoothly animated + directional + pulsing radar)
+            animatedCaptainPoint?.let { c ->
                 val pt = toScreen(c.latitude, c.longitude)
-                val r = 15.dp.toPx()
-                val accent = when (activeCaptainVehicleType?.uppercase()) {
-                    "BIKE" -> Color(0xFFF59E0B)
-                    "E_RICKSHAW" -> Color(0xFF10B981)
-                    "AUTO" -> Color(0xFFFBBF24)
-                    else -> Color(0xFF38BDF8)
-                }
-                drawCircle(color = Color(0xFF10B981).copy(alpha = 0.28f), radius = r + 8.dp.toPx(), center = pt)
-                drawCircle(color = Color(0xFF059669), radius = r, center = pt)
-                drawCircle(
-                    color = accent,
-                    radius = r,
-                    center = pt,
-                    style = Stroke(width = 2.8.dp.toPx())
-                )
-                drawCircle(color = Color.White, radius = 5.dp.toPx(), center = pt)
+                val effectiveBearing = activeCaptainBearingDeg
+                    ?: liveMovementBearing
+                    ?: pickupLatLng?.let { p ->
+                        BijnorGeoFence.calculateBearingDegrees(c.latitude, c.longitude, p.latitude, p.longitude)
+                    }
+                if (activeCaptainBearingDeg != null && activeCaptainLabel.isBlank()) {
+                    // Captain's own navigation arrow view
+                    val r = 17.dp.toPx()
+                    drawCircle(
+                        color = Color(0xFF2563EB).copy(alpha = 0.18f),
+                        radius = r + 8.dp.toPx(),
+                        center = pt
+                    )
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.22f),
+                        radius = r + 1.5.dp.toPx(),
+                        center = Offset(pt.x, pt.y + 2.dp.toPx())
+                    )
+                    drawCircle(color = Color.White, radius = r, center = pt)
+                    val rad = Math.toRadians(activeCaptainBearingDeg)
+                    val tipLen = 10.dp.toPx()
+                    val tailLen = 7.dp.toPx()
+                    val wingLen = 7.dp.toPx()
+                    val sinA = kotlin.math.sin(rad).toFloat()
+                    val cosA = kotlin.math.cos(rad).toFloat()
+                    val tip = Offset(pt.x + tipLen * sinA, pt.y - tipLen * cosA)
+                    val leftWing = Offset(
+                        pt.x - tailLen * sinA - wingLen * cosA,
+                        pt.y + tailLen * cosA - wingLen * sinA
+                    )
+                    val rightWing = Offset(
+                        pt.x - tailLen * sinA + wingLen * cosA,
+                        pt.y + tailLen * cosA + wingLen * sinA
+                    )
+                    val notch = Offset(
+                        pt.x - (tailLen * 0.45f) * sinA,
+                        pt.y + (tailLen * 0.45f) * cosA
+                    )
+                    val arrowPath = Path().apply {
+                        moveTo(tip.x, tip.y)
+                        lineTo(rightWing.x, rightWing.y)
+                        lineTo(notch.x, notch.y)
+                        lineTo(leftWing.x, leftWing.y)
+                        close()
+                    }
+                    drawPath(arrowPath, color = Color(0xFF1D4ED8))
+                } else {
+                    // User's live tracking view: pulsing radar + directional vehicle badge + LIVE pill
+                    val r = 16.dp.toPx()
+                    val accent = when (activeCaptainVehicleType?.uppercase()) {
+                        "BIKE" -> Color(0xFFF59E0B)
+                        "E_RICKSHAW" -> Color(0xFF10B981)
+                        "AUTO" -> Color(0xFFFBBF24)
+                        else -> Color(0xFF38BDF8)
+                    }
+                    val pulseR = r + 4.dp.toPx() + 14.dp.toPx() * radarPulse
+                    val pulseAlpha = 0.36f * (1f - radarPulse)
+                    drawCircle(
+                        color = Color(0xFF10B981).copy(alpha = pulseAlpha),
+                        radius = pulseR,
+                        center = pt
+                    )
+                    drawCircle(
+                        color = Color.Black.copy(alpha = 0.28f),
+                        radius = r + 1.8.dp.toPx(),
+                        center = Offset(pt.x, pt.y + 2.dp.toPx())
+                    )
+                    drawCircle(color = Color(0xFF0F172A), radius = r, center = pt)
+                    drawCircle(
+                        color = accent,
+                        radius = r,
+                        center = pt,
+                        style = Stroke(width = 2.8.dp.toPx())
+                    )
+                    if (effectiveBearing != null) {
+                        val rad = Math.toRadians(effectiveBearing)
+                        val tipLen = 8.5.dp.toPx()
+                        val tailLen = 5.5.dp.toPx()
+                        val wingLen = 5.5.dp.toPx()
+                        val sinA = kotlin.math.sin(rad).toFloat()
+                        val cosA = kotlin.math.cos(rad).toFloat()
+                        val tip = Offset(pt.x + tipLen * sinA, pt.y - tipLen * cosA)
+                        val leftWing = Offset(
+                            pt.x - tailLen * sinA - wingLen * cosA,
+                            pt.y + tailLen * cosA - wingLen * sinA
+                        )
+                        val rightWing = Offset(
+                            pt.x - tailLen * sinA + wingLen * cosA,
+                            pt.y + tailLen * cosA + wingLen * sinA
+                        )
+                        val notch = Offset(
+                            pt.x - (tailLen * 0.4f) * sinA,
+                            pt.y + (tailLen * 0.4f) * cosA
+                        )
+                        val arrowPath = Path().apply {
+                            moveTo(tip.x, tip.y)
+                            lineTo(rightWing.x, rightWing.y)
+                            lineTo(notch.x, notch.y)
+                            lineTo(leftWing.x, leftWing.y)
+                            close()
+                        }
+                        drawPath(arrowPath, color = accent)
+                    } else {
+                        drawCircle(color = Color.White, radius = 5.dp.toPx(), center = pt)
+                    }
 
-                val badgeText = activeCaptainLabel.ifBlank { "LIVE" }
-                drawIntoCanvas { canvas ->
-                    val textW = labelTextPaint.measureText(badgeText)
-                    val padH = 6.dp.toPx()
-                    val padV = 3.dp.toPx()
-                    val rectTop = pt.y + r + 4.dp.toPx()
-                    val fm = labelTextPaint.fontMetrics
-                    val textH = fm.descent - fm.ascent
-                    val rectH = textH + padV * 2f
-                    val left = pt.x - textW / 2f - padH
-                    val right = pt.x + textW / 2f + padH
-                    val bottom = rectTop + rectH
-                    val corner = 8.dp.toPx()
-                    canvas.nativeCanvas.drawRoundRect(left, rectTop, right, bottom, corner, corner, labelBgPaint)
-                    canvas.nativeCanvas.drawRoundRect(left, rectTop, right, bottom, corner, corner, labelBorderPaint)
-                    val baseline = rectTop + padV - fm.ascent
-                    canvas.nativeCanvas.drawText(badgeText, pt.x, baseline, labelTextPaint)
+                    val badgeText = if (activeCaptainLabel.isNotBlank()) {
+                        "$activeCaptainLabel • LIVE"
+                    } else {
+                        "LIVE"
+                    }
+                    drawIntoCanvas { canvas ->
+                        val textW = labelTextPaint.measureText(badgeText)
+                        val padH = 7.dp.toPx()
+                        val padV = 3.5.dp.toPx()
+                        val rectTop = pt.y + r + 5.dp.toPx()
+                        val fm = labelTextPaint.fontMetrics
+                        val textH = fm.descent - fm.ascent
+                        val rectH = textH + padV * 2f
+                        val left = pt.x - textW / 2f - padH
+                        val right = pt.x + textW / 2f + padH
+                        val bottom = rectTop + rectH
+                        val corner = 8.dp.toPx()
+                        canvas.nativeCanvas.drawRoundRect(left, rectTop, right, bottom, corner, corner, labelBgPaint)
+                        canvas.nativeCanvas.drawRoundRect(left, rectTop, right, bottom, corner, corner, labelBorderPaint)
+                        val baseline = rectTop + padV - fm.ascent
+                        canvas.nativeCanvas.drawText(badgeText, pt.x, baseline, labelTextPaint)
+                    }
                 }
             }
             }
         }
 
         // Top-left Bijnor Boundary Pill
-        Surface(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(top = 14.dp + controlsTopPadding, start = 14.dp, end = 14.dp),
-            shape = CircleShape,
-            color = CharcoalSurface.copy(alpha = 0.94f),
-            border = BorderStroke(1.dp, GlassBorder),
-            shadowElevation = 6.dp
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically
+        if (showDistrictBanner) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .padding(top = 14.dp + controlsTopPadding, start = 14.dp, end = 14.dp),
+                shape = CircleShape,
+                color = CharcoalSurface.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, GlassBorder),
+                shadowElevation = 6.dp
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(8.dp)
-                        .background(SawariEmerald, CircleShape)
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    text = "Bijnor District Geo-Fence",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = TextPrimary,
-                    fontWeight = FontWeight.SemiBold
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(8.dp)
+                            .background(SawariEmerald, CircleShape)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "Bijnor District Geo-Fence",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
             }
         }
 
         // Right-side Map Controls (Satellite/Street Toggle + GPS + Zoom)
+        if (showDefaultMapControls) {
         Column(
             modifier = Modifier
                 .align(Alignment.TopEnd)
@@ -797,21 +1185,24 @@ fun BijnorDistrictMapView(
                 }
             }
         }
+        }
 
         // Bottom-end compact tile attribution
-        Surface(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .padding(end = 8.dp, bottom = 6.dp),
-            shape = RoundedCornerShape(8.dp),
-            color = CharcoalSurface.copy(alpha = 0.82f)
-        ) {
-            Text(
-                text = if (isSatellite) "HD Hybrid Map" else "HD Street Map",
-                style = MaterialTheme.typography.labelSmall,
-                color = TextSecondary,
-                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-            )
+        if (showTileAttribution) {
+            Surface(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(end = 8.dp, bottom = 6.dp),
+                shape = RoundedCornerShape(8.dp),
+                color = CharcoalSurface.copy(alpha = 0.82f)
+            ) {
+                Text(
+                    text = if (isSatellite) "HD Hybrid Map" else "HD Street Map",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = TextSecondary,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                )
+            }
         }
 
         if (interactivePins && pinMode != PinSelectionMode.NONE) {

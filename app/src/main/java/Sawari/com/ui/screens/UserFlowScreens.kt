@@ -123,6 +123,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import Sawari.com.geo.BijnorGeoFence
+import Sawari.com.geo.BijnorRoutingService
 import Sawari.com.ui.i18n.localizedName
 import Sawari.com.geo.GeoPoint
 import Sawari.com.geo.OsrmRouteResult
@@ -166,7 +167,6 @@ import Sawari.com.ui.components.UserNotificationSidebarOverlay
 import androidx.compose.material.icons.rounded.Shield
 import Sawari.com.safety.SAFETY_ALERT_SOS
 import Sawari.com.safety.SAFETY_TRIGGER_PASSENGER
-import Sawari.com.ui.components.ActiveRideSafetyRadarMonitor
 import Sawari.com.ui.components.SafetyShieldSosMenuDialog
 import Sawari.com.ui.components.SosEmergencyDialog
 import Sawari.com.ui.theme.CharcoalSurface
@@ -852,6 +852,7 @@ fun UserHomeScreen(
     onDeleteFavorite: (String) -> Unit = {},
     onSelectFavorite: (Sawari.com.model.FavoriteLocation) -> Unit = {},
     useWallet: Boolean = false,
+    bookingExtraTipInr: Long = 0L,
     activeRideMessages: List<RideChatMessage>,
     unreadSupportCount: Int = 0,
     isBusy: Boolean,
@@ -868,6 +869,8 @@ fun UserHomeScreen(
     onApplyPromoCode: (String, Long?) -> Unit,
     onClearPromo: () -> Unit,
     onToggleUseWallet: (Boolean) -> Unit = {},
+    onExtraTipChange: (Long) -> Unit = {},
+    onUpdateSearchingExtraTip: (String, Long) -> Unit = { _, _ -> },
     onOpenWallet: () -> Unit = {},
     onOpenReferral: () -> Unit = {},
     onWelcomeBonusExpired: () -> Unit = {},
@@ -880,7 +883,6 @@ fun UserHomeScreen(
     onSetGpsLocation: (Double, Double) -> Unit,
     onOpenSupport: (SawariRide?) -> Unit = {},
     onTriggerSafetyAlert: (SawariRide, String, String, Double, Double) -> Unit = { _, _, _, _, _ -> },
-    onLogSafetyCheckSafe: (SawariRide, String, String, Double, Double) -> Unit = { _, _, _, _, _ -> },
     activeTab: UserMainTab = UserMainTab.HOME,
     onSelectTab: (UserMainTab) -> Unit = {},
     walletTransactions: List<UserWalletTransaction> = emptyList(),
@@ -1611,12 +1613,14 @@ fun UserHomeScreen(
                                 selectedPromo = selectedPromo,
                                 promoCodeInput = promoCodeInput,
                                 useWallet = useWallet,
+                                selectedExtraTipInr = bookingExtraTipInr,
                                 isBusy = isBusy,
                                 onPromoCodeInputChange = { promoCodeInput = it },
                                 onSelectPromo = onSelectPromo,
                                 onApplyPromoCode = onApplyPromoCode,
                                 onClearPromo = onClearPromo,
                                 onToggleUseWallet = onToggleUseWallet,
+                                onExtraTipChange = onExtraTipChange,
                                 onConfirmBookRide = onBookRide,
                                 onBack = { showRidePaymentPage = false },
                                 modifier = Modifier.fillMaxSize()
@@ -1634,6 +1638,92 @@ fun UserHomeScreen(
                         onlineCaptains.firstOrNull { it.captainId == activeRide.captainUid }
                     } else null
                 }
+                val resolvedCaptainLocationPair = remember(liveAssignedCaptain, activeRide) {
+                    val fromOnline = liveAssignedCaptain
+                        ?.takeIf { BijnorGeoFence.isInsideBijnorBounds(it.lat, it.lng) }
+                    val fromRide = activeRide
+                        ?.takeIf { it.hasValidCaptainLocation }
+                    when {
+                        fromOnline != null && fromRide != null -> {
+                            if (fromRide.captainLocationUpdatedAt > fromOnline.updatedAt) {
+                                GeoPoint(fromRide.captainLat, fromRide.captainLng) to
+                                    (fromRide.captainBearingDeg ?: fromOnline.bearingDeg)
+                            } else {
+                                GeoPoint(fromOnline.lat, fromOnline.lng) to
+                                    (fromOnline.bearingDeg ?: fromRide.captainBearingDeg)
+                            }
+                        }
+                        fromOnline != null -> GeoPoint(fromOnline.lat, fromOnline.lng) to fromOnline.bearingDeg
+                        fromRide != null -> GeoPoint(fromRide.captainLat, fromRide.captainLng) to fromRide.captainBearingDeg
+                        else -> null to null
+                    }
+                }
+                val resolvedCaptainPoint = resolvedCaptainLocationPair.first
+                val resolvedCaptainBearing = resolvedCaptainLocationPair.second
+
+                val userTrackingRoutingService = remember { BijnorRoutingService() }
+                var captainApproachRoute by remember(activeRide?.id) { mutableStateOf<OsrmRouteResult?>(null) }
+                val capRouteBucketLat = resolvedCaptainPoint?.let { kotlin.math.round(it.latitude * 1800.0).toLong() } ?: 0L
+                val capRouteBucketLng = resolvedCaptainPoint?.let { kotlin.math.round(it.longitude * 1800.0).toLong() } ?: 0L
+
+                LaunchedEffect(
+                    activeRide?.id,
+                    activeRide?.status,
+                    activeRide?.arrivedAtPickupAt,
+                    capRouteBucketLat,
+                    capRouteBucketLng
+                ) {
+                    val ride = activeRide
+                    val capPt = resolvedCaptainPoint
+                    if (ride != null &&
+                        capPt != null &&
+                        ride.status == RideStatus.ACCEPTED.wireValue &&
+                        ride.arrivedAtPickupAt <= 0L
+                    ) {
+                        captainApproachRoute = userTrackingRoutingService.fetchRoute(
+                            pickupLat = capPt.latitude,
+                            pickupLng = capPt.longitude,
+                            dropLat = ride.pickupLat,
+                            dropLng = ride.pickupLng
+                        )
+                    } else if (ride != null &&
+                        capPt != null &&
+                        ride.status == RideStatus.ONGOING.wireValue
+                    ) {
+                        captainApproachRoute = userTrackingRoutingService.fetchRoute(
+                            pickupLat = capPt.latitude,
+                            pickupLng = capPt.longitude,
+                            dropLat = ride.dropLat,
+                            dropLng = ride.dropLng
+                        )
+                    } else {
+                        captainApproachRoute = null
+                    }
+                }
+
+                val isCaptainApproaching = activeRide != null &&
+                    activeRide.status == RideStatus.ACCEPTED.wireValue &&
+                    activeRide.arrivedAtPickupAt <= 0L
+                val approachingPolyline = remember(activeRide, resolvedCaptainPoint, captainApproachRoute) {
+                    val ride = activeRide
+                    val capPt = resolvedCaptainPoint
+                    if (ride != null && capPt != null && ride.status == RideStatus.ACCEPTED.wireValue && ride.arrivedAtPickupAt <= 0L) {
+                        captainApproachRoute?.points?.takeIf { it.size >= 2 }
+                            ?: listOf(capPt, GeoPoint(ride.pickupLat, ride.pickupLng))
+                    } else {
+                        emptyList()
+                    }
+                }
+                val liveMapRoutePoints = remember(activeRide, activeDispatch, activeRideRoutePoints, bookingRoute, captainApproachRoute, resolvedCaptainPoint) {
+                    when {
+                        activeRide != null && activeRide.status == RideStatus.ONGOING.wireValue && resolvedCaptainPoint != null ->
+                            captainApproachRoute?.points?.takeIf { it.size >= 2 }
+                                ?: listOf(resolvedCaptainPoint, GeoPoint(activeRide.dropLat, activeRide.dropLng))
+                        activeRide != null || activeDispatch != null -> activeRideRoutePoints
+                        else -> bookingRoute?.points.orEmpty()
+                    }
+                }
+
                 BijnorDistrictMapView(
                     pickupLatLng = activeRide?.let { GeoPoint(it.pickupLat, it.pickupLng) }
                         ?: activeDispatch?.let { GeoPoint(it.pickupLat, it.pickupLng) }
@@ -1641,23 +1731,96 @@ fun UserHomeScreen(
                     dropLatLng = activeRide?.let { GeoPoint(it.dropLat, it.dropLng) }
                         ?: activeDispatch?.let { GeoPoint(it.dropLat, it.dropLng) }
                         ?: dropLocation?.let { GeoPoint(it.lat, it.lng) },
-                    routePoints = if (activeRide != null || activeDispatch != null) activeRideRoutePoints else bookingRoute?.points.orEmpty(),
+                    routePoints = liveMapRoutePoints,
                     onlineCaptains = onlineCaptains,
                     isSatellite = isSatellite,
                     pinMode = pinMode,
                     interactivePins = activeRide == null && activeDispatch == null,
                     onToggleSatellite = onToggleSatellite,
                     onPinMoved = onMapPinMoved,
-                    onRequestGpsCenter = ::requestGpsOrCenter,
+                    onRequestGpsCenter = {
+                        if (activeRide == null && activeDispatch == null) {
+                            requestGpsOrCenter()
+                        }
+                    },
                     controlsTopPadding = 6.dp,
-                    activeCaptainLocation = liveAssignedCaptain?.let { GeoPoint(it.lat, it.lng) },
+                    activeCaptainId = activeRide?.captainUid?.takeIf { it.isNotBlank() },
+                    activeCaptainLocation = resolvedCaptainPoint,
                     activeCaptainVehicleType = liveAssignedCaptain?.vehicleType ?: activeRide?.vehicleType,
                     activeCaptainLabel = activeRide?.captainName?.take(12).orEmpty(),
+                    activeCaptainBearingDeg = resolvedCaptainBearing,
+                    approachingRoutePoints = approachingPolyline,
                     cameraFocusTarget = if (activeRide == null && activeDispatch == null) mapFocusEvent?.target else null,
                     cameraFocusZoom = mapFocusEvent?.zoom ?: Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM,
                     cameraFocusSeq = if (activeRide == null && activeDispatch == null) (mapFocusEvent?.seq ?: 0) else 0,
                     modifier = Modifier.fillMaxSize()
                 )
+
+                // Live Arriving / On-Trip Captain Distance & ETA HUD Pill on Map
+                if (activeRide != null && activeRide.isRideInProgress() && resolvedCaptainPoint != null) {
+                    val isHindi = userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
+                    val capVehicle = VehicleType.fromRaw(liveAssignedCaptain?.vehicleType ?: activeRide.vehicleType)
+                    val targetLat = if (isCaptainApproaching) activeRide.pickupLat else activeRide.dropLat
+                    val targetLng = if (isCaptainApproaching) activeRide.pickupLng else activeRide.dropLng
+                    val distKm = captainApproachRoute?.distanceKm
+                        ?: BijnorGeoFence.calculateRoadDistanceKm(
+                            resolvedCaptainPoint.latitude,
+                            resolvedCaptainPoint.longitude,
+                            targetLat,
+                            targetLng
+                        )
+                    val straightMeters = BijnorGeoFence.calculateStraightDistanceMeters(
+                        resolvedCaptainPoint.latitude,
+                        resolvedCaptainPoint.longitude,
+                        targetLat,
+                        targetLng
+                    )
+                    val etaMin = captainApproachRoute?.durationMinutes
+                        ?: BijnorGeoFence.calculateEtaMinutes(capVehicle, distKm)
+                    val hudText = when {
+                        activeRide.status == RideStatus.REACHED_DROP.wireValue ->
+                            if (isHindi) "ड्रॉप लोकेशन पर पहुँच गए" else "Reached drop location"
+                        activeRide.status == RideStatus.ONGOING.wireValue ->
+                            if (isHindi) "ड्रॉप की ओर • $etaMin मि ($distKm किमी)" else "To drop • $etaMin min ($distKm km)"
+                        activeRide.arrivedAtPickupAt > 0L ->
+                            if (isHindi) "कैप्टन पिकअप पर आ गए" else "Captain at pickup"
+                        straightMeters <= 120.0 ->
+                            if (isHindi) "कैप्टन पास पहुँच गए हैं" else "Captain arriving now"
+                        else ->
+                            if (isHindi) "कैप्टन आ रहे हैं • $etaMin मि ($distKm किमी)" else "Captain arriving • $etaMin min ($distKm km)"
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = CharcoalSurface.copy(alpha = 0.95f),
+                        border = BorderStroke(1.2.dp, SawariEmerald.copy(alpha = 0.7f)),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(start = 12.dp, end = 148.dp, bottom = 12.dp)
+                            .testTag("user_live_captain_map_hud")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(9.dp)
+                                    .clip(CircleShape)
+                                    .background(SawariEmerald)
+                            )
+                            Text(
+                                text = hudText,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SawariEmeraldBright,
+                                fontWeight = FontWeight.ExtraBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
 
                 // Interactive Pin-Placement Hint Chip in Full Map Mode
                 if (isFullMapMode && activeRide == null && activeDispatch == null) {
@@ -2241,6 +2404,20 @@ fun UserHomeScreen(
                         }
                     } else if (activeRide != null) {
                         val liveCap = onlineCaptains.firstOrNull { it.captainId == activeRide.captainUid }
+                        val resolvedSheetCapLat = when {
+                            liveCap != null && activeRide.hasValidCaptainLocation ->
+                                if (activeRide.captainLocationUpdatedAt > liveCap.updatedAt) activeRide.captainLat else liveCap.lat
+                            liveCap != null -> liveCap.lat
+                            activeRide.hasValidCaptainLocation -> activeRide.captainLat
+                            else -> activeRide.pickupLat
+                        }
+                        val resolvedSheetCapLng = when {
+                            liveCap != null && activeRide.hasValidCaptainLocation ->
+                                if (activeRide.captainLocationUpdatedAt > liveCap.updatedAt) activeRide.captainLng else liveCap.lng
+                            liveCap != null -> liveCap.lng
+                            activeRide.hasValidCaptainLocation -> activeRide.captainLng
+                            else -> activeRide.pickupLng
+                        }
                         ActiveUserRideSheet(
                             ride = activeRide,
                             fareSettings = fareSettings,
@@ -2248,8 +2425,8 @@ fun UserHomeScreen(
                             isBusy = isBusy,
                             liveTripShareEnabled = featureConfig.liveTripShareEnabled,
                             rideReceiptsEnabled = featureConfig.rideReceiptsEnabled,
-                            liveCaptainLat = liveCap?.lat ?: activeRide.pickupLat,
-                            liveCaptainLng = liveCap?.lng ?: activeRide.pickupLng,
+                            liveCaptainLat = resolvedSheetCapLat,
+                            liveCaptainLng = resolvedSheetCapLng,
                             onShowMessage = onShowMessage,
                             onCancelRideClick = { showCancelDialog = true },
                             onChatClick = { showChatDialog = true },
@@ -2263,6 +2440,9 @@ fun UserHomeScreen(
                         SearchingDispatchSheet(
                             dispatch = activeDispatch,
                             isBusy = isBusy,
+                            onUpdateExtraTip = { newTip ->
+                                onUpdateSearchingExtraTip(activeDispatch.id, newTip)
+                            },
                             onCancel = { onCancelDispatch(activeDispatch.id) }
                         )
                     }
@@ -2550,18 +2730,23 @@ fun UserHomeScreen(
 
     val activeAssignedCaptainLoc = remember(activeRide, onlineCaptains) {
         if (activeRide != null && activeRide.captainUid.isNotBlank()) {
-            onlineCaptains.firstOrNull { it.captainId == activeRide.captainUid }?.let { GeoPoint(it.lat, it.lng) }
+            val fromOnline = onlineCaptains.firstOrNull { it.captainId == activeRide.captainUid }
+                ?.takeIf { BijnorGeoFence.isInsideBijnorBounds(it.lat, it.lng) }
+            val fromRide = activeRide.takeIf { it.hasValidCaptainLocation }
+            when {
+                fromOnline != null && fromRide != null -> {
+                    if (fromRide.captainLocationUpdatedAt > fromOnline.updatedAt) {
+                        GeoPoint(fromRide.captainLat, fromRide.captainLng)
+                    } else {
+                        GeoPoint(fromOnline.lat, fromOnline.lng)
+                    }
+                }
+                fromOnline != null -> GeoPoint(fromOnline.lat, fromOnline.lng)
+                fromRide != null -> GeoPoint(fromRide.captainLat, fromRide.captainLng)
+                else -> null
+            }
         } else null
     }
-
-    ActiveRideSafetyRadarMonitor(
-        activeRide = activeRide,
-        isCaptain = false,
-        liveVehicleLocation = activeAssignedCaptainLoc,
-        plannedRoutePoints = activeRideRoutePoints,
-        onEscalateAlert = onTriggerSafetyAlert,
-        onLogSafe = onLogSafetyCheckSafe
-    )
 
     if (showSosDialog) {
         val sosLat = activeAssignedCaptainLoc?.latitude ?: activeRide?.pickupLat ?: activeDispatch?.pickupLat ?: pickupLocation.lat
@@ -2616,6 +2801,7 @@ fun UserHomeScreen(
 private fun SearchingDispatchSheet(
     dispatch: DispatchRequest,
     isBusy: Boolean,
+    onUpdateExtraTip: (Long) -> Unit = {},
     onCancel: () -> Unit
 ) {
     val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
@@ -2635,14 +2821,110 @@ private fun SearchingDispatchSheet(
             color = TextSecondary
         )
         Text(
-            text = if (dispatch.discountInr > 0L) {
-                "${dispatch.distanceKm} km • ₹${dispatch.totalRideFareInr} • ${dispatch.promoCode}: -₹${dispatch.discountInr} • ${strings.totalPayableLabel}: ₹${dispatch.fareInr}"
-            } else {
-                "${dispatch.distanceKm} km • ${strings.totalPayableLabel}: ₹${dispatch.fareInr}"
+            text = buildString {
+                append("${dispatch.distanceKm} km")
+                if (dispatch.discountInr > 0L) {
+                    append(" • ₹${dispatch.totalRideFareInr} • ${dispatch.promoCode}: -₹${dispatch.discountInr}")
+                }
+                if (dispatch.extraTipInr > 0L) {
+                    append(" • Extra +₹${dispatch.extraTipInr}")
+                }
+                append(" • ${strings.totalPayableLabel}: ₹${dispatch.fareInr}")
             },
             style = MaterialTheme.typography.titleSmall,
             color = TextPrimary
         )
+
+        // Live "Add Extra Money" priority boost while searching for Captains
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = ElevatedCard,
+            border = BorderStroke(
+                1.dp,
+                if (dispatch.extraTipInr > 0L) SawariEmerald else GlassBorder
+            ),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("searching_extra_money_card")
+        ) {
+            Column(
+                modifier = Modifier.padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Add Extra Money for Faster Pickup",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        Text(
+                            text = if (dispatch.extraTipInr > 0L) {
+                                "Boost active: Captains see +₹${dispatch.extraTipInr} Extra"
+                            } else {
+                                "Tap to add extra money so Captains accept faster"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (dispatch.extraTipInr > 0L) SawariEmeraldBright else TextSecondary
+                        )
+                    }
+                    if (dispatch.extraTipInr > 0L) {
+                        Surface(
+                            onClick = { if (!isBusy) onUpdateExtraTip(0L) },
+                            shape = RoundedCornerShape(8.dp),
+                            color = SawariCoral.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("searching_extra_reset_button")
+                        ) {
+                            Text(
+                                text = "Clear ₹${dispatch.extraTipInr}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariCoral,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
+                            )
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    listOf(10L, 20L, 30L, 50L).forEach { increment ->
+                        val nextAmount = Sawari.com.model.clampPassengerTipInr(dispatch.extraTipInr + increment)
+                        val canIncrease = !isBusy && dispatch.extraTipInr < Sawari.com.model.MAX_PASSENGER_TIP_INR
+                        Surface(
+                            onClick = { onUpdateExtraTip(nextAmount) },
+                            enabled = canIncrease,
+                            shape = RoundedCornerShape(10.dp),
+                            color = CharcoalSurface,
+                            border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.65f)),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("searching_add_extra_$increment")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "+₹$increment",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = SawariEmeraldBright,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
         if (dispatch.walletPaidAmount > 0L) {
             Surface(
                 shape = RoundedCornerShape(12.dp),
@@ -3057,6 +3339,24 @@ private fun ActiveUserRideSheet(
                 }
 
                 if (cashDue > 0L) {
+                    if (ride.onlinePaymentRequestedAt > 0L) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = SawariEmerald.copy(alpha = 0.14f),
+                            border = BorderStroke(1.dp, SawariEmerald),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = "Captain is waiting for Online Payment — tap below to pay via Razorpay",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = SawariEmeraldBright,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                            )
+                        }
+                    }
+
                     Button(
                         onClick = { onPayOnlineWithRazorpay(cashDue) },
                         enabled = !isBusy,

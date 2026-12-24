@@ -582,8 +582,8 @@ data class ScheduledRideBooking(
 
     val paymentMethodDisplayLabel: String
         get() = when {
-            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Sawari QR)"
             onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) -> "Online (Razorpay)"
+            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Payment Gateway)"
             isPaidOnline -> "Online Paid"
             else -> "Cash"
         }
@@ -657,8 +657,8 @@ data class ParcelDeliveryOrder(
 
     val paymentMethodDisplayLabel: String
         get() = when {
-            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Sawari QR)"
             onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) -> "Online (Razorpay)"
+            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Payment Gateway)"
             isPaidOnline -> "Online Paid"
             else -> "Cash"
         }
@@ -812,7 +812,7 @@ fun calculateServiceOrderSettlement(
     fareInr: Long,
     isOnlinePayment: Boolean,
     operationsSettings: OperationsSettings = OperationsSettings(),
-    paymentGateway: String = if (isOnlinePayment) "SAWARI_QR" else "",
+    paymentGateway: String = if (isOnlinePayment) "RAZORPAY" else "",
     fallbackCashPlatformFeeInr: Long = operationsSettings.effectivePlatformFeeInr
 ): ServiceOrderSettlementBreakdown {
     val safeFare = fareInr.coerceAtLeast(0L)
@@ -826,7 +826,7 @@ fun calculateServiceOrderSettlement(
             totalFareInr = safeFare,
             isOnlinePayment = true,
             paymentMethodWire = "ONLINE_GATEWAY",
-            paymentGateway = paymentGateway.ifBlank { "SAWARI_QR" },
+            paymentGateway = paymentGateway.ifBlank { "RAZORPAY" },
             sawariDeductionInr = sawariCut,
             captainNetEarningInr = captainCredit,
             captainWalletDeltaInr = captainCredit,
@@ -1016,8 +1016,8 @@ data class RentalOutstationBooking(
 
     val paymentMethodDisplayLabel: String
         get() = when {
-            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Sawari QR)"
             onlinePaymentGateway.equals("RAZORPAY", ignoreCase = true) -> "Online (Razorpay)"
+            onlinePaymentGateway.equals("SAWARI_QR", ignoreCase = true) -> "Online (Payment Gateway)"
             isPaidOnline -> "Online Paid"
             else -> "Cash"
         }

@@ -492,6 +492,7 @@ private fun SawariUserRoleHost(
     val userFavorites by viewModel.userFavorites.collectAsStateWithLifecycle()
     val userReferrals by viewModel.userReferrals.collectAsStateWithLifecycle()
     val useWalletForBooking by viewModel.useWalletForBooking.collectAsStateWithLifecycle()
+    val bookingExtraTipInr by viewModel.bookingExtraTipInr.collectAsStateWithLifecycle()
     val activeUserRideMessages by viewModel.activeUserRideMessages.collectAsStateWithLifecycle()
     val userComplaints by viewModel.userComplaints.collectAsStateWithLifecycle()
     val activeSupportTicketId by viewModel.activeSupportTicketId.collectAsStateWithLifecycle()
@@ -661,6 +662,7 @@ private fun SawariUserRoleHost(
                         onDeleteFavorite = viewModel::deleteUserFavoriteLocation,
                         onSelectFavorite = viewModel::selectFavoriteLocation,
                         useWallet = useWalletForBooking,
+                        bookingExtraTipInr = bookingExtraTipInr,
                         activeRideMessages = activeUserRideMessages,
                         unreadSupportCount = userUnreadSupport,
                         isBusy = isBusy,
@@ -677,6 +679,10 @@ private fun SawariUserRoleHost(
                         onApplyPromoCode = viewModel::applyUserPromoCode,
                         onClearPromo = viewModel::clearSelectedPromo,
                         onToggleUseWallet = viewModel::setUseWalletForBooking,
+                        onExtraTipChange = viewModel::setBookingExtraTipInr,
+                        onUpdateSearchingExtraTip = { reqId, extraTip ->
+                            viewModel.updateSearchingDispatchExtraTip(reqId, user.userId, extraTip)
+                        },
                         onOpenWallet = viewModel::openUserWallet,
                         onOpenReferral = viewModel::openUserReferral,
                         onWelcomeBonusExpired = { viewModel.checkAndExpireWelcomeBonus(user.userId) },
@@ -707,7 +713,6 @@ private fun SawariUserRoleHost(
                         onSetGpsLocation = { lat, lng -> viewModel.setCurrentGpsLocation(lat, lng) },
                         onOpenSupport = { ride -> viewModel.openUserSupport(ride) },
                         onTriggerSafetyAlert = viewModel::triggerSafetyRadarAlert,
-                        onLogSafetyCheckSafe = viewModel::logSafetyRadarCheckSafe,
                         activeTab = activeUserTab,
                         onSelectTab = viewModel::selectUserTab,
                         walletTransactions = userWalletTransactions,
@@ -1191,7 +1196,9 @@ private fun SawariCaptainRoleHost(
                 onClearLoginError = viewModel::clearLoginError,
                 onSwitchToUserLogin = { viewModel.openUserEntry(AuthMode.LOGIN) },
                 onRequestOtp = viewModel::sendCaptainPhoneOtp,
-                onVerifyOtp = viewModel::verifyCaptainPhoneOtp,
+                onVerifyOtp = { otp, mode, signupName ->
+                    viewModel.verifyCaptainPhoneOtp(otp, mode, signupName)
+                },
                 onClearOtpError = viewModel::clearOtpError,
                 onChangePhone = viewModel::clearPhoneAuthState,
                 onBack = { viewModel.navigateTo(AppRole.LANDING) }
@@ -1208,9 +1215,10 @@ private fun SawariCaptainRoleHost(
                     isBusy = isBusy,
                     onCompressUri = viewModel::compressSelectedUri,
                     onCompressBitmap = viewModel::compressCapturedBitmap,
-                    onSubmitKyc = { subType, vehNo, aadhaarNo, panNo, dlNo, chassisNo, af, ab, panPhoto, df, db, rc, evBill, capWithEv, selfie ->
+                    onSubmitKyc = { captainName, subType, vehNo, aadhaarNo, panNo, dlNo, chassisNo, af, ab, panPhoto, df, db, rc, evBill, capWithEv, selfie ->
                         viewModel.submitKyc(
                             captain = applicant,
+                            captainName = captainName,
                             vehicleSubType = subType,
                             vehicleNumber = vehNo,
                             aadhaarNumber = aadhaarNo,
@@ -1402,8 +1410,15 @@ private fun SawariCaptainRoleHost(
                         LaunchedEffect(captain.userId) {
                             viewModel.enforceCaptainOfflineOnStartupIfIdle(captain)
                         }
+                        val dashboardKyc = (currentKycState as? UiState.Success<KycRequest?>)?.data
+                        val hydratedCaptain = remember(captain, dashboardKyc) {
+                            captain.copy(
+                                name = captain.name.ifBlank { dashboardKyc?.name.orEmpty() },
+                                selfieBase64 = captain.selfieBase64.ifBlank { dashboardKyc?.selfieBase64.orEmpty() }
+                            )
+                        }
                         CaptainDashboardScreen(
-                            captain = captain,
+                            captain = hydratedCaptain,
                             onlineCaptains = onlineCaptains,
                             openDispatchRequests = openDispatchRequests,
                             captainRides = captainRides,
@@ -1447,13 +1462,22 @@ private fun SawariCaptainRoleHost(
                             onReachedDropLocation = viewModel::markReachedDropLocation,
                             onProceedToPayment = viewModel::proceedToRidePayment,
                             onCollectAmount = viewModel::collectAmountAndCompleteRide,
-                            onConfirmQrOnlinePayment = viewModel::confirmQrOnlinePaymentAndCompleteRide,
+                            onRequestOnlineRazorpayPayment = viewModel::requestRideOnlineRazorpayPayment,
                             onSubmitPassengerRating = { rideId, rating, skipped ->
                                 viewModel.submitCaptainPassengerRating(rideId, rating, skipped, captain)
                             },
                             onEmergencyEndRide = viewModel::emergencyEndActiveRide,
                             onDismissCompletedRideBill = viewModel::dismissCompletedRideBill,
                             onUpdateGps = { lat, lng -> viewModel.setCurrentGpsLocation(lat, lng, isCaptain = true, captain = captain) },
+                            onUpdateLiveGpsWithBearing = { lat, lng, bearing ->
+                                viewModel.setCurrentGpsLocation(
+                                    lat = lat,
+                                    lng = lng,
+                                    isCaptain = true,
+                                    captain = captain,
+                                    bearingDeg = bearing
+                                )
+                            },
                             onOpenAnalytics = viewModel::openCaptainAnalytics,
                             onOpenDutyPass = viewModel::openCaptainDutyPass,
                             onOpenPromoWallet = viewModel::openCaptainPromoWallet,
@@ -1462,7 +1486,6 @@ private fun SawariCaptainRoleHost(
                             onOpenMyChallenges = { viewModel.openCaptainChallenges(CaptainChallengesTab.MY) },
                             onOpenSupport = { ride -> viewModel.openCaptainSupport(ride) },
                             onTriggerSafetyAlert = viewModel::triggerSafetyRadarAlert,
-                            onLogSafetyCheckSafe = viewModel::logSafetyRadarCheckSafe,
                             activeTab = activeCaptainTab,
                             onSelectTab = viewModel::selectCaptainTab,
                             dutyPassPlans = dutyPassPlans,

@@ -94,6 +94,12 @@ data class RazorpayOrderInit(
     val verificationMode: String = "CLIENT_CHECKOUT"
 )
 
+data class RazorpayGatewayQrInit(
+    val qrPayload: String,
+    val qrId: String = "",
+    val isLiveGatewayQr: Boolean = true
+)
+
 object SawariRazorpayHelper {
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
@@ -329,6 +335,63 @@ object SawariRazorpayHelper {
                     return@withContext Result.failure(IllegalStateException("Payment server did not return an order_id."))
                 }
                 Result.success(RazorpayOrderInit(orderId = orderId, verificationMode = "SERVER_VERIFIED"))
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    /**
+     * If `RAZORPAY_BACKEND_URL` is configured, requests a server-created Razorpay Dynamic QR /
+     * Payment Link (`POST {baseUrl}/createQrCode`). Returns `null` cleanly when no backend is configured.
+     */
+    suspend fun createBackendPaymentQrIfConfigured(
+        referenceId: String,
+        amountInr: Long,
+        purposeTag: String = "RIDE_ONLINE_PAYMENT",
+        captainUid: String = "",
+        backendUrlOverride: String? = null
+    ): Result<RazorpayGatewayQrInit?> = withContext(Dispatchers.IO) {
+        try {
+            val baseUrl = validateOptionalBackendUrl(resolveEffectiveBackendUrl(backendUrlOverride))
+                ?: return@withContext Result.success(null)
+
+            val payload = JSONObject().apply {
+                put("amountInr", amountInr)
+                put("amountPaise", toRazorpayAmountPaise(amountInr))
+                put("currency", "INR")
+                put("purpose", purposeTag)
+                put("referenceId", referenceId)
+                if (captainUid.isNotBlank()) {
+                    put("captainUid", captainUid)
+                }
+            }
+
+            val req = Request.Builder()
+                .url("$baseUrl/createQrCode")
+                .post(payload.toString().toRequestBody(jsonMediaType))
+                .build()
+
+            httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    return@withContext Result.success(null)
+                }
+                val bodyStr = resp.body?.string().orEmpty()
+                val json = runCatching { JSONObject(bodyStr) }.getOrNull()
+                    ?: return@withContext Result.success(null)
+                val qrPayload = listOf(
+                    json.optString("qrPayload"),
+                    json.optString("qr_string"),
+                    json.optString("image_content"),
+                    json.optString("short_url"),
+                    json.optString("payment_link"),
+                    json.optString("paymentUrl")
+                ).firstOrNull { it.isNotBlank() }?.trim().orEmpty()
+                if (qrPayload.isBlank()) {
+                    return@withContext Result.success(null)
+                }
+                val qrId = json.optString("qr_id").ifBlank { json.optString("qrId") }.trim()
+                Result.success(RazorpayGatewayQrInit(qrPayload = qrPayload, qrId = qrId, isLiveGatewayQr = true))
             }
         } catch (e: Exception) {
             Result.failure(e)

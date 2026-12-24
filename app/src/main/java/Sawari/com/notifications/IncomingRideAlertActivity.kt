@@ -160,6 +160,7 @@ class IncomingRideAlertActivity : ComponentActivity() {
         val walletPaid = src.getLongExtra(EXTRA_WALLET_PAID, 0L)
         val cashToPay = src.getLongExtra(EXTRA_CASH_TO_PAY, totalFareInr)
         val passengerName = src.getStringExtra(EXTRA_PASSENGER_NAME).orEmpty().ifBlank { "Sawari Passenger" }
+        val extraTipInr = src.getLongExtra(EXTRA_TIP_INR, 0L).coerceAtLeast(0L)
 
         if (dispatchId.isNotBlank()) {
             RideAlertSoundController.startAlert(applicationContext, dispatchId)
@@ -208,6 +209,7 @@ class IncomingRideAlertActivity : ComponentActivity() {
                         walletPaidAmount = walletPaid,
                         cashToPayInr = cashToPay,
                         passengerName = passengerName,
+                        extraTipInr = extraTipInr,
                         onAccept = {
                             if (SawariNetworkMonitor.isOnline(appCtx)) {
                                 handleAcceptAndFinish()
@@ -315,6 +317,7 @@ class IncomingRideAlertActivity : ComponentActivity() {
         private const val EXTRA_WALLET_PAID = "extra_wallet_paid"
         private const val EXTRA_CASH_TO_PAY = "extra_cash_to_pay"
         private const val EXTRA_PASSENGER_NAME = "extra_passenger_name"
+        private const val EXTRA_TIP_INR = "extra_tip_inr"
 
         fun createIntent(
             context: Context,
@@ -330,7 +333,8 @@ class IncomingRideAlertActivity : ComponentActivity() {
             cashToPayInr: Long,
             passengerName: String,
             platformFeeInr: Long = 0L,
-            captainEarningInr: Long = (totalFareInr - platformFeeInr).coerceAtLeast(0L)
+            captainEarningInr: Long = (totalFareInr - platformFeeInr).coerceAtLeast(0L),
+            extraTipInr: Long = 0L
         ): Intent = Intent(context, IncomingRideAlertActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra(EXTRA_DISPATCH_ID, dispatchId)
@@ -346,6 +350,7 @@ class IncomingRideAlertActivity : ComponentActivity() {
             putExtra(EXTRA_WALLET_PAID, walletPaidAmount)
             putExtra(EXTRA_CASH_TO_PAY, cashToPayInr)
             putExtra(EXTRA_PASSENGER_NAME, passengerName)
+            putExtra(EXTRA_TIP_INR, extraTipInr)
         }
     }
 }
@@ -364,6 +369,7 @@ private fun IncomingRideAlertContent(
     walletPaidAmount: Long,
     cashToPayInr: Long,
     passengerName: String,
+    extraTipInr: Long = 0L,
     onAccept: () -> Unit,
     onReject: () -> Unit,
     onTimeout: () -> Unit
@@ -477,6 +483,22 @@ private fun IncomingRideAlertContent(
                                 color = SawariEmeraldBright,
                                 fontWeight = FontWeight.ExtraBold
                             )
+                            if (extraTipInr > 0L) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = SawariEmerald.copy(alpha = 0.18f),
+                                    border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.5f)),
+                                    modifier = Modifier.padding(top = 4.dp)
+                                ) {
+                                    Text(
+                                        text = "Extra +₹$extraTipInr Added",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = SawariEmeraldBright,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
                         }
                         Surface(
                             shape = RoundedCornerShape(12.dp),

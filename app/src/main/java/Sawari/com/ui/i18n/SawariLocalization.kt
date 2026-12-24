@@ -400,6 +400,7 @@ interface SawariStrings {
     val rideHistoryLast3DaysTitle: String
     val rideHistoryLast3DaysEmpty: String
     val reportIssue: String
+    val helpLabel: String
     // On-Duty Selfie Verification
     val selfieVerificationTitle: String
     val captureSelfieGoOnDuty: String
@@ -776,6 +777,7 @@ object EnglishSawariStrings : SawariStrings {
     override val rideHistoryLast3DaysTitle = "Ride History (Last 3 Days)"
     override val rideHistoryLast3DaysEmpty = "No completed rides in the last 3 days."
     override val reportIssue = "Report Issue"
+    override val helpLabel = "Help"
     override val selfieVerificationTitle = "On-Duty Selfie Verification"
     override val captureSelfieGoOnDuty = "Capture Live Selfie & Go On-Duty"
     override val frontCameraRequired = "Front Camera Required"
@@ -1148,6 +1150,7 @@ object HindiSawariStrings : SawariStrings {
     override val rideHistoryLast3DaysTitle = "सवारी इतिहास (पिछले 3 दिन)"
     override val rideHistoryLast3DaysEmpty = "पिछले 3 दिनों में कोई पूरी सवारी नहीं है।"
     override val reportIssue = "शिकायत दर्ज करें"
+    override val helpLabel = "मदद"
     override val selfieVerificationTitle = "ऑन-ड्यूटी सेल्फी सत्यापन"
     override val captureSelfieGoOnDuty = "लाइव सेल्फी लें और ऑन-ड्यूटी हों"
     override val frontCameraRequired = "फ्रंट कैमरा आवश्यक है"

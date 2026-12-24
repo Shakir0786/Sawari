@@ -30,7 +30,6 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Campaign
-import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DirectionsCar
@@ -74,18 +73,14 @@ import Sawari.com.model.BANNER_TARGET_CAPTAIN
 import Sawari.com.model.BannerAd
 import Sawari.com.model.CaptainChallengeProgress
 import Sawari.com.model.CaptainKycUiStatus
-import Sawari.com.model.DispatchRequest
 import Sawari.com.model.GlobalFreePassCampaign
 import Sawari.com.model.KycRequest
-import Sawari.com.model.ReferralRecord
-import Sawari.com.model.ReferralSettings
 import Sawari.com.model.RideChallenge
 import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariFeatureConfig
 import Sawari.com.model.SawariRide
 import Sawari.com.model.UserNotificationItem
-import Sawari.com.model.computeReferralSummary
 import Sawari.com.model.filterActiveBannerAdsForScreen
 import Sawari.com.model.formatSignedInr
 import Sawari.com.model.resolveCaptainKycUiSummary
@@ -157,13 +152,10 @@ fun CaptainDashboardTabScreen(
     freeSpinsRemaining: Int = 0,
     onOpenSpinAndWin: () -> Unit = {},
     adMobSettings: AdMobInterfaceSettings? = null,
-    openDispatchRequests: List<DispatchRequest> = emptyList(),
     featureConfig: SawariFeatureConfig = SawariFeatureConfig(),
-    captainDailyGoalInr: Long? = null,
     openScheduledCount: Int = 0,
     openParcelCount: Int = 0,
     openRentalCount: Int = 0,
-    onSaveDailyGoal: (Long) -> Unit = {},
     onOpenServiceOrders: () -> Unit = {},
     allRideChallenges: List<RideChallenge> = emptyList(),
     joinedChallenges: List<CaptainChallengeProgress> = emptyList(),
@@ -171,9 +163,6 @@ fun CaptainDashboardTabScreen(
     onAcceptChallenge: (RideChallenge) -> Unit = {},
     kycRequest: KycRequest? = null,
     onOpenKycCenter: () -> Unit = {},
-    referralSettings: ReferralSettings = ReferralSettings(),
-    captainReferrals: List<ReferralRecord> = emptyList(),
-    onOpenReferral: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -195,6 +184,9 @@ fun CaptainDashboardTabScreen(
 
     val completedRides = remember(captainRides) {
         captainRides.filter { it.status == RideStatus.COMPLETED.wireValue }
+    }
+    val kycSummary = remember(captain, kycRequest) {
+        resolveCaptainKycUiSummary(captain = captain, kycRequest = kycRequest)
     }
 
     val pulseTransition = rememberInfiniteTransition(label = "captain_gps_pulse")
@@ -490,113 +482,30 @@ fun CaptainDashboardTabScreen(
             }
         }
 
-        // 2b. Captain KYC Status & Admin Re-KYC Action Button Card
-        item(key = "captain_kyc_status_action_card") {
-            val kycSummary = remember(captain, kycRequest) {
-                resolveCaptainKycUiSummary(captain = captain, kycRequest = kycRequest)
-            }
-            val kycAccent = when (kycSummary.status) {
-                CaptainKycUiStatus.VERIFIED -> SawariEmerald
-                CaptainKycUiStatus.PENDING, CaptainKycUiStatus.RE_KYC_SUBMITTED -> SawariAmberDark
-                CaptainKycUiStatus.RE_KYC_REQUESTED, CaptainKycUiStatus.REJECTED -> SawariCoral
-            }
-            val kycSurface = when (kycSummary.status) {
-                CaptainKycUiStatus.VERIFIED -> SawariEmeraldSurface
-                CaptainKycUiStatus.PENDING, CaptainKycUiStatus.RE_KYC_SUBMITTED -> SawariAmberSurface
-                CaptainKycUiStatus.RE_KYC_REQUESTED, CaptainKycUiStatus.REJECTED -> SawariCoralSurface
-            }
-            Surface(
-                onClick = onOpenKycCenter,
-                shape = RoundedCornerShape(18.dp),
-                color = CharcoalSurface,
-                border = BorderStroke(
-                    width = if (kycSummary.showReUploadButton) 1.5.dp else 1.dp,
-                    color = if (kycSummary.showReUploadButton) SawariCoral.copy(alpha = 0.75f) else GlassBorder
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("captain_home_kyc_button")
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Row(
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(kycSurface),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.VerifiedUser,
-                                contentDescription = "KYC Status",
-                                tint = kycAccent,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = "KYC & Documents",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                            Text(
-                                text = if (kycSummary.showReUploadButton) {
-                                    "Admin requested ${kycSummary.requestedDocs.size} document(s) — Tap to upload"
-                                } else {
-                                    kycSummary.headline
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = if (kycSummary.showReUploadButton) SawariCoral else TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        shape = CircleShape,
-                        color = kycSurface,
-                        border = BorderStroke(1.dp, kycAccent.copy(alpha = 0.45f))
-                    ) {
-                        Text(
-                            text = kycSummary.badgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = kycAccent,
-                            fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1,
-                            softWrap = false,
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
-                    }
+        // 2b. Captain KYC Status & Admin Re-KYC Action Button Card (hidden once KYC is approved)
+        if (kycSummary.status != CaptainKycUiStatus.VERIFIED) {
+            item(key = "captain_kyc_status_action_card") {
+                val kycAccent = when (kycSummary.status) {
+                    CaptainKycUiStatus.VERIFIED -> SawariEmerald
+                    CaptainKycUiStatus.PENDING, CaptainKycUiStatus.RE_KYC_SUBMITTED -> SawariAmberDark
+                    CaptainKycUiStatus.RE_KYC_REQUESTED, CaptainKycUiStatus.REJECTED -> SawariCoral
                 }
-            }
-        }
-
-        // 2c. My Referrals Button Card (Success / Pending / Failed & Bonus Wallet Credit)
-        if (referralSettings.captainReferralEnabled) {
-            item(key = "captain_my_referrals_action_card") {
-                val refSummary = remember(captainReferrals, nowMillis) {
-                    computeReferralSummary(captainReferrals, nowMillis)
+                val kycSurface = when (kycSummary.status) {
+                    CaptainKycUiStatus.VERIFIED -> SawariEmeraldSurface
+                    CaptainKycUiStatus.PENDING, CaptainKycUiStatus.RE_KYC_SUBMITTED -> SawariAmberSurface
+                    CaptainKycUiStatus.RE_KYC_REQUESTED, CaptainKycUiStatus.REJECTED -> SawariCoralSurface
                 }
                 Surface(
-                    onClick = onOpenReferral,
+                    onClick = onOpenKycCenter,
                     shape = RoundedCornerShape(18.dp),
                     color = CharcoalSurface,
-                    border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
+                    border = BorderStroke(
+                        width = if (kycSummary.showReUploadButton) 1.5.dp else 1.dp,
+                        color = if (kycSummary.showReUploadButton) SawariCoral.copy(alpha = 0.75f) else GlassBorder
+                    ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .testTag("captain_home_my_referrals_button")
+                        .testTag("captain_home_kyc_button")
                 ) {
                     Row(
                         modifier = Modifier
@@ -614,31 +523,31 @@ fun CaptainDashboardTabScreen(
                                 modifier = Modifier
                                     .size(40.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(SawariEmeraldSurface),
+                                    .background(kycSurface),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.CardGiftcard,
-                                    contentDescription = "My Referrals",
-                                    tint = SawariEmerald,
+                                    imageVector = Icons.Rounded.VerifiedUser,
+                                    contentDescription = "KYC Status",
+                                    tint = kycAccent,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = strings.referAndEarnTitle,
+                                    text = "KYC & Documents",
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = if (refSummary.totalInvited > 0) {
-                                        "${refSummary.rewardedCount} Success • ${refSummary.pendingCount} Pending • ${refSummary.failedCount} Failed"
+                                    text = if (kycSummary.showReUploadButton) {
+                                        "Admin requested ${kycSummary.requestedDocs.size} document(s) — Tap to upload"
                                     } else {
-                                        "Earn ₹${referralSettings.effectiveCaptainRewardInr} in Bonus Wallet on 1st ride (15d)"
+                                        kycSummary.headline
                                     },
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = TextSecondary,
+                                    color = if (kycSummary.showReUploadButton) SawariCoral else TextSecondary,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -647,17 +556,13 @@ fun CaptainDashboardTabScreen(
                         Spacer(Modifier.width(8.dp))
                         Surface(
                             shape = CircleShape,
-                            color = SawariEmeraldSurface,
-                            border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f))
+                            color = kycSurface,
+                            border = BorderStroke(1.dp, kycAccent.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = if (refSummary.totalEarnedInr > 0L) {
-                                    "₹${refSummary.totalEarnedInr}"
-                                } else {
-                                    "+₹${referralSettings.effectiveCaptainRewardInr}"
-                                },
+                                text = kycSummary.badgeLabel,
                                 style = MaterialTheme.typography.labelSmall,
-                                color = SawariEmeraldBright,
+                                color = kycAccent,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
                                 softWrap = false,
@@ -896,19 +801,6 @@ fun CaptainDashboardTabScreen(
                     openParcelCount = openParcelCount,
                     openRentalCount = openRentalCount,
                     onOpenServiceOrders = onOpenServiceOrders
-                )
-            }
-        }
-
-        // 4a2. Captain Daily Earnings Goal & Live High-Demand Hotspots Card (Firebase-gated)
-        if (featureConfig.captainDemandAlertsEnabled) {
-            item(key = "captain_demand_and_goal_section") {
-                CaptainDemandAndGoalCard(
-                    captainRides = captainRides,
-                    openDispatchRequests = openDispatchRequests,
-                    featureConfig = featureConfig,
-                    savedDailyGoalInr = captainDailyGoalInr,
-                    onSaveDailyGoal = onSaveDailyGoal
                 )
             }
         }
