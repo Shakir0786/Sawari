@@ -117,6 +117,7 @@ fun UserRideHistoryTabScreen(
     nativeAd: NativeAd? = null,
     nativeAdEnabled: Boolean = false,
     rideReceiptsEnabled: Boolean = true,
+    parcelDeliveryEnabled: Boolean = true,
     onShowMessage: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -131,15 +132,16 @@ fun UserRideHistoryTabScreen(
             it.status == RideStatus.COMPLETED.wireValue || it.status == RideStatus.CANCELLED.wireValue
         }.sortedByDescending { maxOf(it.updatedAt, it.createdAt) }
     }
-    var selectedCategory by remember {
+    var selectedCategory by remember(parcelDeliveryEnabled) {
         mutableStateOf(
-            if (historyRides.isEmpty() && userParcels.isNotEmpty()) {
+            if (parcelDeliveryEnabled && historyRides.isEmpty() && userParcels.isNotEmpty()) {
                 UserHistoryCategory.PARCELS
             } else {
                 UserHistoryCategory.RIDES
             }
         )
     }
+    val effectiveCategory = if (parcelDeliveryEnabled) selectedCategory else UserHistoryCategory.RIDES
 
     val completedRides = remember(historyRides) {
         historyRides.filter { it.status == RideStatus.COMPLETED.wireValue }
@@ -190,7 +192,8 @@ fun UserRideHistoryTabScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Rides | Parcels Segmented Pill Switcher
+        // Rides | Parcels Segmented Pill Switcher (hidden completely when Parcel service is disabled by Admin)
+        if (parcelDeliveryEnabled) {
         item(key = "user_history_category_tabs") {
             Surface(
                 shape = RoundedCornerShape(16.dp),
@@ -269,8 +272,9 @@ fun UserRideHistoryTabScreen(
                 }
             }
         }
+        }
 
-        if (selectedCategory == UserHistoryCategory.PARCELS) {
+        if (effectiveCategory == UserHistoryCategory.PARCELS) {
             item(key = "user_parcel_history_summary") {
                 Sawari3DGlassCard(
                     highlighted = true,

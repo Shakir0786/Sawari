@@ -209,6 +209,7 @@ data class SawariUser(
     val walletBalance: Long = 0L,
     val walletBalanceExact: Double = walletBalance.toDouble(),
     val bonusWalletBalance: Long = 0L,
+    val bonusWalletBalanceExact: Double = bonusWalletBalance.toDouble(),
     val lockedBonusBalance: Long = 0L,
     val lockedBonusExpiresAt: Long = 0L,
     val hasCompletedFirstRide: Boolean = false,
@@ -228,8 +229,15 @@ data class SawariUser(
     val formattedWalletBalance: String
         get() = formatWalletInr(walletBalanceExact)
 
+    val effectiveBonusWalletBalanceExact: Double
+        get() = if (kotlin.math.floor(bonusWalletBalanceExact + 1e-6).toLong() == bonusWalletBalance) {
+            bonusWalletBalanceExact.coerceAtLeast(0.0)
+        } else {
+            bonusWalletBalance.coerceAtLeast(0L).toDouble()
+        }
+
     val formattedBonusWalletBalance: String
-        get() = formatWalletInr(bonusWalletBalance.coerceAtLeast(0L).toDouble())
+        get() = formatWalletInr(effectiveBonusWalletBalanceExact)
 
     /**
      * Combined usable balance for Ride Bookings: Main Wallet + Non-Withdrawable Bonus Wallet.
@@ -510,6 +518,7 @@ data class SawariCaptain(
     val promoWalletBalance: Long = 0L,
     val promoWalletBalanceExact: Double = promoWalletBalance.toDouble(),
     val bonusWalletBalance: Long = 0L,
+    val bonusWalletBalanceExact: Double = bonusWalletBalance.toDouble(),
     val topUpBlockedUntil: Long = 0L,
     val challengeId: String = "",
     val challengeStartedAt: Long = 0L,
@@ -608,8 +617,15 @@ data class SawariCaptain(
     val formattedPromoWalletBalance: String
         get() = formatWalletInr(effectivePromoWalletBalanceExact)
 
+    val effectiveBonusWalletBalanceExact: Double
+        get() = if (kotlin.math.floor(bonusWalletBalanceExact + 1e-6).toLong() == bonusWalletBalance) {
+            bonusWalletBalanceExact.coerceAtLeast(0.0)
+        } else {
+            bonusWalletBalance.coerceAtLeast(0L).toDouble()
+        }
+
     val formattedBonusWalletBalance: String
-        get() = formatWalletInr(bonusWalletBalance.coerceAtLeast(0L).toDouble())
+        get() = formatWalletInr(effectiveBonusWalletBalanceExact)
 
     /**
      * Combined usable balance for buying Duty Pass plans: Non-Withdrawable Bonus Wallet + positive Main Wallet.
@@ -621,6 +637,17 @@ data class SawariCaptain(
     val hasNegativeWalletBalance: Boolean
         get() = effectivePromoWalletBalanceExact < -1e-6 || promoWalletBalance < 0L
 
+    /**
+     * True when the Captain is covered by an active (non-paused) Duty Pass or active
+     * Global Free Pass Campaign, qualifying for 0% commission (Platform Fee only).
+     */
+    fun hasDutyPassCommissionWaiver(
+        nowMillis: Long = System.currentTimeMillis(),
+        globalFreePassActive: Boolean = false
+    ): Boolean = !isEffectivelySuspended &&
+        !dutyPassPaused &&
+        (globalFreePassActive || hasValidDutyPass(nowMillis))
+
     fun canGoOnline(
         nowMillis: Long = System.currentTimeMillis(),
         globalFreePassActive: Boolean = false
@@ -628,7 +655,7 @@ data class SawariCaptain(
         if (isEffectivelySuspended) return false
         if (hasNegativeWalletBalance) return false
         if (dutyPassPaused) return false
-        return globalFreePassActive || hasValidDutyPass(nowMillis)
+        return true
     }
 
     fun isTopUpBlocked(nowMillis: Long = System.currentTimeMillis()): Boolean =
@@ -2084,13 +2111,13 @@ fun buildPassengerReferralShareText(
     return if (isHindi) {
         "नमस्ते! $sender आपको Sawari (बिजनौर की लोकल राइड ऐप) पर आमंत्रित कर रहे हैं।\n\n" +
             "साइन अप करते समय मेरा रेफरल कोड डालें: $cleanCode\n" +
-            "• आपको ₹${settings.welcomeBonusAmount} वेलकम बोनस मिलेगा (पहली सवारी के बाद अनलॉक) और रेफरर को ₹$passengerBonus वॉलेट बोनस!\n" +
+            "• आपको ₹${settings.welcomeBonusAmount} वेलकम बोनस मिलेगा (पहली सवारी के बाद बोनस वॉलेट में अनलॉक) और रेफरर को ₹$passengerBonus बोनस वॉलेट में!\n" +
             "• बाइक, ई-रिक्शा, ऑटो और कार तुरंत बुक करें!\n\n" +
             "Sawari ऐप डाउनलोड करें:\n$inviteUrl"
     } else {
         "Hey! $sender invited you to ride with Sawari (Bijnor's local ride app).\n\n" +
             "Use my Referral Code during Sign Up: $cleanCode\n" +
-            "• Get ₹${settings.welcomeBonusAmount} Welcome Bonus (unlocks after your 1st ride) while your friend earns ₹$passengerBonus Wallet Cash!\n" +
+            "• Get ₹${settings.welcomeBonusAmount} Welcome Bonus (unlocks into Bonus Wallet after your 1st ride) while your friend earns ₹$passengerBonus in Bonus Wallet!\n" +
             "• Book Bike, E-Rickshaw, Auto & Car rides instantly!\n\n" +
             "Download Sawari App:\n$inviteUrl"
     }
@@ -2262,6 +2289,40 @@ data class OperationsSettings(
                 "₹${flat.coerceAtLeast(0L)}"
             }
         }
+
+    /**
+     * Applies the Duty Pass vs No-Pass commission rule:
+     * - With active Duty Pass (or active Global Free Pass Campaign): deducts ONLY the flat
+     *   Platform Fee (`platformFeeInr`) with 0% commission on both Cash & Online orders.
+     * - Without active Duty Pass: deducts the Admin-configured Commission % PLUS the flat
+     *   Platform Fee (`platformFeeInr`) on both Cash & Online orders.
+     */
+    fun forCaptainDutyPassStatus(hasActiveDutyPass: Boolean): OperationsSettings {
+        if (hasActiveDutyPass) {
+            return copy(
+                cashWalletDebitMode = SETTLEMENT_MODE_FLAT,
+                cashWalletDebitFlatInr = -1L,
+                cashWalletDebitPercent = 0.0,
+                onlineWalletCreditMode = SETTLEMENT_MODE_FLAT,
+                onlinePlatformDeductionFlatInr = -1L,
+                onlineCaptainCreditPercent = 100.0
+            )
+        }
+        val cashPct = cashWalletDebitPercent.coerceIn(0.0, 100.0)
+        val onlineCommPct = (100.0 - onlineCaptainCreditPercent.coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
+        val cashMode = if (cashPct > 0.0) SETTLEMENT_MODE_FLAT_PLUS_PERCENT else effectiveCashWalletDebitMode
+        val onlineMode = if (onlineCommPct > 0.0) SETTLEMENT_MODE_FLAT_PLUS_PERCENT else effectiveOnlineWalletCreditMode
+        val cashFlat = if (effectiveCashWalletDebitMode == SETTLEMENT_MODE_PERCENT && cashWalletDebitFlatInr <= 0L) -1L else cashWalletDebitFlatInr
+        val onlineFlat = if (effectiveOnlineWalletCreditMode == SETTLEMENT_MODE_PERCENT && onlinePlatformDeductionFlatInr <= 0L) -1L else onlinePlatformDeductionFlatInr
+        return copy(
+            cashWalletDebitMode = cashMode,
+            cashWalletDebitFlatInr = cashFlat,
+            cashWalletDebitPercent = cashPct,
+            onlineWalletCreditMode = onlineMode,
+            onlinePlatformDeductionFlatInr = onlineFlat,
+            onlineCaptainCreditPercent = (100.0 - onlineCommPct).coerceIn(0.0, 100.0)
+        )
+    }
 
     fun onlineCreditSummaryLabel(fallbackPlatformFeeInr: Long = effectivePlatformFeeInr): String =
         when (effectiveOnlineWalletCreditMode) {

@@ -329,6 +329,7 @@ class SawariViewModel(
     private val _verifiedCaptain = MutableStateFlow<SawariCaptain?>(null)
     private val _captainApplicantDraft = MutableStateFlow<SawariCaptain?>(null)
     private val _sessionRetryTick = MutableStateFlow(0)
+    private val healedCaptainNameIds = mutableSetOf<String>()
 
     private val _userAuthMode = MutableStateFlow(AuthMode.SIGNUP)
     val userAuthMode: StateFlow<AuthMode> = _userAuthMode.asStateFlow()
@@ -1631,7 +1632,7 @@ class SawariViewModel(
                         KycStatus.APPROVED.wireValue -> SawariNotificationHelper.showGeneralNotification(
                             context = ctx,
                             title = "Captain KYC Approved!",
-                            body = "Welcome ${kyc.name}! Your KYC is verified. Activate a Duty Pass and go ON DUTY to receive ride requests.",
+                            body = "Welcome ${kyc.name}! Your KYC is verified. Go ON DUTY anytime, or buy a Duty Pass for 0% commission (Platform Fee only).",
                             notificationKey = "kyc_approved_$key"
                         )
                         KycStatus.REJECTED.wireValue -> SawariNotificationHelper.showGeneralNotification(
@@ -2027,11 +2028,20 @@ class SawariViewModel(
                                         kycStatus = lookup.kyc.status,
                                         rejectionReason = lookup.kyc.rejectionReason,
                                         selfieBase64 = lookup.kyc.selfieBase64,
+                                        reKycRequired = lookup.kyc.reKycRequired,
+                                        reKycStatus = lookup.kyc.reKycStatus,
+                                        reKycRequestedDocs = lookup.kyc.reKycRequestedDocs,
+                                        reKycReason = lookup.kyc.reKycReason,
+                                        reKycRequestedAt = lookup.kyc.reKycRequestedAt,
+                                        reKycSubmittedAt = lookup.kyc.reKycSubmittedAt,
                                         trustedDeviceId = lookup.kyc.trustedDeviceId.ifBlank { deviceId }
                                     )
                                     _activeCaptainPhone.value = resolvedUid
                                     if (_currentRole.value == AppRole.LANDING) {
-                                        _currentRole.value = AppRole.CAPTAIN_STATUS
+                                        val isReKycOpen = lookup.kyc.reKycRequired ||
+                                            lookup.kyc.reKycStatus.equals("requested", ignoreCase = true) ||
+                                            KycStatus.fromRaw(lookup.kyc.status) == KycStatus.REJECTED
+                                        _currentRole.value = if (isReKycOpen) AppRole.CAPTAIN_KYC_CENTER else AppRole.CAPTAIN_STATUS
                                     }
                                 }
                                 CaptainLookupResult.NotFound -> {
@@ -2397,7 +2407,7 @@ class SawariViewModel(
         viewModelScope.launch {
             val res = repository.creditSpinRewardToWallet(uid, segment)
             res.onSuccess {
-                showMessage("${segment.label} credited to your Sawari Wallet!")
+                showMessage("${segment.label} credited to your Bonus Wallet!")
                 onClaimed()
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Could not credit reward right now."
@@ -2448,7 +2458,23 @@ class SawariViewModel(
             return
         }
         val lockedTab = lock?.kind?.serviceTabIndex
-        _captainServiceOrdersInitialTab.value = (lockedTab ?: initialTab).coerceIn(0, 2)
+        if (lockedTab != null) {
+            _captainServiceOrdersInitialTab.value = lockedTab.coerceIn(0, 2)
+            _currentRole.value = AppRole.CAPTAIN_SERVICE_ORDERS
+            return
+        }
+        val cfg = featureConfig.value
+        val enabledTabs = buildList {
+            if (cfg.scheduledRidesEnabled) add(0)
+            if (cfg.parcelDeliveryEnabled) add(1)
+            if (cfg.rentalsOutstationEnabled) add(2)
+        }
+        if (enabledTabs.isEmpty()) {
+            showMessage("No extra services are currently enabled by Admin.")
+            return
+        }
+        val requested = initialTab.coerceIn(0, 2)
+        _captainServiceOrdersInitialTab.value = if (requested in enabledTabs) requested else enabledTabs.first()
         _currentRole.value = AppRole.CAPTAIN_SERVICE_ORDERS
     }
 
@@ -2933,7 +2959,7 @@ class SawariViewModel(
         viewModelScope.launch {
             val res = repository.creditCaptainSpinRewardToWallet(uid, segment)
             res.onSuccess {
-                showMessage("${segment.label} credited to your Captain Wallet!")
+                showMessage("${segment.label} credited to your Bonus Wallet!")
                 onClaimed()
             }.onFailure { err ->
                 val msg = err.localizedMessage ?: "Could not credit reward right now."
@@ -3143,11 +3169,20 @@ class SawariViewModel(
                                 kycStatus = lookup.kyc.status,
                                 rejectionReason = lookup.kyc.rejectionReason,
                                 selfieBase64 = lookup.kyc.selfieBase64,
+                                reKycRequired = lookup.kyc.reKycRequired,
+                                reKycStatus = lookup.kyc.reKycStatus,
+                                reKycRequestedDocs = lookup.kyc.reKycRequestedDocs,
+                                reKycReason = lookup.kyc.reKycReason,
+                                reKycRequestedAt = lookup.kyc.reKycRequestedAt,
+                                reKycSubmittedAt = lookup.kyc.reKycSubmittedAt,
                                 trustedDeviceId = lookup.kyc.trustedDeviceId
                             )
                             _activeCaptainPhone.value = resolvedUid
                             clearPhoneAuthState()
-                            _currentRole.value = AppRole.CAPTAIN_STATUS
+                            val isReKycOpen = lookup.kyc.reKycRequired ||
+                                lookup.kyc.reKycStatus.equals("requested", ignoreCase = true) ||
+                                KycStatus.fromRaw(lookup.kyc.status) == KycStatus.REJECTED
+                            _currentRole.value = if (isReKycOpen) AppRole.CAPTAIN_KYC_CENTER else AppRole.CAPTAIN_STATUS
                         }
 
                         DirectLoginLookupResult.WrongPortalUseUser -> {
@@ -3244,6 +3279,10 @@ class SawariViewModel(
         val cleanPhone = AuthOtpQueueHelper.normalizeIndianPhone(rawInput)
         if (mode == AuthMode.SIGNUP && name.trim().isEmpty()) {
             showMessage("Please enter your full name.")
+            return
+        }
+        if (mode == AuthMode.SIGNUP && vehicleType == VehicleType.MINI_TRUCK) {
+            showMessage("Mini-Truck registration is currently unavailable.")
             return
         }
         if (cleanPhone.length != 10) {
@@ -3455,10 +3494,14 @@ class SawariViewModel(
                     when (lookup) {
                         is CaptainLookupResult.Approved -> {
                             val resolvedUid = lookup.captain.userId.ifBlank { cleanUid }
+                            val resolvedName = lookup.captain.name.trim()
+                                .ifBlank { effectiveName.trim() }
+                                .ifBlank { sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim() }
                             enforcedInitialOfflineCaptainUid = resolvedUid
                             val captainProfile = lookup.captain.copy(
                                 id = resolvedUid,
                                 userId = resolvedUid,
+                                name = resolvedName,
                                 trustedDeviceId = currentDeviceId
                             )
                             val initialCaptain = if (captainProfile.onlineActive) {
@@ -3487,6 +3530,17 @@ class SawariViewModel(
                                     updateKycNode = false
                                 )
                             }
+                            if (lookup.captain.name.isBlank() && resolvedName.isNotBlank()) {
+                                runCatching {
+                                    repository.syncCaptainNameIfMissing(
+                                        captainId = resolvedUid,
+                                        name = resolvedName,
+                                        syncCaptainNode = true,
+                                        syncKycNode = true
+                                    )
+                                }
+                                sessionPrefs?.edit()?.remove(PREF_PENDING_CAPTAIN_NAME)?.apply()
+                            }
                             saveCaptainSessionUid(resolvedUid, isDirectLoginSession)
                             _verifiedCaptain.value = initialCaptain
                             _captainApplicantDraft.value = null
@@ -3497,6 +3551,9 @@ class SawariViewModel(
 
                         is CaptainLookupResult.KycApplication -> {
                             val resolvedUid = lookup.kyc.captainId.ifBlank { cleanUid }
+                            val resolvedName = lookup.kyc.name.trim()
+                                .ifBlank { effectiveName.trim() }
+                                .ifBlank { sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim() }
                             runCatching {
                                 repository.updateCaptainTrustedDevice(
                                     captainId = resolvedUid,
@@ -3506,12 +3563,23 @@ class SawariViewModel(
                                     updateKycNode = true
                                 )
                             }
+                            if (lookup.kyc.name.isBlank() && resolvedName.isNotBlank()) {
+                                runCatching {
+                                    repository.syncCaptainNameIfMissing(
+                                        captainId = resolvedUid,
+                                        name = resolvedName,
+                                        syncCaptainNode = false,
+                                        syncKycNode = true
+                                    )
+                                }
+                                sessionPrefs?.edit()?.remove(PREF_PENDING_CAPTAIN_NAME)?.apply()
+                            }
                             saveCaptainSessionUid(resolvedUid, isDirectLoginSession)
                             _verifiedCaptain.value = null
                             _captainApplicantDraft.value = SawariCaptain(
                                 id = resolvedUid,
                                 userId = resolvedUid,
-                                name = lookup.kyc.name.ifBlank { effectiveName },
+                                name = resolvedName,
                                 phone = lookup.kyc.phone,
                                 vehicleType = lookup.kyc.vehicleType,
                                 vehicleSubType = lookup.kyc.vehicleSubType,
@@ -3521,25 +3589,39 @@ class SawariViewModel(
                                 kycStatus = lookup.kyc.status,
                                 rejectionReason = lookup.kyc.rejectionReason,
                                 selfieBase64 = lookup.kyc.selfieBase64,
+                                reKycRequired = lookup.kyc.reKycRequired,
+                                reKycStatus = lookup.kyc.reKycStatus,
+                                reKycRequestedDocs = lookup.kyc.reKycRequestedDocs,
+                                reKycReason = lookup.kyc.reKycReason,
+                                reKycRequestedAt = lookup.kyc.reKycRequestedAt,
+                                reKycSubmittedAt = lookup.kyc.reKycSubmittedAt,
                                 trustedDeviceId = currentDeviceId
                             )
                             _activeCaptainPhone.value = resolvedUid
                             clearPhoneAuthState()
-                            _currentRole.value = AppRole.CAPTAIN_STATUS
+                            val isReKycOpen = lookup.kyc.reKycRequired ||
+                                lookup.kyc.reKycStatus.equals("requested", ignoreCase = true) ||
+                                KycStatus.fromRaw(lookup.kyc.status) == KycStatus.REJECTED
+                            _currentRole.value = if (isReKycOpen) AppRole.CAPTAIN_KYC_CENTER else AppRole.CAPTAIN_STATUS
                         }
 
                         CaptainLookupResult.NotFound -> {
                             if (mode == AuthMode.LOGIN) {
                                 showMessage("No Captain account or KYC application found for $cleanUid. Please Sign Up first.")
                             } else {
+                                val resolvedDraftName = effectiveName.trim().ifBlank {
+                                    sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim()
+                                }
+                                if (resolvedDraftName.isNotBlank()) {
+                                    pendingName = resolvedDraftName
+                                    sessionPrefs?.edit()?.putString(PREF_PENDING_CAPTAIN_NAME, resolvedDraftName)?.apply()
+                                }
                                 saveCaptainSessionUid(cleanUid, isDirectLoginSession)
                                 _verifiedCaptain.value = null
                                 _captainApplicantDraft.value = SawariCaptain(
                                     id = cleanUid,
                                     userId = cleanUid,
-                                    name = effectiveName.ifBlank {
-                                        sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim()
-                                    },
+                                    name = resolvedDraftName,
                                     phone = cleanUid,
                                     vehicleType = effectiveVehicle.name,
                                     vehicleSubType = if (effectiveVehicle == VehicleType.BIKE) pendingVehicleSubType else VEHICLE_SUBTYPE_STANDARD,
@@ -4041,7 +4123,9 @@ class SawariViewModel(
             )
             _isBusy.value = false
             res.onSuccess {
-                sessionPrefs?.edit()?.remove(PREF_PENDING_CAPTAIN_NAME)?.apply()
+                if (cleanCaptainName.isNotBlank()) {
+                    sessionPrefs?.edit()?.remove(PREF_PENDING_CAPTAIN_NAME)?.apply()
+                }
                 val resolvedVehNo = if (vehicleSubType.equals(VEHICLE_SUBTYPE_LOW_SPEED_EV, ignoreCase = true) && vehicleNumber.isBlank()) {
                     "EV-NO-PLATE"
                 } else {
@@ -4079,14 +4163,36 @@ class SawariViewModel(
         if (!requireLiveInternetOrWarn("Internet required to upload KYC documents.")) return
         viewModelScope.launch {
             _isBusy.value = true
+            val hasCaptainNode = _verifiedCaptain.value != null
+            val currentKyc = (currentKycState.value as? UiState.Success)?.data
+            val resolvedCaptainName = captain.name.trim()
+                .ifBlank { currentKyc?.name?.trim().orEmpty() }
+                .ifBlank { pendingName.trim() }
+                .ifBlank { sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim() }
+            val resolvedCaptainForReKyc = if (resolvedCaptainName.isNotBlank() && captain.name.isBlank()) {
+                captain.copy(name = resolvedCaptainName)
+            } else {
+                captain
+            }
+            val isPrimaryRejected = KycStatus.fromRaw(captain.kycStatus) == KycStatus.REJECTED ||
+                KycStatus.fromRaw(currentKyc?.status) == KycStatus.REJECTED
             val res = repository.submitCaptainReKycDocuments(
-                captain = captain,
+                captain = resolvedCaptainForReKyc,
                 uploadedDocs = uploadedDocs,
-                updatedIdNumbers = updatedIdNumbers
+                updatedIdNumbers = updatedIdNumbers,
+                hasExistingCaptainNode = hasCaptainNode,
+                resetStatusToPendingOnResubmit = isPrimaryRejected
             )
             _isBusy.value = false
             res.onSuccess {
+                _captainApplicantDraft.value = _captainApplicantDraft.value?.copy(
+                    name = resolvedCaptainName.ifBlank { _captainApplicantDraft.value?.name.orEmpty() },
+                    reKycRequired = false,
+                    reKycStatus = "submitted",
+                    kycStatus = if (isPrimaryRejected) KycStatus.PENDING.wireValue else captain.kycStatus
+                )
                 onSuccessCallback()
+                _currentRole.value = AppRole.CAPTAIN_STATUS
                 showMessage("KYC documents uploaded! Pending Admin verification.")
             }.onFailure { err ->
                 showMessage(err.localizedMessage ?: "Failed to upload KYC documents")
@@ -4094,9 +4200,34 @@ class SawariViewModel(
         }
     }
 
+    fun syncCaptainNameIfMissing(
+        captainId: String,
+        name: String,
+        syncCaptainNode: Boolean = true,
+        syncKycNode: Boolean = true
+    ) {
+        val cleanId = captainId.trim()
+        val cleanName = name.trim().take(80)
+        if (cleanId.isBlank() || cleanName.isBlank()) return
+        val key = "$cleanId|$cleanName|$syncCaptainNode|$syncKycNode"
+        if (!healedCaptainNameIds.add(key)) return
+        viewModelScope.launch {
+            val res = repository.syncCaptainNameIfMissing(
+                captainId = cleanId,
+                name = cleanName,
+                syncCaptainNode = syncCaptainNode,
+                syncKycNode = syncKycNode
+            )
+            if (res.isFailure) {
+                healedCaptainNameIds.remove(key)
+            }
+        }
+    }
+
     /**
      * Handles the outcome of the mandatory On-Duty Live Selfie & automatic ML Kit face verification.
-     * - Always writes an audit record (with timestamped selfie) to Firebase for Admin review.
+     * - Saves ONLY verified selfie records to Firebase (auto-deleted after 24 hours).
+     * - Failed selfie attempts are never stored in `duty_selfie_logs`.
      * - If matched: automatically enables Captain On-Duty status.
      * - If not matched: keeps On-Duty OFF and displays the exact verification failure error.
      */
@@ -4114,15 +4245,16 @@ class SawariViewModel(
 
         viewModelScope.launch {
             _isBusy.value = true
-            repository.recordOnDutySelfieLog(
-                captain = captain,
-                matched = verifiedStrictly,
-                livenessPassed = result.livenessPassed,
-                confidenceScore = result.confidenceScore,
-                failureReason = if (verifiedStrictly) "" else result.reason.ifBlank { CaptainFaceVerifier.FAILURE_USER_MESSAGE },
-                selfieBase64 = result.liveSelfieBase64
-            )
             if (verifiedStrictly) {
+                repository.recordOnDutySelfieLog(
+                    captain = captain,
+                    matched = true,
+                    livenessPassed = true,
+                    confidenceScore = result.confidenceScore,
+                    failureReason = "",
+                    selfieBase64 = result.liveSelfieBase64
+                )
+                triggerAuto24HourRetentionCleanupIfDue(userUid = null, captainUid = captain.userId)
                 val lat = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lat
                 else BijnorGeoFence.DISTRICT_CENTER.latitude
                 val lng = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lng
@@ -4143,6 +4275,7 @@ class SawariViewModel(
                     showMessage(err.localizedMessage ?: "Cannot go On-Duty")
                 }
             } else {
+                triggerAuto24HourRetentionCleanupIfDue(userUid = null, captainUid = captain.userId)
                 _isBusy.value = false
                 showMessage(result.reason.ifBlank { CaptainFaceVerifier.FAILURE_USER_MESSAGE })
             }
@@ -4361,7 +4494,10 @@ class SawariViewModel(
      */
     fun presentCompletedRideBillFromSyncedRide(ride: SawariRide, captain: SawariCaptain) {
         if (_lastCompletedRideBill.value?.ride?.id == ride.id) return
-        val ops = operationsSettings.value
+        val hasDutyPassWaiver = captain.hasDutyPassCommissionWaiver(
+            globalFreePassActive = globalFreePassCampaign.value.isCurrentlyActive()
+        )
+        val ops = operationsSettings.value.forCaptainDutyPassStatus(hasDutyPassWaiver)
         val onlineCredited = ride.captainOnlineCreditInr.takeIf { it > 0L }
             ?: if (ride.isOnlinePaidRide) {
                 ops.resolveOnlineRideCaptainCreditInr(ride.totalOnlineOrWalletPaidInr, ride.platformFeeInr)

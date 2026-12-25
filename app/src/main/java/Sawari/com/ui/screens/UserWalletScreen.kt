@@ -486,7 +486,7 @@ fun UserWalletTabContent(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Share your 10-digit mobile number with friends signing up on Sawari to earn ₹${referralSettings.effectivePassengerRewardInr} Wallet Bonus when they finish their 1st ride.",
+                            text = "Share your 10-digit mobile number with friends signing up on Sawari to earn ₹${referralSettings.effectivePassengerRewardInr} Bonus Wallet reward when they finish their 1st ride.",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )

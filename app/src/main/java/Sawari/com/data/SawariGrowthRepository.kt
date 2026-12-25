@@ -1834,11 +1834,18 @@ class SawariGrowthRepository(
                 val rawRadius = snap.dbl("autoDispatchRadiusKm", DEFAULT_AUTO_DISPATCH_RADIUS_KM)
                     .coerceIn(MIN_AUTO_DISPATCH_RADIUS_KM, MAX_AUTO_DISPATCH_RADIUS_KM)
                 val platformFee = snap.lng("platformFeeInr", DEFAULT_PLATFORM_FEE_INR).coerceAtLeast(0L)
+                val fallbackCommPct = when {
+                    snap.hasChild("commissionPercent") -> snap.dbl("commissionPercent", 0.0).coerceIn(0.0, 100.0)
+                    snap.hasChild("captainCommissionPercent") -> snap.dbl("captainCommissionPercent", 0.0).coerceIn(0.0, 100.0)
+                    else -> 0.0
+                }
                 val cashDebitMode = snap.str("cashWalletDebitMode", Sawari.com.model.SETTLEMENT_MODE_FLAT).uppercase()
                 val cashDebitFlat = if (snap.hasChild("cashWalletDebitFlatInr")) {
                     snap.lng("cashWalletDebitFlatInr", platformFee).coerceAtLeast(0L)
                 } else -1L
-                val cashDebitPercent = snap.dbl("cashWalletDebitPercent", 0.0).coerceIn(0.0, 100.0)
+                val cashDebitPercent = if (snap.hasChild("cashWalletDebitPercent")) {
+                    snap.dbl("cashWalletDebitPercent", 0.0).coerceIn(0.0, 100.0)
+                } else fallbackCommPct
                 val onlineCreditMode = snap.str("onlineWalletCreditMode", Sawari.com.model.SETTLEMENT_MODE_FLAT).uppercase()
                 val onlineFlatCut = if (snap.hasChild("onlinePlatformDeductionFlatInr")) {
                     snap.lng("onlinePlatformDeductionFlatInr", platformFee).coerceAtLeast(0L)
@@ -1846,6 +1853,7 @@ class SawariGrowthRepository(
                 val onlineCreditPercent = when {
                     snap.hasChild("onlineCaptainCreditPercent") -> snap.dbl("onlineCaptainCreditPercent", 100.0).coerceIn(0.0, 100.0)
                     snap.hasChild("onlineCommissionPercent") -> (100.0 - snap.dbl("onlineCommissionPercent", 0.0).coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
+                    fallbackCommPct > 0.0 -> (100.0 - fallbackCommPct).coerceIn(0.0, 100.0)
                     else -> 100.0
                 }
                 OperationsSettings(

@@ -457,10 +457,28 @@ fun CaptainServiceOrdersBanner(
     openScheduledCount: Int,
     openParcelCount: Int,
     openRentalCount: Int,
+    scheduledEnabled: Boolean = true,
+    parcelEnabled: Boolean = true,
+    rentalEnabled: Boolean = true,
     onOpenServiceOrders: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val totalOpen = openScheduledCount + openParcelCount + openRentalCount
+    val activeLabels = buildList {
+        if (scheduledEnabled) add("Scheduled")
+        if (parcelEnabled) add("Parcel")
+        if (rentalEnabled) add("Rental")
+    }
+    if (activeLabels.isEmpty()) return
+
+    val activeCountLabels = buildList {
+        if (scheduledEnabled) add("$openScheduledCount Scheduled")
+        if (parcelEnabled) add("$openParcelCount Parcel")
+        if (rentalEnabled) add("$openRentalCount Rental")
+    }
+    val totalOpen = (if (scheduledEnabled) openScheduledCount else 0) +
+        (if (parcelEnabled) openParcelCount else 0) +
+        (if (rentalEnabled) openRentalCount else 0)
+
     Surface(
         onClick = onOpenServiceOrders,
         shape = RoundedCornerShape(16.dp),
@@ -499,7 +517,7 @@ fun CaptainServiceOrdersBanner(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 Text(
-                    text = "Scheduled • Parcel • Rental",
+                    text = activeLabels.joinToString(" • "),
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold,
@@ -508,9 +526,9 @@ fun CaptainServiceOrdersBanner(
                 )
                 Text(
                     text = if (totalOpen > 0) {
-                        "$openScheduledCount Scheduled • $openParcelCount Parcel • $openRentalCount Rental"
+                        activeCountLabels.joinToString(" • ")
                     } else {
-                        "View & accept scheduled, parcel & outstation orders"
+                        "View & accept ${activeLabels.joinToString(", ").lowercase()} orders"
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (totalOpen > 0) SawariEmeraldBright else TextSecondary,
@@ -589,11 +607,27 @@ fun CaptainServiceOrdersScreen(
     val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
     val routingService = remember { BijnorRoutingService() }
 
+    val enabledTabIndices = remember(
+        featureConfig.scheduledRidesEnabled,
+        featureConfig.parcelDeliveryEnabled,
+        featureConfig.rentalsOutstationEnabled
+    ) {
+        buildList {
+            if (featureConfig.scheduledRidesEnabled) add(0)
+            if (featureConfig.parcelDeliveryEnabled) add(1)
+            if (featureConfig.rentalsOutstationEnabled) add(2)
+        }
+    }
     var selectedTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, 2)) } // 0 = Scheduled, 1 = Parcels, 2 = Rentals
-    val effectiveTab = if (isStrictLockedToActiveOrder) {
-        lockedNonRideKind!!.serviceTabIndex ?: selectedTab
-    } else {
-        selectedTab
+    LaunchedEffect(enabledTabIndices, isStrictLockedToActiveOrder) {
+        if (!isStrictLockedToActiveOrder && enabledTabIndices.isNotEmpty() && selectedTab !in enabledTabIndices) {
+            selectedTab = enabledTabIndices.first()
+        }
+    }
+    val effectiveTab = when {
+        isStrictLockedToActiveOrder -> lockedNonRideKind!!.serviceTabIndex ?: selectedTab
+        enabledTabIndices.isNotEmpty() && selectedTab !in enabledTabIndices -> enabledTabIndices.first()
+        else -> selectedTab
     }
     var cashConfirmParcel by remember { mutableStateOf<ParcelDeliveryOrder?>(null) }
     var paymentConfirmScheduled by remember { mutableStateOf<ScheduledRideBooking?>(null) }
@@ -802,7 +836,12 @@ fun CaptainServiceOrdersScreen(
                         text = if (isStrictLockedToActiveOrder) {
                             "Complete this order first • Other features & ride search locked"
                         } else {
-                            "Accept Scheduled Rides, Local Parcels & Rentals"
+                            val enabledNames = buildList {
+                                if (featureConfig.scheduledRidesEnabled) add("Scheduled Rides")
+                                if (featureConfig.parcelDeliveryEnabled) add("Local Parcels")
+                                if (featureConfig.rentalsOutstationEnabled) add("Rentals")
+                            }
+                            if (enabledNames.isNotEmpty()) "Accept ${enabledNames.joinToString(", ")}" else "Extra services paused"
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isStrictLockedToActiveOrder) SawariAmberDark else TextSecondary
@@ -821,15 +860,25 @@ fun CaptainServiceOrdersScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val tabItems = listOf(
-                    Triple(0, "Scheduled (${scheduledRides.size})", Triple(Icons.Rounded.Schedule, SawariAmberDark, SawariAmberSurface)),
-                    Triple(1, "Parcels (${parcels.size})", Triple(Icons.Rounded.LocalShipping, SawariEmeraldBright, SawariEmeraldSurface)),
-                    Triple(2, "Rentals (${rentals.size})", Triple(Icons.Rounded.Commute, SawariBlue, SawariBlueSurface))
+                val tabItems = buildList {
+                    if (featureConfig.scheduledRidesEnabled) {
+                        add(Triple(0, "Scheduled (${scheduledRides.size})", Triple(Icons.Rounded.Schedule, SawariAmberDark, SawariAmberSurface)))
+                    }
+                    if (featureConfig.parcelDeliveryEnabled) {
+                        add(Triple(1, "Parcels (${parcels.size})", Triple(Icons.Rounded.LocalShipping, SawariEmeraldBright, SawariEmeraldSurface)))
+                    }
+                    if (featureConfig.rentalsOutstationEnabled) {
+                        add(Triple(2, "Rentals (${rentals.size})", Triple(Icons.Rounded.Commute, SawariBlue, SawariBlueSurface)))
+                    }
+                }
+                val tabTagByIndex = mapOf(
+                    0 to "captain_orders_tab_scheduled",
+                    1 to "captain_orders_tab_parcels",
+                    2 to "captain_orders_tab_rentals"
                 )
-                val tabTags = listOf("captain_orders_tab_scheduled", "captain_orders_tab_parcels", "captain_orders_tab_rentals")
-                tabItems.forEachIndexed { idx, (tabIdx, label, style) ->
+                tabItems.forEach { (tabIdx, label, style) ->
                     val (icon, accent, surface) = style
-                    val isSelected = selectedTab == tabIdx
+                    val isSelected = effectiveTab == tabIdx
                     Surface(
                         onClick = { selectedTab = tabIdx },
                         shape = CircleShape,
@@ -838,7 +887,7 @@ fun CaptainServiceOrdersScreen(
                             width = if (isSelected) 1.3.dp else 1.dp,
                             color = if (isSelected) accent.copy(alpha = 0.7f) else GlassBorder
                         ),
-                        modifier = Modifier.testTag(tabTags[idx])
+                        modifier = Modifier.testTag(tabTagByIndex[tabIdx] ?: "captain_orders_tab_$tabIdx")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 11.dp, vertical = 7.dp),

@@ -712,11 +712,14 @@ fun CaptainAuthScreen(
                     }
                 } else {
                     Text(strings.selectVehicleCategory, style = MaterialTheme.typography.labelLarge, color = TextSecondary)
+                    val signupVehicles = remember {
+                        VehicleType.entries.filterNot { it == VehicleType.MINI_TRUCK }
+                    }
                     Column(
                         modifier = Modifier.fillMaxWidth(),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        VehicleType.entries.chunked(3).forEach { rowVehicles ->
+                        signupVehicles.chunked(2).forEach { rowVehicles ->
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -752,7 +755,7 @@ fun CaptainAuthScreen(
                                         }
                                     }
                                 }
-                                repeat(3 - rowVehicles.size) {
+                                repeat(2 - rowVehicles.size) {
                                     Spacer(Modifier.weight(1f))
                                 }
                             }
@@ -991,8 +994,16 @@ fun CaptainKycScreen(
     }
     val isPanRequired = isCarTaxi || isLowSpeedEv
 
-    var captainFullName by rememberSaveable(captain.userId, existingKyc?.name) {
+    var captainFullName by rememberSaveable(captain.userId) {
         mutableStateOf(captain.name.ifBlank { existingKyc?.name.orEmpty() })
+    }
+    LaunchedEffect(captain.name, existingKyc?.name) {
+        if (captainFullName.isBlank()) {
+            val loadedName = captain.name.ifBlank { existingKyc?.name.orEmpty() }
+            if (loadedName.isNotBlank()) {
+                captainFullName = loadedName
+            }
+        }
     }
     var vehicleNumber by remember(existingKyc) { mutableStateOf(existingKyc?.vehicleNumber ?: captain.vehicleNumber) }
     var aadhaarNumber by remember(existingKyc) { mutableStateOf(existingKyc?.aadhaarNumber.orEmpty()) }
@@ -1542,13 +1553,19 @@ fun CaptainKycStatusScreen(
     onReuploadDocuments: () -> Unit,
     onLoginToDashboard: () -> Unit,
     onLogout: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isLocked: Boolean = false
 ) {
     BackHandler(onBack = onBack)
     val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
 
-    val status = KycStatus.fromRaw(kycRequest?.status ?: captain.kycStatus)
-    val rejectionReason = kycRequest?.rejectionReason?.ifBlank { captain.rejectionReason } ?: captain.rejectionReason
+    val primaryStatus = KycStatus.fromRaw(kycRequest?.status ?: captain.kycStatus)
+    val kycSummary = remember(captain, kycRequest) {
+        Sawari.com.model.resolveCaptainKycUiSummary(captain = captain, kycRequest = kycRequest)
+    }
+    val rejectionReason = kycSummary.adminReason.ifBlank {
+        kycRequest?.rejectionReason?.ifBlank { captain.rejectionReason } ?: captain.rejectionReason
+    }
 
     Column(
         modifier = Modifier
@@ -1565,8 +1582,10 @@ fun CaptainKycStatusScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
+                if (!isLocked) {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
+                    }
                 }
                 Text(strings.applicationStatusTitle, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
             }
@@ -1575,32 +1594,14 @@ fun CaptainKycStatusScreen(
             }
         }
 
-        when (status) {
-            KycStatus.PENDING -> {
-                Sawari3DGlassCard(highlighted = true, accentColor = SawariAmber) {
-                    Column(
-                        modifier = Modifier.padding(24.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        Icon(Icons.Rounded.HourglassTop, contentDescription = null, tint = SawariAmber, modifier = Modifier.size(52.dp))
-                        Text(
-                            text = strings.kycPendingTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = SawariAmberBright,
-                            fontWeight = FontWeight.Bold
-                        )
-                        Text(
-                            text = strings.kycPendingDesc,
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = TextSecondary
-                        )
-                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = SawariAmber)
-                    }
+        when {
+            primaryStatus == KycStatus.NOT_SUBMITTED && !kycSummary.showReUploadButton -> {
+                Button(onClick = onReuploadDocuments, modifier = Modifier.fillMaxWidth()) {
+                    Text(strings.startKycVerification)
                 }
             }
 
-            KycStatus.APPROVED -> {
+            kycSummary.status == Sawari.com.model.CaptainKycUiStatus.VERIFIED -> {
                 Sawari3DGlassCard(highlighted = true, accentColor = SawariEmerald) {
                     Column(
                         modifier = Modifier.padding(24.dp),
@@ -1634,7 +1635,7 @@ fun CaptainKycStatusScreen(
                 }
             }
 
-            KycStatus.REJECTED -> {
+            kycSummary.showReUploadButton -> {
                 Sawari3DGlassCard(highlighted = true, accentColor = SawariCoral) {
                     Column(
                         modifier = Modifier.padding(24.dp),
@@ -1642,7 +1643,11 @@ fun CaptainKycStatusScreen(
                     ) {
                         Icon(Icons.Rounded.Cancel, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(48.dp))
                         Text(
-                            text = strings.kycRejectedTitle,
+                            text = if (kycSummary.status == Sawari.com.model.CaptainKycUiStatus.RE_KYC_REQUESTED) {
+                                kycSummary.headline
+                            } else {
+                                strings.kycRejectedTitle
+                            },
                             style = MaterialTheme.typography.headlineSmall,
                             color = SawariCoral,
                             fontWeight = FontWeight.Bold
@@ -1662,6 +1667,32 @@ fun CaptainKycStatusScreen(
                                 )
                             }
                         }
+                        if (kycSummary.requestedDocs.isNotEmpty()) {
+                            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text(
+                                    text = "Requested Document(s) to Re-upload:",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = TextSecondary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                kycSummary.requestedDocs.forEach { doc ->
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = SawariCoralSurface,
+                                        border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.4f)),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "• ${doc.displayTitle}",
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = TextPrimary,
+                                            fontWeight = FontWeight.SemiBold,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
                         Button(
                             onClick = onReuploadDocuments,
                             modifier = Modifier.fillMaxWidth().height(52.dp).testTag("reupload_kyc_button"),
@@ -1674,9 +1705,33 @@ fun CaptainKycStatusScreen(
                 }
             }
 
-            KycStatus.NOT_SUBMITTED -> {
-                Button(onClick = onReuploadDocuments, modifier = Modifier.fillMaxWidth()) {
-                    Text(strings.startKycVerification)
+            else -> {
+                Sawari3DGlassCard(
+                    highlighted = true,
+                    accentColor = SawariAmber,
+                    modifier = Modifier.testTag("captain_kyc_pending_lock_screen")
+                ) {
+                    Column(
+                        modifier = Modifier.padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(Icons.Rounded.HourglassTop, contentDescription = null, tint = SawariAmber, modifier = Modifier.size(52.dp))
+                        Text(
+                            text = strings.kycPendingTitle,
+                            style = MaterialTheme.typography.titleLarge,
+                            color = SawariAmberBright,
+                            fontWeight = FontWeight.Bold,
+                            textAlign = TextAlign.Center
+                        )
+                        Text(
+                            text = strings.kycPendingDesc,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = TextSecondary,
+                            textAlign = TextAlign.Center
+                        )
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth(), color = SawariAmber)
+                    }
                 }
             }
         }
@@ -1904,8 +1959,9 @@ fun CaptainDashboardScreen(
     }
     val incomingDispatch = incomingDispatchEntry?.first
 
-    val matchingOpenParcels = remember(captainParcels, captain) {
-        Sawari.com.model.filterIncomingParcelsForCaptain(captainParcels, captain)
+    val matchingOpenParcels = remember(captainParcels, captain, featureConfig.parcelDeliveryEnabled) {
+        if (!featureConfig.parcelDeliveryEnabled) emptyList()
+        else Sawari.com.model.filterIncomingParcelsForCaptain(captainParcels, captain)
     }
     val incomingParcel = remember(matchingOpenParcels, canReceiveIncomingAlerts, incomingDispatch) {
         if (!canReceiveIncomingAlerts || incomingDispatch != null) null
@@ -3017,7 +3073,11 @@ fun CaptainDashboardScreen(
                                                             !captain.onlineActive -> "Tap ON above to receive ride orders"
                                                             stayInLocalOnly || goToDestination != null ->
                                                                 "Adjust or clear Go To / Stay In filters to see all nearby orders"
-                                                            else -> "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km • ${matchingOpenParcels.size} parcel open"
+                                                            else -> if (featureConfig.parcelDeliveryEnabled) {
+                                                                "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km • ${matchingOpenParcels.size} parcel open"
+                                                            } else {
+                                                                "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km"
+                                                            }
                                                         },
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = TextSecondary
@@ -3098,6 +3158,7 @@ fun CaptainDashboardScreen(
                                 captainRides = captainRides,
                                 captainParcelHistory = captainParcelHistory,
                                 parcelSettings = featureConfig.parcelSettings,
+                                parcelDeliveryEnabled = featureConfig.parcelDeliveryEnabled,
                                 onOpenSupport = { ride -> onOpenSupport(ride) },
                                 onOpenAnalytics = onOpenAnalytics,
                                 onSearchRides = ::openSearchRideAndTriggerSeeking,
@@ -3504,7 +3565,9 @@ fun CaptainDashboardScreen(
             } else {
                 CaptainRidePaymentCollectionScreen(
                     ride = activeRide,
-                    operationsSettings = operationsSettings,
+                    operationsSettings = operationsSettings.forCaptainDutyPassStatus(
+                        captain.hasDutyPassCommissionWaiver(nowMillis, isCampaignActive)
+                    ),
                     isBusy = isBusy,
                     onCollectCash = { onCollectAmount(activeRide.id) },
                     onRequestRazorpayPayment = { cashDueAmount, onGatewayQrReady ->

@@ -596,7 +596,9 @@ class SawariExtensionRepository(
             require(bookingId.isNotBlank()) { "Scheduled ride ID missing." }
             require(captainUid.isNotBlank()) { "Captain ID missing." }
 
-            val liveOpsSettings = fetchLiveOperationsSettings()
+            val liveOpsSettings = fetchLiveOperationsSettings().forCaptainDutyPassStatus(
+                fetchCaptainDutyPassWaiver(captainUid)
+            )
             val ref = rtdb.getReference("scheduled_rides").child(bookingId)
             val qrPaymentId = if (isOnlineQrPayment) "SAWARI_QR_SCHED_${System.currentTimeMillis()}" else ""
 
@@ -725,8 +727,13 @@ class SawariExtensionRepository(
                 )
             )
 
-            val liveOpsSettings = fetchLiveOperationsSettings()
             val ref = rtdb.getReference("scheduled_rides").child(bookingId)
+            val assignedCapUid = runCatching {
+                ref.child("assignedCaptainUid").get().await().value?.toString().orEmpty().trim()
+            }.getOrDefault("")
+            val liveOpsSettings = fetchLiveOperationsSettings().forCaptainDutyPassStatus(
+                fetchCaptainDutyPassWaiver(assignedCapUid)
+            )
             val committedSnap: DataSnapshot = suspendCancellableCoroutine { cont ->
                 ref.runTransaction(object : Transaction.Handler {
                     override fun doTransaction(currentData: MutableData): Transaction.Result {
@@ -1138,7 +1145,9 @@ class SawariExtensionRepository(
                 "Please capture a live Drop / Delivery photo of the parcel before completing."
             }
 
-            val liveOpsSettings = fetchLiveOperationsSettings()
+            val liveOpsSettings = fetchLiveOperationsSettings().forCaptainDutyPassStatus(
+                fetchCaptainDutyPassWaiver(captainUid)
+            )
             val qrPaymentId = if (isOnlineQrPayment) "SAWARI_QR_PARCEL_${System.currentTimeMillis()}" else ""
             val orderRef = rtdb.getReference("parcel_deliveries").child(orderId)
 
@@ -1533,7 +1542,9 @@ class SawariExtensionRepository(
             require(bookingId.isNotBlank()) { "Rental / Outstation booking ID missing." }
             require(captainUid.isNotBlank()) { "Captain ID missing." }
 
-            val liveOpsSettings = fetchLiveOperationsSettings()
+            val liveOpsSettings = fetchLiveOperationsSettings().forCaptainDutyPassStatus(
+                fetchCaptainDutyPassWaiver(captainUid)
+            )
             val qrPaymentId = if (isOnlineQrPayment) "SAWARI_QR_RENTAL_${System.currentTimeMillis()}" else ""
             val ref = rtdb.getReference("rental_outstation_bookings").child(bookingId)
 
@@ -1662,8 +1673,13 @@ class SawariExtensionRepository(
                 )
             )
 
-            val liveOpsSettings = fetchLiveOperationsSettings()
             val ref = rtdb.getReference("rental_outstation_bookings").child(bookingId)
+            val assignedCapUid = runCatching {
+                ref.child("captainUid").get().await().value?.toString().orEmpty().trim()
+            }.getOrDefault("")
+            val liveOpsSettings = fetchLiveOperationsSettings().forCaptainDutyPassStatus(
+                fetchCaptainDutyPassWaiver(assignedCapUid)
+            )
             val committedSnap: DataSnapshot = suspendCancellableCoroutine { cont ->
                 ref.runTransaction(object : Transaction.Handler {
                     override fun doTransaction(currentData: MutableData): Transaction.Result {
@@ -1756,19 +1772,25 @@ class SawariExtensionRepository(
         val rawMaxNeg = snap.lng("captainWalletMaxNegativeLimitInr", DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR)
         val maxNeg = if (rawMaxNeg > 0L) -rawMaxNeg else rawMaxNeg
 
+        val fallbackCommPct = when {
+            snap.hasChild("commissionPercent") -> snap.dbl("commissionPercent", 0.0).coerceIn(0.0, 100.0)
+            snap.hasChild("captainCommissionPercent") -> snap.dbl("captainCommissionPercent", 0.0).coerceIn(0.0, 100.0)
+            else -> 0.0
+        }
         val cashMode = snap.str("cashWalletDebitMode", SETTLEMENT_MODE_FLAT)
         val cashFlat = snap.lng("cashWalletDebitFlatInr", -1L)
-        val cashPct = snap.dbl("cashWalletDebitPercent", 0.0).coerceIn(0.0, 100.0)
+        val cashPct = if (snap.hasChild("cashWalletDebitPercent")) {
+            snap.dbl("cashWalletDebitPercent", 0.0).coerceIn(0.0, 100.0)
+        } else fallbackCommPct
 
         val onlineMode = snap.str("onlineWalletCreditMode", SETTLEMENT_MODE_FLAT)
         val onlineFlat = snap.lng("onlinePlatformDeductionFlatInr", -1L)
         val hasDirectCreditPct = snap.hasChild("onlineCaptainCreditPercent")
-        val onlineCreditPct = if (hasDirectCreditPct) {
-            snap.dbl("onlineCaptainCreditPercent", 100.0).coerceIn(0.0, 100.0)
-        } else if (snap.hasChild("onlineCommissionPercent")) {
-            (100.0 - snap.dbl("onlineCommissionPercent", 0.0).coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
-        } else {
-            100.0
+        val onlineCreditPct = when {
+            hasDirectCreditPct -> snap.dbl("onlineCaptainCreditPercent", 100.0).coerceIn(0.0, 100.0)
+            snap.hasChild("onlineCommissionPercent") -> (100.0 - snap.dbl("onlineCommissionPercent", 0.0).coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
+            fallbackCommPct > 0.0 -> (100.0 - fallbackCommPct).coerceIn(0.0, 100.0)
+            else -> 100.0
         }
 
         return OperationsSettings(
@@ -1781,6 +1803,33 @@ class SawariExtensionRepository(
             onlineCaptainCreditPercent = onlineCreditPct,
             onlinePlatformDeductionFlatInr = onlineFlat
         )
+    }
+
+    private suspend fun fetchCaptainDutyPassWaiver(captainUid: String): Boolean {
+        val cleanUid = captainUid.trim()
+        if (cleanUid.isBlank()) return false
+        val nowMillis = System.currentTimeMillis()
+        val capSnap = runCatching {
+            rtdb.getReference("captains").child(cleanUid).get().await()
+        }.getOrNull() ?: return false
+        val rawStatus = capSnap.str("status", "active")
+        val isSuspended = capSnap.bool("isSuspended", false) ||
+            rawStatus.equals("blocked", ignoreCase = true) ||
+            rawStatus.equals("suspended", ignoreCase = true)
+        val dutyPassPaused = capSnap.bool("dutyPassPaused", false)
+        if (isSuspended || dutyPassPaused) return false
+        val campaignSnap = runCatching {
+            rtdb.getReference("appConfig").child("globalFreePassCampaign").get().await()
+        }.getOrNull()
+        val globalFreePassActive = if (campaignSnap != null && campaignSnap.bool("enabled", false)) {
+            val start = campaignSnap.lng("startTimeMillis", 0L)
+            val end = campaignSnap.lng("endTimeMillis", 0L)
+            (start <= 0L || nowMillis >= start) && (end <= 0L || nowMillis <= end)
+        } else false
+        if (globalFreePassActive) return true
+        val activeEntryExpiry = capSnap.child("activeDutyPass").lng("expiresAt", 0L)
+        val flatExpiry = capSnap.lng("dutyPassExpiresAt", 0L)
+        return maxOf(activeEntryExpiry, flatExpiry) > nowMillis
     }
 
     private suspend fun applyCaptainServiceWalletSettlement(

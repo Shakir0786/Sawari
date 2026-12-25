@@ -107,6 +107,7 @@ fun CaptainRideHistoryTabScreen(
     captainRides: List<SawariRide>,
     captainParcelHistory: List<ParcelDeliveryOrder> = emptyList(),
     parcelSettings: ParcelSettingsConfig = ParcelSettingsConfig(),
+    parcelDeliveryEnabled: Boolean = true,
     onOpenSupport: (SawariRide) -> Unit,
     onOpenAnalytics: () -> Unit,
     onSearchRides: () -> Unit,
@@ -124,15 +125,16 @@ fun CaptainRideHistoryTabScreen(
             it.status == RideStatus.COMPLETED.wireValue || it.status == RideStatus.CANCELLED.wireValue
         }.sortedByDescending { maxOf(it.updatedAt, it.createdAt) }
     }
-    var selectedCategory by remember {
+    var selectedCategory by remember(parcelDeliveryEnabled) {
         mutableStateOf(
-            if (historyRides.isEmpty() && captainParcelHistory.isNotEmpty()) {
+            if (parcelDeliveryEnabled && historyRides.isEmpty() && captainParcelHistory.isNotEmpty()) {
                 CaptainHistoryCategory.PARCELS
             } else {
                 CaptainHistoryCategory.RIDES
             }
         )
     }
+    val effectiveCategory = if (parcelDeliveryEnabled) selectedCategory else CaptainHistoryCategory.RIDES
 
     val completedRides = remember(historyRides) {
         historyRides.filter { it.status == RideStatus.COMPLETED.wireValue }
@@ -189,7 +191,8 @@ fun CaptainRideHistoryTabScreen(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Rides | Parcels Mode Switcher (Centered Segmented Tabs)
+        // Rides | Parcels Mode Switcher (hidden completely when Parcel service is disabled by Admin)
+        if (parcelDeliveryEnabled) {
         item(key = "captain_history_category_tabs") {
             Surface(
                 shape = RoundedCornerShape(14.dp),
@@ -274,8 +277,9 @@ fun CaptainRideHistoryTabScreen(
                 }
             }
         }
+        }
 
-        if (selectedCategory == CaptainHistoryCategory.PARCELS) {
+        if (effectiveCategory == CaptainHistoryCategory.PARCELS) {
             // Parcel Delivery Summary Card
             item(key = "captain_parcel_history_summary") {
                 Sawari3DGlassCard(

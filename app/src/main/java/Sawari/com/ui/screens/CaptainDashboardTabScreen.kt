@@ -638,15 +638,28 @@ fun CaptainDashboardTabScreen(
                         )
                     }
 
-                    // Duty Pass Countdown / Paused / Free Pass Banner
+                    // Duty Pass Countdown / Paused / Free Pass / Optional Commission-Waiver Banner
+                    val hasPassBenefit = (hasValidPass || isCampaignActive) && !isPassPausedByAdmin
+                    val bannerColor = when {
+                        isPassPausedByAdmin -> SawariCoralSurface
+                        hasPassBenefit -> SawariEmeraldSurface
+                        else -> SawariAmber.copy(alpha = 0.14f)
+                    }
+                    val bannerBorderColor = when {
+                        isPassPausedByAdmin -> SawariCoral.copy(alpha = 0.45f)
+                        hasPassBenefit -> SawariEmerald.copy(alpha = 0.45f)
+                        else -> SawariAmber.copy(alpha = 0.45f)
+                    }
+                    val bannerContentColor = when {
+                        isPassPausedByAdmin -> SawariCoral
+                        hasPassBenefit -> SawariEmeraldBright
+                        else -> SawariAmberBright
+                    }
                     Surface(
                         onClick = { if (isPassPausedByAdmin) onOpenSupport() else onOpenDutyPass() },
                         shape = RoundedCornerShape(12.dp),
-                        color = if (canGoOnline) SawariEmeraldSurface else SawariCoralSurface,
-                        border = BorderStroke(
-                            1.dp,
-                            if (canGoOnline) SawariEmerald.copy(alpha = 0.45f) else SawariCoral.copy(alpha = 0.45f)
-                        ),
+                        color = bannerColor,
+                        border = BorderStroke(1.dp, bannerBorderColor),
                         modifier = Modifier
                             .fillMaxWidth()
                             .testTag("captain_open_duty_pass_banner")
@@ -670,7 +683,11 @@ fun CaptainDashboardTabScreen(
                                         else -> Icons.Rounded.Timer
                                     },
                                     contentDescription = null,
-                                    tint = if (canGoOnline) SawariEmerald else SawariCoral,
+                                    tint = when {
+                                        isPassPausedByAdmin -> SawariCoral
+                                        hasPassBenefit -> SawariEmerald
+                                        else -> SawariAmber
+                                    },
                                     modifier = Modifier.size(17.dp)
                                 )
                                 val queuedCount = captain.queuedDutyPasses.size
@@ -678,13 +695,13 @@ fun CaptainDashboardTabScreen(
                                 Text(
                                     text = when {
                                         isPassPausedByAdmin -> "${strings.dutyPassTitle} PAUSED ($passRemainingText)$queuedSuffix"
-                                        isCampaignActive -> "${globalFreePassCampaign.title}: FREE!"
-                                        hasValidPass -> "${strings.dutyPassTitle}: $passRemainingText$queuedSuffix"
+                                        isCampaignActive -> "${globalFreePassCampaign.title}: 0% Commission!"
+                                        hasValidPass -> "${strings.dutyPassTitle}: $passRemainingText • Platform Fee Only$queuedSuffix"
                                         queuedCount > 0 -> "Activating standby pass ($queuedCount queued)…"
                                         else -> strings.dutyPassInactiveBanner
                                     },
                                     style = MaterialTheme.typography.labelMedium,
-                                    color = if (canGoOnline) SawariEmeraldBright else SawariCoral,
+                                    color = bannerContentColor,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 2,
                                     overflow = TextOverflow.Ellipsis
@@ -800,6 +817,9 @@ fun CaptainDashboardTabScreen(
                     openScheduledCount = openScheduledCount,
                     openParcelCount = openParcelCount,
                     openRentalCount = openRentalCount,
+                    scheduledEnabled = featureConfig.scheduledRidesEnabled,
+                    parcelEnabled = featureConfig.parcelDeliveryEnabled,
+                    rentalEnabled = featureConfig.rentalsOutstationEnabled,
                     onOpenServiceOrders = onOpenServiceOrders
                 )
             }

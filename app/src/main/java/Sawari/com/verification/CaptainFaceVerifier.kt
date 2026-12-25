@@ -3,23 +3,32 @@ package Sawari.com.verification
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
+import android.graphics.Color
 import android.graphics.Matrix
 import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.PointF
 import android.util.Base64
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.face.Face
+import com.google.mlkit.vision.face.FaceContour
 import com.google.mlkit.vision.face.FaceDetection
 import com.google.mlkit.vision.face.FaceDetectorOptions
 import com.google.mlkit.vision.face.FaceLandmark
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.pow
 import kotlin.math.sqrt
+import kotlin.math.tanh
 
 data class LiveFaceFrameStatus(
     val faceCount: Int = 0,
@@ -50,33 +59,89 @@ data class FaceVerificationResult(
 )
 
 /**
- * On-device ML Kit Face Detection & Strict Captain Face Verification engine.
+ * Pure pose- and expression-independent biometric input captured from ML Kit landmarks & contours.
+ * Excludes mouth corners / lower lip opening so smiling, talking, or neutral expression shifts
+ * do not distort identity geometry.
+ */
+data class FaceGeometryInput(
+    val leftEyeX: Float,
+    val leftEyeY: Float,
+    val rightEyeX: Float,
+    val rightEyeY: Float,
+    val noseBaseX: Float,
+    val noseBaseY: Float,
+    val faceWidthPx: Float,
+    val yawDegrees: Float = 0f,
+    val pitchDegrees: Float = 0f,
+    val mouthUpperCenterX: Float? = null,
+    val mouthUpperCenterY: Float? = null,
+    val browToEyeAvgPx: Float? = null,
+    val noseBridgeLengthPx: Float? = null,
+    val noseWingWidthPx: Float? = null,
+    val cheekWidthPx: Float? = null,
+    val jawWidthPx: Float? = null
+) {
+    val hasRigidContours: Boolean
+        get() = browToEyeAvgPx != null &&
+            noseBridgeLengthPx != null &&
+            noseWingWidthPx != null &&
+            cheekWidthPx != null &&
+            jawWidthPx != null
+}
+
+/**
+ * Pure luminance-only biometric face descriptor (zero RGB/color, zero clothing, zero background).
+ * Uses Tan-Triggs illumination normalization + Soft-HOG signed gradient orientations +
+ * Center-Symmetric LBP micro-texture + DoG bone-relief grid with expression-invariant cell weights.
+ */
+data class BiometricFaceDescriptor(
+    val hogFeatures: FloatArray,
+    val lbpFeatures: FloatArray,
+    val reliefFeatures: FloatArray,
+    val cellWeights: FloatArray,
+    val reliefWeights: FloatArray
+)
+
+/**
+ * On-device ML Kit Face Detection & Biometric-Only Captain Face Verification engine.
  *
- * Verifies:
- * 1. Exactly one real, clear frontal face is present in the live front-camera capture.
- * 2. Live 3-blink liveness check passed during live preview.
- * 3. Strict eye-aligned inner-face structural match (local illumination-normalized luma,
- *    signed horizontal/vertical edge gradients, inner-face chrominance) AND ML Kit
- *    landmark facial geometry ratios against the Captain's registered Sign-Up / KYC selfie.
+ * Strictly matches ONLY facial biometric features:
+ * - Zero color / chrominance / skin-cast bias (pure luminance processed with Tan-Triggs DoG normalization)
+ * - Zero background / hair / neck / clothing leakage (strict shrunken face-contour inner mask)
+ * - Compensates for normal head angles (3-point affine eye+nose rectification + cos(yaw)/cos(pitch) geometry)
+ * - Ignores normal facial expressions (mouth-free rigid bone geometry + upper-face weighted descriptors)
+ * - Enforces mandatory 3-blink live liveness check so static photos/screens cannot pass
  */
 object CaptainFaceVerifier {
     const val MATCH_CONFIDENCE_THRESHOLD = 0.76
     const val MIN_ALIGNED_FACE_SIMILARITY = 0.72
     const val MIN_LANDMARK_SIMILARITY = 0.72
     const val REQUIRED_LIVENESS_BLINKS = 3
+    const val MAX_LIVE_YAW_DEG = 30f
+    const val MAX_LIVE_PITCH_DEG = 25f
+    const val MAX_RELATIVE_YAW_DIFF_DEG = 35f
     const val FAILURE_USER_MESSAGE = "Face verification failed. Only the registered Captain can go On-Duty."
-    private const val ALIGNED_PATCH_SIZE = 64
 
-    private class AlignedFaceDescriptor(
-        val lumaGrid: FloatArray,
-        val signedGradGrid: FloatArray,
-        val chromaGrid: FloatArray
-    )
+    const val ALIGNED_PATCH_SIZE = 64
+    private const val CELL_SIZE = 16
+    private const val CELL_STRIDE = 8
+    private const val HOG_BINS = 8
+    private const val CS_LBP_BINS = 16
+    private const val CS_LBP_THRESHOLD = 0.12f
+    private const val RELIEF_GRID_DIM = 12
+
+    // Tan-Triggs illumination normalization constants
+    private const val TT_GAMMA = 0.2
+    private const val TT_ALPHA = 0.1
+    private const val TT_TAU = 10.0
+    private val GAUSS_SIGMA_1 = buildGaussianKernel(sigma = 1.0, radius = 2)
+    private val GAUSS_SIGMA_2 = buildGaussianKernel(sigma = 2.5, radius = 5)
 
     fun createAccurateDetector() = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_ACCURATE)
             .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
+            .setContourMode(FaceDetectorOptions.CONTOUR_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             .setMinFaceSize(0.18f)
             .build()
@@ -183,7 +248,7 @@ object CaptainFaceVerifier {
                 hintMessage = "Move slightly back from camera"
             )
         }
-        if (centerX !in 0.22f..0.78f || centerY !in 0.18f..0.82f) {
+        if (centerX !in 0.20f..0.80f || centerY !in 0.16f..0.84f) {
             return LiveFaceFrameStatus(
                 faceCount = 1,
                 isClearFrontalFace = false,
@@ -191,12 +256,12 @@ object CaptainFaceVerifier {
                 hintMessage = "Center your face inside the oval"
             )
         }
-        if (yaw > 22f || pitch > 20f) {
+        if (yaw > MAX_LIVE_YAW_DEG || pitch > MAX_LIVE_PITCH_DEG) {
             return LiveFaceFrameStatus(
                 faceCount = 1,
                 isClearFrontalFace = false,
                 isFaceCenteredInOval = false,
-                hintMessage = "Look straight ahead into the camera"
+                hintMessage = "Face the camera comfortably"
             )
         }
 
@@ -225,8 +290,8 @@ object CaptainFaceVerifier {
 
     /**
      * Validates a freshly auto-captured Live KYC / Re-KYC selfie on-device with ML Kit Accurate
-     * Face Detection so only a crisp, single frontal live face with completed blink liveness and
-     * clear facial landmarks is accepted.
+     * Face Detection so only a crisp, single live face with completed blink liveness and clear
+     * rigid biometric landmarks is accepted.
      */
     suspend fun validateLiveKycSelfie(
         liveBitmap: Bitmap,
@@ -278,21 +343,25 @@ object CaptainFaceVerifier {
             val face = faces.first()
             val minDim = min(liveBitmap.width, liveBitmap.height).coerceAtLeast(1)
             val faceRatio = face.boundingBox.width().toFloat() / minDim.toFloat()
-            if (faceRatio < 0.16f || abs(face.headEulerAngleY) > 24f || abs(face.headEulerAngleX) > 22f) {
+            if (faceRatio < 0.16f ||
+                abs(face.headEulerAngleY) > MAX_LIVE_YAW_DEG ||
+                abs(face.headEulerAngleX) > MAX_LIVE_PITCH_DEG
+            ) {
                 return@withContext FaceVerificationResult(
                     matched = false,
                     livenessPassed = false,
                     confidenceScore = 0.0,
-                    reason = "Keep your face straight and clearly visible.",
+                    reason = "Keep your face clearly visible inside the camera frame.",
                     liveSelfieBase64 = ""
                 )
             }
-            if (extractLandmarkRatios(face) == null) {
+            val geoInput = buildFaceGeometryInput(face)
+            if (geoInput == null || extractRigidBiometricGeometryFromInput(geoInput, useContours = false) == null) {
                 return@withContext FaceVerificationResult(
                     matched = false,
                     livenessPassed = false,
                     confidenceScore = 0.0,
-                    reason = "Keep eyes, nose & mouth clearly visible in good lighting.",
+                    reason = "Keep your eyes and nose clearly visible so facial biometrics can be captured.",
                     liveSelfieBase64 = ""
                 )
             }
@@ -352,8 +421,6 @@ object CaptainFaceVerifier {
             )
 
         val detector = createAccurateDetector()
-        var livePatch: Bitmap? = null
-        var kycPatch: Bitmap? = null
         try {
             val liveFaces = detector.process(InputImage.fromBitmap(liveBitmap, 0)).await()
             if (liveFaces.isEmpty()) {
@@ -378,12 +445,15 @@ object CaptainFaceVerifier {
             val liveFace = liveFaces.first()
             val liveMinDim = min(liveBitmap.width, liveBitmap.height).coerceAtLeast(1)
             val liveFaceRatio = liveFace.boundingBox.width().toFloat() / liveMinDim.toFloat()
-            if (liveFaceRatio < 0.16f || abs(liveFace.headEulerAngleY) > 25f || abs(liveFace.headEulerAngleX) > 22f) {
+            if (liveFaceRatio < 0.16f ||
+                abs(liveFace.headEulerAngleY) > MAX_LIVE_YAW_DEG ||
+                abs(liveFace.headEulerAngleX) > MAX_LIVE_PITCH_DEG
+            ) {
                 return@withContext FaceVerificationResult(
                     matched = false,
                     livenessPassed = false,
                     confidenceScore = 0.0,
-                    reason = "Face was not clear or frontal enough for verification.",
+                    reason = "Keep your face clearly visible inside the oval for biometric verification.",
                     liveSelfieBase64 = liveSelfieBase64
                 )
             }
@@ -402,38 +472,50 @@ object CaptainFaceVerifier {
             val kycFace = kycFaces.maxByOrNull { it.boundingBox.width() * it.boundingBox.height() }
                 ?: kycFaces.first()
 
-            val liveGeometry = extractLandmarkRatios(liveFace)
-            val kycGeometry = extractLandmarkRatios(kycFace)
+            if (abs(liveFace.headEulerAngleY - kycFace.headEulerAngleY) > MAX_RELATIVE_YAW_DIFF_DEG) {
+                return@withContext FaceVerificationResult(
+                    matched = false,
+                    livenessPassed = true,
+                    confidenceScore = 0.0,
+                    reason = "Turn slightly toward the camera so facial biometric features are clearly visible.",
+                    liveSelfieBase64 = liveSelfieBase64
+                )
+            }
+
+            val liveGeoInput = buildFaceGeometryInput(liveFace)
+            val kycGeoInput = buildFaceGeometryInput(kycFace)
+            val useContourGeo = liveGeoInput?.hasRigidContours == true && kycGeoInput?.hasRigidContours == true
+            val liveGeometry = liveGeoInput?.let { extractRigidBiometricGeometryFromInput(it, useContourGeo) }
+            val kycGeometry = kycGeoInput?.let { extractRigidBiometricGeometryFromInput(it, useContourGeo) }
             val landmarkSimilarity = computeLandmarkGeometrySimilarity(liveGeometry, kycGeometry)
             if (landmarkSimilarity == null) {
                 return@withContext FaceVerificationResult(
                     matched = false,
                     livenessPassed = true,
                     confidenceScore = 0.0,
-                    reason = "Facial landmarks were not clear enough. Ensure good lighting and look straight at the camera.",
+                    reason = "Facial landmarks were not clear enough. Ensure eyes and nose are clearly visible.",
                     liveSelfieBase64 = liveSelfieBase64
                 )
             }
 
-            livePatch = extractEyeAlignedFacePatch(liveBitmap, liveFace)
-            kycPatch = extractEyeAlignedFacePatch(kycBitmap, kycFace)
-            if (livePatch == null || kycPatch == null) {
+            val liveAligned = extractAlignedInnerFaceLumaAndMask(liveBitmap, liveFace)
+            val kycAligned = extractAlignedInnerFaceLumaAndMask(kycBitmap, kycFace)
+            if (liveAligned == null || kycAligned == null) {
                 return@withContext FaceVerificationResult(
                     matched = false,
                     livenessPassed = true,
                     confidenceScore = 0.0,
-                    reason = "Unable to align eyes for strict face comparison. Please retry in good lighting.",
+                    reason = "Unable to align facial biometric plane. Please retry.",
                     liveSelfieBase64 = liveSelfieBase64
                 )
             }
 
-            val alignedSimilarity = computeAlignedPatchSimilarity(
-                extractAlignedPatchFeatures(livePatch),
-                extractAlignedPatchFeatures(kycPatch)
-            )
+            val liveDescriptor = extractBiometricDescriptorFromLuma(liveAligned.first, liveAligned.second)
+            val kycDescriptor = extractBiometricDescriptorFromLuma(kycAligned.first, kycAligned.second)
+            val biometricSimilarity = computeBiometricDescriptorSimilarity(liveDescriptor, kycDescriptor)
 
             val (matched, combinedScore) = evaluateFaceMatchDecision(
-                cropSimilarity = alignedSimilarity,
+                cropSimilarity = biometricSimilarity,
                 landmarkSimilarity = landmarkSimilarity,
                 livenessPassed = true
             )
@@ -443,7 +525,7 @@ object CaptainFaceVerifier {
                 livenessPassed = true,
                 confidenceScore = combinedScore,
                 reason = if (matched) {
-                    "Face verified (${(combinedScore * 100).toInt()}% match)"
+                    "Biometric face verified (${(combinedScore * 100).toInt()}% match)"
                 } else {
                     FAILURE_USER_MESSAGE
                 },
@@ -458,17 +540,15 @@ object CaptainFaceVerifier {
                 liveSelfieBase64 = liveSelfieBase64
             )
         } finally {
-            runCatching { livePatch?.recycle() }
-            runCatching { kycPatch?.recycle() }
             runCatching { kycBitmap.recycle() }
             runCatching { detector.close() }
         }
     }
 
     /**
-     * Pure deterministic decision function combining eye-aligned face descriptor similarity and
-     * ML Kit facial landmark geometry similarity. Enforces individual floors on BOTH signals so
-     * a different face cannot slip past via a single high component.
+     * Pure deterministic decision function combining biometric-only descriptor similarity
+     * (Tan-Triggs HOG + CS-LBP + DoG bone relief) and pose-/expression-invariant rigid facial geometry.
+     * Enforces individual floors on BOTH signals so a different person cannot slip past via one high score.
      */
     fun evaluateFaceMatchDecision(
         cropSimilarity: Double,
@@ -501,7 +581,6 @@ object CaptainFaceVerifier {
         }
         val denom = sqrt(normA) * sqrt(normB)
         if (denom <= 1e-9) return 0.0
-        // Map [-1, 1] cosine similarity into [0, 1]
         return ((dot / denom) + 1.0) / 2.0
     }
 
@@ -535,6 +614,58 @@ object CaptainFaceVerifier {
         return (dot / denom).coerceIn(0.0, 1.0)
     }
 
+    /**
+     * Weighted zero-mean cosine similarity over paired spatial cells.
+     * Excludes any cell whose combined weight is 0 (e.g. background, hair, collar, or edge cutoff).
+     */
+    fun computeWeightedZeroMeanCosineSimilarity(
+        a: FloatArray,
+        b: FloatArray,
+        weights: FloatArray
+    ): Double {
+        if (a.isEmpty() || a.size != b.size || weights.isEmpty()) return 0.0
+        val binsPerCell = a.size / weights.size
+        if (binsPerCell <= 0 || binsPerCell * weights.size != a.size) {
+            return computeZeroMeanCosineSimilarity(a, b)
+        }
+
+        var wSum = 0.0
+        var meanA = 0.0
+        var meanB = 0.0
+        for (c in weights.indices) {
+            val w = weights[c].toDouble()
+            if (w <= 0.0) continue
+            val base = c * binsPerCell
+            for (k in 0 until binsPerCell) {
+                meanA += w * a[base + k].toDouble()
+                meanB += w * b[base + k].toDouble()
+                wSum += w
+            }
+        }
+        if (wSum <= 1e-9) return 0.0
+        meanA /= wSum
+        meanB /= wSum
+
+        var dot = 0.0
+        var normA = 0.0
+        var normB = 0.0
+        for (c in weights.indices) {
+            val w = weights[c].toDouble()
+            if (w <= 0.0) continue
+            val base = c * binsPerCell
+            for (k in 0 until binsPerCell) {
+                val av = a[base + k].toDouble() - meanA
+                val bv = b[base + k].toDouble() - meanB
+                dot += w * av * bv
+                normA += w * av * av
+                normB += w * bv * bv
+            }
+        }
+        val denom = sqrt(normA) * sqrt(normB)
+        if (denom <= 1e-9) return 0.0
+        return (dot / denom).coerceIn(0.0, 1.0)
+    }
+
     fun computeLandmarkGeometrySimilarity(a: FloatArray?, b: FloatArray?): Double? {
         if (a == null || b == null || a.isEmpty() || a.size != b.size) return null
         var sqDiff = 0.0
@@ -543,252 +674,684 @@ object CaptainFaceVerifier {
             sqDiff += d * d
         }
         val rmsd = sqrt(sqDiff / a.size.toDouble())
-        // Strict normalized landmark RMSD scale: same face typically < 0.045; different faces > 0.08
+        // Strict normalized rigid bone-ratio RMSD scale: same person typically < 0.045; different faces > 0.08
         return (1.0 - (rmsd / 0.20)).coerceIn(0.0, 1.0)
     }
 
-    private fun extractLandmarkRatios(face: Face): FloatArray? {
-        val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position ?: return null
-        val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position ?: return null
-        val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position ?: return null
-        val mouthBottom = face.getLandmark(FaceLandmark.MOUTH_BOTTOM)?.position ?: return null
-        val mouthLeft = face.getLandmark(FaceLandmark.MOUTH_LEFT)?.position ?: return null
-        val mouthRight = face.getLandmark(FaceLandmark.MOUTH_RIGHT)?.position ?: return null
+    /**
+     * Extracts pose-compensated, expression-invariant rigid biometric geometry ratios from
+     * normalized eye/nose/brow/cheek/jaw measurements. Mouth corners and lower-lip opening are
+     * intentionally excluded so smiling, talking, or neutral expressions do not hurt matching.
+     */
+    fun extractRigidBiometricGeometryFromInput(
+        input: FaceGeometryInput,
+        useContours: Boolean
+    ): FloatArray? {
+        val pLx = if (input.leftEyeX <= input.rightEyeX) input.leftEyeX else input.rightEyeX
+        val pLy = if (input.leftEyeX <= input.rightEyeX) input.leftEyeY else input.rightEyeY
+        val pRx = if (input.leftEyeX <= input.rightEyeX) input.rightEyeX else input.leftEyeX
+        val pRy = if (input.leftEyeX <= input.rightEyeX) input.rightEyeY else input.leftEyeY
 
-        val pL = if (leftEye.x <= rightEye.x) leftEye else rightEye
-        val pR = if (leftEye.x <= rightEye.x) rightEye else leftEye
-        val interOcular = hypot((pR.x - pL.x).toDouble(), (pR.y - pL.y).toDouble())
-        if (interOcular < 8.0) return null
+        val rawDx = (pRx - pLx).toDouble()
+        val rawDy = (pRy - pLy).toDouble()
+        val rawInterOcular = hypot(rawDx, rawDy)
+        if (rawInterOcular < 8.0) return null
 
-        val mL = if (mouthLeft.x <= mouthRight.x) mouthLeft else mouthRight
-        val mR = if (mouthLeft.x <= mouthRight.x) mouthRight else mouthLeft
+        // Foreshortening compensation for normal head angles (yaw up to ±30°, pitch up to ±25°)
+        val cosYaw = cos(Math.toRadians(input.yawDegrees.coerceIn(-35f, 35f).toDouble())).coerceIn(0.80, 1.0)
+        val cosPitch = cos(Math.toRadians(input.pitchDegrees.coerceIn(-30f, 30f).toDouble())).coerceIn(0.84, 1.0)
 
-        val eyeMidX = (pL.x + pR.x) / 2.0
-        val eyeMidY = (pL.y + pR.y) / 2.0
-        val mouthMidX = (mL.x + mR.x) / 2.0
-        val mouthMidY = (mL.y + mR.y) / 2.0
+        // Rotate into eye-level axis so in-plane roll has zero effect
+        val rollRad = atan2(rawDy, rawDx)
+        val cosR = cos(-rollRad)
+        val sinR = kotlin.math.sin(-rollRad)
 
-        val eyeToNose = hypot(nose.x - eyeMidX, nose.y - eyeMidY) / interOcular
-        val noseToMouthBottom = hypot(mouthBottom.x - nose.x.toDouble(), mouthBottom.y - nose.y.toDouble()) / interOcular
-        val noseToMouthCenter = hypot(mouthMidX - nose.x.toDouble(), mouthMidY - nose.y.toDouble()) / interOcular
-        val eyeToMouthBottom = hypot(mouthBottom.x - eyeMidX, mouthBottom.y - eyeMidY) / interOcular
-        val mouthWidth = hypot((mR.x - mL.x).toDouble(), (mR.y - mL.y).toDouble()) / interOcular
-        val leftEyeToNose = hypot((nose.x - pL.x).toDouble(), (nose.y - pL.y).toDouble()) / interOcular
-        val rightEyeToNose = hypot((nose.x - pR.x).toDouble(), (nose.y - pR.y).toDouble()) / interOcular
-        val leftEyeToMouth = hypot((mL.x - pL.x).toDouble(), (mL.y - pL.y).toDouble()) / interOcular
-        val rightEyeToMouth = hypot((mR.x - pR.x).toDouble(), (mR.y - pR.y).toDouble()) / interOcular
+        fun toPoseCompensatedLocal(x: Float, y: Float): Pair<Double, Double> {
+            val midX = (pLx + pRx) / 2.0
+            val midY = (pLy + pRy) / 2.0
+            val dx = x - midX
+            val dy = y - midY
+            val rx = (dx * cosR - dy * sinR) / cosYaw
+            val ry = (dx * sinR + dy * cosR) / cosPitch
+            return rx to ry
+        }
+
+        val interOcular = rawInterOcular / cosYaw
+        val (noseX, noseY) = toPoseCompensatedLocal(input.noseBaseX, input.noseBaseY)
+        val (leftLocalX, leftLocalY) = toPoseCompensatedLocal(pLx, pLy)
+        val (rightLocalX, rightLocalY) = toPoseCompensatedLocal(pRx, pRy)
+
+        val eyeMidToNose = hypot(noseX, noseY) / interOcular
+        val leftEyeToNose = hypot(noseX - leftLocalX, noseY - leftLocalY) / interOcular
+        val rightEyeToNose = hypot(noseX - rightLocalX, noseY - rightLocalY) / interOcular
+        // Symmetric average cancels out left/right yaw foreshortening differences
+        val avgEyeToNose = ((leftEyeToNose + rightEyeToNose) / 2.0)
+        val faceWidthComp = (input.faceWidthPx.toDouble() / cosYaw).coerceAtLeast(interOcular * 1.1)
+        val eyeSpanToFaceWidth = interOcular / faceWidthComp
+
+        if (useContours && input.hasRigidContours) {
+            val browToEye = (input.browToEyeAvgPx!!.toDouble() / cosPitch) / interOcular
+            val noseBridge = (input.noseBridgeLengthPx!!.toDouble() / cosPitch) / interOcular
+            val noseWings = (input.noseWingWidthPx!!.toDouble() / cosYaw) / interOcular
+            val cheekComp = (input.cheekWidthPx!!.toDouble() / cosYaw).coerceAtLeast(interOcular * 1.05)
+            val jawComp = (input.jawWidthPx!!.toDouble() / cosYaw).coerceAtLeast(interOcular * 0.65)
+            val cheekToEyes = cheekComp / interOcular
+            val jawToCheek = jawComp / cheekComp
+
+            return floatArrayOf(
+                eyeMidToNose.toFloat(),
+                avgEyeToNose.toFloat(),
+                eyeSpanToFaceWidth.toFloat(),
+                browToEye.toFloat(),
+                noseBridge.toFloat(),
+                noseWings.toFloat(),
+                cheekToEyes.toFloat(),
+                jawToCheek.toFloat()
+            )
+        }
+
+        // Fallback landmark-only rigid geometry (still excludes smile-sensitive mouthWidth & mouthBottom)
+        val upperLipRatio = if (input.mouthUpperCenterX != null && input.mouthUpperCenterY != null) {
+            val (lipX, lipY) = toPoseCompensatedLocal(input.mouthUpperCenterX, input.mouthUpperCenterY)
+            (hypot(lipX - noseX, lipY - noseY) / interOcular).coerceIn(0.05, 0.90)
+        } else {
+            eyeMidToNose * 0.35
+        }
+        val noseVerticalRatio = (abs(noseY) / interOcular).coerceIn(0.10, 1.30)
 
         return floatArrayOf(
-            eyeToNose.toFloat(),
-            noseToMouthBottom.toFloat(),
-            noseToMouthCenter.toFloat(),
-            eyeToMouthBottom.toFloat(),
-            mouthWidth.toFloat(),
-            leftEyeToNose.toFloat(),
-            rightEyeToNose.toFloat(),
-            leftEyeToMouth.toFloat(),
-            rightEyeToMouth.toFloat()
+            eyeMidToNose.toFloat(),
+            avgEyeToNose.toFloat(),
+            noseVerticalRatio.toFloat(),
+            eyeSpanToFaceWidth.toFloat(),
+            upperLipRatio.toFloat()
         )
     }
 
     /**
-     * Warps the detected face into a canonical 64x64 eye-aligned inner-face patch
-     * (eyes pinned at (0.30*W, 0.34*H) and (0.70*W, 0.34*H)), removing head tilt,
-     * framing scale differences, hair, and background clutter.
+     * Tan-Triggs illumination normalization on a pure luminance patch:
+     * 1. Gamma compression (softens harsh bright glare / deep shadow ratio)
+     * 2. Difference-of-Gaussians bandpass filter (removes directional lighting & high-freq sensor noise)
+     * 3. Two-stage robust contrast equalization + tanh compression (immune to glasses glare & sunlight)
      */
-    private fun extractEyeAlignedFacePatch(bitmap: Bitmap, face: Face): Bitmap? {
+    fun applyTanTriggsNormalization(
+        luma: FloatArray,
+        mask: BooleanArray,
+        width: Int = ALIGNED_PATCH_SIZE,
+        height: Int = ALIGNED_PATCH_SIZE
+    ): FloatArray {
+        val total = width * height
+        require(luma.size == total && mask.size == total) { "Invalid patch dimensions" }
+
+        val gammaImg = FloatArray(total)
+        for (i in 0 until total) {
+            if (mask[i]) {
+                gammaImg[i] = luma[i].coerceIn(0f, 1f).toDouble().pow(TT_GAMMA).toFloat()
+            }
+        }
+
+        val blur1 = separableMaskedGaussianBlur(gammaImg, mask, width, height, GAUSS_SIGMA_1)
+        val blur2 = separableMaskedGaussianBlur(gammaImg, mask, width, height, GAUSS_SIGMA_2)
+
+        val dog = FloatArray(total)
+        var validCount = 0
+        for (i in 0 until total) {
+            if (mask[i]) {
+                dog[i] = blur1[i] - blur2[i]
+                validCount++
+            }
+        }
+        if (validCount == 0) return dog
+
+        // Stage 1 contrast equalization
+        var sumAbsAlpha = 0.0
+        for (i in 0 until total) {
+            if (mask[i]) {
+                sumAbsAlpha += abs(dog[i].toDouble()).pow(TT_ALPHA)
+            }
+        }
+        val denom1 = max((sumAbsAlpha / validCount.toDouble()).pow(1.0 / TT_ALPHA), 1e-4)
+        for (i in 0 until total) {
+            if (mask[i]) dog[i] = (dog[i] / denom1).toFloat()
+        }
+
+        // Stage 2 outlier-clamped contrast equalization
+        var sumClampedAlpha = 0.0
+        for (i in 0 until total) {
+            if (mask[i]) {
+                sumClampedAlpha += min(abs(dog[i].toDouble()), TT_TAU).pow(TT_ALPHA)
+            }
+        }
+        val denom2 = max((sumClampedAlpha / validCount.toDouble()).pow(1.0 / TT_ALPHA), 1e-4)
+        for (i in 0 until total) {
+            if (mask[i]) {
+                val scaled = (dog[i] / denom2)
+                dog[i] = (TT_TAU * tanh(scaled / TT_TAU)).toFloat()
+            }
+        }
+        return dog
+    }
+
+    /**
+     * Builds a pure biometric descriptor from an aligned grayscale inner-face luminance patch.
+     * Color, clothing, and background pixels outside [mask] are completely ignored.
+     * Upper rigid facial cells (eyebrows, eyes, nose bridge, cheekbones) carry higher weight
+     * than the lower mouth zone so normal smile/expression differences are tolerated.
+     */
+    fun extractBiometricDescriptorFromLuma(
+        luma: FloatArray,
+        mask: BooleanArray,
+        size: Int = ALIGNED_PATCH_SIZE
+    ): BiometricFaceDescriptor {
+        val norm = applyTanTriggsNormalization(luma, mask, size, size)
+
+        // Precompute gradients once for Soft-HOG
+        val gx = FloatArray(size * size)
+        val gy = FloatArray(size * size)
+        val gMag = FloatArray(size * size)
+        val gBinFloat = FloatArray(size * size)
+        for (y in 1 until size - 1) {
+            val rowOff = y * size
+            for (x in 1 until size - 1) {
+                val idx = rowOff + x
+                if (!mask[idx] || !mask[idx - 1] || !mask[idx + 1] ||
+                    !mask[idx - size] || !mask[idx + size]
+                ) continue
+                val dx = norm[idx + 1] - norm[idx - 1]
+                val dy = norm[idx + size] - norm[idx - size]
+                gx[idx] = dx
+                gy[idx] = dy
+                gMag[idx] = hypot(dx.toDouble(), dy.toDouble()).toFloat()
+                // Signed 360-degree orientation [0, HOG_BINS) captures edge polarity (e.g. dark eye vs bright cheek)
+                var angle = atan2(dy.toDouble(), dx.toDouble())
+                if (angle < 0.0) angle += 2.0 * PI
+                gBinFloat[idx] = ((angle / (2.0 * PI)) * HOG_BINS).toFloat() % HOG_BINS
+            }
+        }
+
+        val cellsPerAxis = ((size - CELL_SIZE) / CELL_STRIDE) + 1
+        val numCells = cellsPerAxis * cellsPerAxis
+        val hogFeatures = FloatArray(numCells * HOG_BINS)
+        val lbpFeatures = FloatArray(numCells * CS_LBP_BINS)
+        val cellWeights = FloatArray(numCells)
+
+        for (cyIdx in 0 until cellsPerAxis) {
+            val y0 = cyIdx * CELL_STRIDE
+            val cellCenterY = y0 + (CELL_SIZE / 2f)
+            // Rigid upper face (eyebrows, eyes, nose bridge, cheekbones) = full weight
+            // Lower lip / chin area = reduced weight so smiling / talking doesn't hurt same-person match
+            val expressionZoneWeight = when {
+                cellCenterY <= size * 0.68f -> 1.0f
+                cellCenterY <= size * 0.88f -> 0.35f
+                else -> 0.0f
+            }
+
+            for (cxIdx in 0 until cellsPerAxis) {
+                val x0 = cxIdx * CELL_STRIDE
+                val cellIndex = cyIdx * cellsPerAxis + cxIdx
+                val hogBase = cellIndex * HOG_BINS
+                val lbpBase = cellIndex * CS_LBP_BINS
+
+                var validPx = 0
+                val totalPx = CELL_SIZE * CELL_SIZE
+                val halfCell = (CELL_SIZE - 1) / 2f
+                val sigmaSq = (CELL_SIZE * 0.45f) * (CELL_SIZE * 0.45f)
+
+                for (dy in 0 until CELL_SIZE) {
+                    val y = y0 + dy
+                    if (y <= 0 || y >= size - 1) continue
+                    val distY = dy - halfCell
+                    for (dx in 0 until CELL_SIZE) {
+                        val x = x0 + dx
+                        if (x <= 0 || x >= size - 1) continue
+                        val idx = y * size + x
+                        if (!mask[idx]) continue
+                        validPx++
+
+                        val distX = dx - halfCell
+                        val spatialW = exp(-(distX * distX + distY * distY) / (2.0 * sigmaSq)).toFloat()
+
+                        // 1. Soft-binned signed oriented gradient histogram
+                        val mag = gMag[idx] * spatialW
+                        if (mag > 1e-4f) {
+                            val bf = gBinFloat[idx]
+                            val b0 = bf.toInt() % HOG_BINS
+                            val b1 = (b0 + 1) % HOG_BINS
+                            val frac = bf - bf.toInt()
+                            hogFeatures[hogBase + b0] += mag * (1f - frac)
+                            hogFeatures[hogBase + b1] += mag * frac
+                        }
+
+                        // 2. Center-Symmetric Local Binary Pattern (4 opposite pairs -> 16 invariant texture bins)
+                        if (mask[idx - 1] && mask[idx + 1] &&
+                            mask[idx - size] && mask[idx + size] &&
+                            mask[idx - size - 1] && mask[idx + size + 1] &&
+                            mask[idx - size + 1] && mask[idx + size - 1]
+                        ) {
+                            var code = 0
+                            if (norm[idx + 1] - norm[idx - 1] > CS_LBP_THRESHOLD) code = code or 1
+                            if (norm[idx + size + 1] - norm[idx - size - 1] > CS_LBP_THRESHOLD) code = code or 2
+                            if (norm[idx + size] - norm[idx - size] > CS_LBP_THRESHOLD) code = code or 4
+                            if (norm[idx + size - 1] - norm[idx - size + 1] > CS_LBP_THRESHOLD) code = code or 8
+                            lbpFeatures[lbpBase + code] += spatialW
+                        }
+                    }
+                }
+
+                val coverage = validPx.toFloat() / totalPx.toFloat()
+                if (coverage >= 0.45f && expressionZoneWeight > 0f) {
+                    cellWeights[cellIndex] = expressionZoneWeight * coverage
+                    normalizeL2Hys(hogFeatures, hogBase, HOG_BINS)
+                    normalizeL2Hys(lbpFeatures, lbpBase, CS_LBP_BINS)
+                } else {
+                    cellWeights[cellIndex] = 0f
+                }
+            }
+        }
+
+        // 3. DoG normalized bone-relief grid (12x12) with matching upper-face expression weighting
+        val reliefFeatures = FloatArray(RELIEF_GRID_DIM * RELIEF_GRID_DIM)
+        val reliefWeights = FloatArray(RELIEF_GRID_DIM * RELIEF_GRID_DIM)
+        val step = size.toFloat() / RELIEF_GRID_DIM.toFloat()
+        for (by in 0 until RELIEF_GRID_DIM) {
+            val yStart = (by * step).toInt()
+            val yEnd = min(size, ((by + 1) * step).toInt().coerceAtLeast(yStart + 1))
+            val cy = (yStart + yEnd) / 2f
+            val zoneW = when {
+                cy <= size * 0.68f -> 1.0f
+                cy <= size * 0.88f -> 0.35f
+                else -> 0.0f
+            }
+            for (bx in 0 until RELIEF_GRID_DIM) {
+                val xStart = (bx * step).toInt()
+                val xEnd = min(size, ((bx + 1) * step).toInt().coerceAtLeast(xStart + 1))
+                var acc = 0.0
+                var valid = 0
+                var total = 0
+                for (y in yStart until yEnd) {
+                    for (x in xStart until xEnd) {
+                        total++
+                        val idx = y * size + x
+                        if (mask[idx]) {
+                            acc += norm[idx]
+                            valid++
+                        }
+                    }
+                }
+                val cellIdx = by * RELIEF_GRID_DIM + bx
+                val cov = if (total > 0) valid.toFloat() / total.toFloat() else 0f
+                if (cov >= 0.45f && zoneW > 0f) {
+                    reliefFeatures[cellIdx] = (acc / valid).toFloat()
+                    reliefWeights[cellIdx] = zoneW * cov
+                }
+            }
+        }
+
+        return BiometricFaceDescriptor(
+            hogFeatures = hogFeatures,
+            lbpFeatures = lbpFeatures,
+            reliefFeatures = reliefFeatures,
+            cellWeights = cellWeights,
+            reliefWeights = reliefWeights
+        )
+    }
+
+    /**
+     * Compares two pure luminance biometric descriptors using joint valid inner-face weights
+     * (pixels masked out on either face due to edge cutoff, hair, or collar are ignored on both).
+     */
+    fun computeBiometricDescriptorSimilarity(
+        a: BiometricFaceDescriptor,
+        b: BiometricFaceDescriptor
+    ): Double {
+        if (a.cellWeights.size != b.cellWeights.size ||
+            a.reliefWeights.size != b.reliefWeights.size
+        ) return 0.0
+
+        val jointCellWeights = FloatArray(a.cellWeights.size) { i ->
+            sqrt((a.cellWeights[i] * b.cellWeights[i]).coerceAtLeast(0f).toDouble()).toFloat()
+        }
+        val jointReliefWeights = FloatArray(a.reliefWeights.size) { i ->
+            sqrt((a.reliefWeights[i] * b.reliefWeights[i]).coerceAtLeast(0f).toDouble()).toFloat()
+        }
+
+        val hogSim = computeWeightedZeroMeanCosineSimilarity(a.hogFeatures, b.hogFeatures, jointCellWeights)
+        val lbpSim = computeWeightedZeroMeanCosineSimilarity(a.lbpFeatures, b.lbpFeatures, jointCellWeights)
+        val reliefSim = computeWeightedZeroMeanCosineSimilarity(a.reliefFeatures, b.reliefFeatures, jointReliefWeights)
+        return ((hogSim * 0.45) + (lbpSim * 0.35) + (reliefSim * 0.20)).coerceIn(0.0, 1.0)
+    }
+
+    private fun buildFaceGeometryInput(face: Face): FaceGeometryInput? {
         val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position ?: return null
         val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position ?: return null
+        val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position ?: return null
+
+        val mouthUpperCenter = face.getContour(FaceContour.UPPER_LIP_TOP)?.points?.let { pts ->
+            if (pts.isNotEmpty()) {
+                val mx = pts.map { it.x }.average().toFloat()
+                val my = pts.map { it.y }.average().toFloat()
+                PointF(mx, my)
+            } else null
+        }
+
+        val faceContour = face.getContour(FaceContour.FACE)?.points.orEmpty()
+        val faceWidthPx = if (faceContour.size >= 10) {
+            val minX = faceContour.minOf { it.x }
+            val maxX = faceContour.maxOf { it.x }
+            (maxX - minX).coerceAtLeast(face.boundingBox.width() * 0.5f)
+        } else {
+            face.boundingBox.width().toFloat()
+        }
+
+        // Rigid brow-to-eye vertical spacing (immune to smiling)
+        val browToEyeAvgPx = run {
+            val leftBrow = face.getContour(FaceContour.LEFT_EYEBROW_BOTTOM)?.points.orEmpty()
+            val rightBrow = face.getContour(FaceContour.RIGHT_EYEBROW_BOTTOM)?.points.orEmpty()
+            val leftEyeC = face.getContour(FaceContour.LEFT_EYE)?.points.orEmpty()
+            val rightEyeC = face.getContour(FaceContour.RIGHT_EYE)?.points.orEmpty()
+            if (leftBrow.isNotEmpty() && rightBrow.isNotEmpty() && leftEyeC.isNotEmpty() && rightEyeC.isNotEmpty()) {
+                val lGap = abs(leftEyeC.map { it.y }.average() - leftBrow.map { it.y }.average())
+                val rGap = abs(rightEyeC.map { it.y }.average() - rightBrow.map { it.y }.average())
+                ((lGap + rGap) / 2.0).toFloat().takeIf { it > 1f }
+            } else null
+        }
+
+        // Rigid nose bridge bone length (top -> tip)
+        val noseBridgeLengthPx = face.getContour(FaceContour.NOSE_BRIDGE)?.points?.let { pts ->
+            if (pts.size >= 2) {
+                val top = pts.first()
+                val tip = pts.last()
+                hypot((tip.x - top.x).toDouble(), (tip.y - top.y).toDouble()).toFloat().takeIf { it > 2f }
+            } else null
+        }
+
+        // Rigid nose wing width (cartilage span)
+        val noseWingWidthPx = face.getContour(FaceContour.NOSE_BOTTOM)?.points?.let { pts ->
+            if (pts.size >= 2) {
+                val minX = pts.minOf { it.x }
+                val maxX = pts.maxOf { it.x }
+                (maxX - minX).takeIf { it > 2f }
+            } else null
+        }
+
+        // Cheekbone width & lower jaw width from FACE contour at nose-level and chin-mid-level
+        val (cheekWidthPx, jawWidthPx) = if (faceContour.size >= 16) {
+            val eyeMidY = (leftEye.y + rightEye.y) / 2f
+            val noseY = nose.y
+            val chinY = faceContour.maxOf { it.y }
+            val cheekTargetY = eyeMidY + (noseY - eyeMidY) * 0.72f
+            val jawTargetY = noseY + (chinY - noseY) * 0.45f
+            val cBand = (chinY - eyeMidY).coerceAtLeast(10f) * 0.16f
+
+            val cheekPts = faceContour.filter { abs(it.y - cheekTargetY) <= cBand }
+            val jawPts = faceContour.filter { abs(it.y - jawTargetY) <= cBand }
+
+            val cWidth = if (cheekPts.size >= 2) {
+                (cheekPts.maxOf { it.x } - cheekPts.minOf { it.x }).takeIf { it > 5f }
+            } else null
+            val jWidth = if (jawPts.size >= 2) {
+                (jawPts.maxOf { it.x } - jawPts.minOf { it.x }).takeIf { it > 5f }
+            } else null
+            cWidth to jWidth
+        } else {
+            null to null
+        }
+
+        return FaceGeometryInput(
+            leftEyeX = leftEye.x,
+            leftEyeY = leftEye.y,
+            rightEyeX = rightEye.x,
+            rightEyeY = rightEye.y,
+            noseBaseX = nose.x,
+            noseBaseY = nose.y,
+            faceWidthPx = faceWidthPx,
+            yawDegrees = face.headEulerAngleY,
+            pitchDegrees = face.headEulerAngleX,
+            mouthUpperCenterX = mouthUpperCenter?.x,
+            mouthUpperCenterY = mouthUpperCenter?.y,
+            browToEyeAvgPx = browToEyeAvgPx,
+            noseBridgeLengthPx = noseBridgeLengthPx,
+            noseWingWidthPx = noseWingWidthPx,
+            cheekWidthPx = cheekWidthPx,
+            jawWidthPx = jawWidthPx
+        )
+    }
+
+    /**
+     * Warps the detected face into a canonical 64x64 pure-luminance inner-face buffer using
+     * 3-point affine rectification (LEFT_EYE, RIGHT_EYE, NOSE_BASE) to compensate for roll,
+     * scale, pitch, and mild yaw without mouth distortion. Generates a strictly inset face-contour
+     * mask so hair, ears, background, neck, and clothing collar are 100% excluded.
+     */
+    private fun extractAlignedInnerFaceLumaAndMask(
+        bitmap: Bitmap,
+        face: Face
+    ): Pair<FloatArray, BooleanArray>? {
+        val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position ?: return null
+        val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position ?: return null
+        val nose = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
+
         val pL = if (leftEye.x <= rightEye.x) leftEye else rightEye
         val pR = if (leftEye.x <= rightEye.x) rightEye else leftEye
-
         val dx = (pR.x - pL.x).toDouble()
         val dy = (pR.y - pL.y).toDouble()
         val eyeDist = hypot(dx, dy)
         if (eyeDist < 8.0) return null
 
-        val targetEyeSpan = ALIGNED_PATCH_SIZE * 0.40f
-        val scale = targetEyeSpan / eyeDist.toFloat()
-        val angleDeg = Math.toDegrees(atan2(dy, dx)).toFloat()
-        val eyeMidX = (pL.x + pR.x) / 2f
-        val eyeMidY = (pL.y + pR.y) / 2f
+        val sizeF = ALIGNED_PATCH_SIZE.toFloat()
+        val dstLx = sizeF * 0.30f
+        val dstLy = sizeF * 0.36f
+        val dstRx = sizeF * 0.70f
+        val dstRy = sizeF * 0.36f
+        val dstNx = sizeF * 0.50f
+        val dstNy = sizeF * 0.64f
 
-        val matrix = Matrix().apply {
-            postTranslate(-eyeMidX, -eyeMidY)
-            postRotate(-angleDeg)
-            postScale(scale, scale)
-            postTranslate(ALIGNED_PATCH_SIZE * 0.50f, ALIGNED_PATCH_SIZE * 0.34f)
+        val matrix = Matrix()
+        var usedAffine = false
+        if (nose != null) {
+            val ux = dx / eyeDist
+            val uy = dy / eyeDist
+            val vx = -uy
+            val vy = ux
+            val nDx = nose.x - pL.x
+            val nDy = nose.y - pL.y
+            val projAlongEyes = (nDx * ux + nDy * uy) / eyeDist
+            val dropPerp = (nDx * vx + nDy * vy) / eyeDist
+            // Guard against extreme/degenerate triangles before applying 3-point affine rectification
+            if (projAlongEyes in 0.12..0.88 && dropPerp in 0.38..1.20) {
+                val srcPts = floatArrayOf(pL.x, pL.y, pR.x, pR.y, nose.x, nose.y)
+                val dstPts = floatArrayOf(dstLx, dstLy, dstRx, dstRy, dstNx, dstNy)
+                usedAffine = matrix.setPolyToPoly(srcPts, 0, dstPts, 0, 3)
+            }
+        }
+        if (!usedAffine) {
+            val targetEyeSpan = dstRx - dstLx
+            val scale = targetEyeSpan / eyeDist.toFloat()
+            val angleDeg = Math.toDegrees(atan2(dy, dx)).toFloat()
+            val eyeMidX = (pL.x + pR.x) / 2f
+            val eyeMidY = (pL.y + pR.y) / 2f
+            matrix.apply {
+                postTranslate(-eyeMidX, -eyeMidY)
+                postRotate(-angleDeg)
+                postScale(scale, scale)
+                postTranslate(sizeF * 0.50f, dstLy)
+            }
         }
 
         val aligned = Bitmap.createBitmap(ALIGNED_PATCH_SIZE, ALIGNED_PATCH_SIZE, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(aligned)
-        val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-        canvas.drawBitmap(bitmap, matrix, paint)
-        return aligned
-    }
+        val maskBitmap = Bitmap.createBitmap(ALIGNED_PATCH_SIZE, ALIGNED_PATCH_SIZE, Bitmap.Config.ARGB_8888)
+        return try {
+            val canvas = Canvas(aligned)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawBitmap(bitmap, matrix, paint)
 
-    private fun extractAlignedPatchFeatures(patch: Bitmap): AlignedFaceDescriptor {
-        val size = ALIGNED_PATCH_SIZE
-        val pixels = IntArray(size * size)
-        patch.getPixels(pixels, 0, size, 0, 0, size, size)
+            val contourPts = face.getContour(FaceContour.FACE)?.points.orEmpty()
+            val useContourMask = contourPts.size >= 10
+            val maskCanvas = Canvas(maskBitmap)
+            maskCanvas.drawColor(Color.BLACK)
+            val maskPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.WHITE
+                style = Paint.Style.FILL
+            }
+            if (useContourMask) {
+                val rawPts = FloatArray(contourPts.size * 2)
+                contourPts.forEachIndexed { idx, pt ->
+                    rawPts[idx * 2] = pt.x
+                    rawPts[idx * 2 + 1] = pt.y
+                }
+                matrix.mapPoints(rawPts)
+                var cx = 0f
+                var cy = 0f
+                for (i in contourPts.indices) {
+                    cx += rawPts[i * 2]
+                    cy += rawPts[i * 2 + 1]
+                }
+                cx /= contourPts.size.toFloat()
+                cy /= contourPts.size.toFloat()
 
-        val luma = FloatArray(size * size)
-        val rg = FloatArray(size * size)
-        val bg = FloatArray(size * size)
-        val mask = BooleanArray(size * size)
+                // Shrink inward by 10% to guarantee hair, ears, background & clothing collar are 100% excluded
+                val path = Path()
+                for (i in contourPts.indices) {
+                    val mx = cx + (rawPts[i * 2] - cx) * 0.90f
+                    val my = cy + (rawPts[i * 2 + 1] - cy) * 0.90f
+                    if (i == 0) path.moveTo(mx, my) else path.lineTo(mx, my)
+                }
+                path.close()
+                maskCanvas.drawPath(path, maskPaint)
+            }
 
-        for (y in 0 until size) {
-            val ny = (y - 34.0f) / 28.0f
-            for (x in 0 until size) {
-                val nx = (x - 31.5f) / 26.0f
-                val idx = y * size + x
-                val inside = (nx * nx + ny * ny) <= 1.0f
-                mask[idx] = inside
-                if (inside) {
-                    val px = pixels[idx]
-                    val r = ((px shr 16) and 0xFF) / 255f
-                    val g = ((px shr 8) and 0xFF) / 255f
-                    val b = (px and 0xFF) / 255f
-                    luma[idx] = 0.299f * r + 0.587f * g + 0.114f * b
-                    rg[idx] = r - g
-                    bg[idx] = b - g
+            val pixels = IntArray(ALIGNED_PATCH_SIZE * ALIGNED_PATCH_SIZE)
+            val maskPixels = IntArray(ALIGNED_PATCH_SIZE * ALIGNED_PATCH_SIZE)
+            aligned.getPixels(pixels, 0, ALIGNED_PATCH_SIZE, 0, 0, ALIGNED_PATCH_SIZE, ALIGNED_PATCH_SIZE)
+            maskBitmap.getPixels(maskPixels, 0, ALIGNED_PATCH_SIZE, 0, 0, ALIGNED_PATCH_SIZE, ALIGNED_PATCH_SIZE)
+
+            val luma = FloatArray(ALIGNED_PATCH_SIZE * ALIGNED_PATCH_SIZE)
+            val mask = BooleanArray(ALIGNED_PATCH_SIZE * ALIGNED_PATCH_SIZE)
+            for (y in 0 until ALIGNED_PATCH_SIZE) {
+                // Hard vertical clip prevents bangs/hair at top and neck/shirt collar at bottom
+                val insideVertical = y in 6..55
+                val ny = (y - 31.0f) / 23.0f
+                for (x in 0 until ALIGNED_PATCH_SIZE) {
+                    val idx = y * ALIGNED_PATCH_SIZE + x
+                    val nx = (x - 31.5f) / 22.0f
+                    val insideFallbackOval = (nx * nx + ny * ny) <= 1.0f
+                    val inside = insideVertical && if (useContourMask) {
+                        ((maskPixels[idx] and 0xFF) > 128) && (x in 6..57)
+                    } else {
+                        insideFallbackOval
+                    }
+                    mask[idx] = inside
+                    if (inside) {
+                        val px = pixels[idx]
+                        val r = ((px shr 16) and 0xFF) / 255f
+                        val g = ((px shr 8) and 0xFF) / 255f
+                        val b = (px and 0xFF) / 255f
+                        // Pure perceptual luminance only — zero color / clothing / white-balance signal
+                        luma[idx] = 0.299f * r + 0.587f * g + 0.114f * b
+                    }
                 }
             }
+            luma to mask
+        } finally {
+            runCatching { aligned.recycle() }
+            runCatching { maskBitmap.recycle() }
         }
+    }
 
-        // Local 7x7 contrast normalization removes directional lighting bias while preserving facial features
-        val normLuma = FloatArray(size * size)
-        var sumSq = 0.0
-        var count = 0
-        for (y in 0 until size) {
-            val y0 = max(0, y - 3)
-            val y1 = min(size - 1, y + 3)
-            for (x in 0 until size) {
-                val idx = y * size + x
+    private fun buildGaussianKernel(sigma: Double, radius: Int): FloatArray {
+        val kernel = FloatArray(radius * 2 + 1)
+        var sum = 0.0
+        for (i in -radius..radius) {
+            val v = exp(-(i * i) / (2.0 * sigma * sigma))
+            kernel[i + radius] = v.toFloat()
+            sum += v
+        }
+        for (i in kernel.indices) {
+            kernel[i] = (kernel[i] / sum).toFloat()
+        }
+        return kernel
+    }
+
+    private fun separableMaskedGaussianBlur(
+        src: FloatArray,
+        mask: BooleanArray,
+        width: Int,
+        height: Int,
+        kernel: FloatArray
+    ): FloatArray {
+        val radius = kernel.size / 2
+        val temp = FloatArray(src.size)
+        val out = FloatArray(src.size)
+
+        // Horizontal pass (normalized over valid inner-face pixels so background never bleeds inward)
+        for (y in 0 until height) {
+            val rowOff = y * width
+            for (x in 0 until width) {
+                val idx = rowOff + x
                 if (!mask[idx]) continue
-                val x0 = max(0, x - 3)
-                val x1 = min(size - 1, x + 3)
-                var localSum = 0.0
-                var localCount = 0
-                for (yy in y0..y1) {
-                    val rowOff = yy * size
-                    for (xx in x0..x1) {
+                var acc = 0.0
+                var wSum = 0.0
+                for (k in -radius..radius) {
+                    val xx = x + k
+                    if (xx in 0 until width) {
                         val nIdx = rowOff + xx
                         if (mask[nIdx]) {
-                            localSum += luma[nIdx]
-                            localCount++
+                            val w = kernel[k + radius].toDouble()
+                            acc += src[nIdx] * w
+                            wSum += w
                         }
                     }
                 }
-                val diff = luma[idx] - (localSum / localCount.coerceAtLeast(1)).toFloat()
-                normLuma[idx] = diff
-                sumSq += diff * diff
-                count++
+                temp[idx] = if (wSum > 1e-6) (acc / wSum).toFloat() else src[idx]
             }
         }
-        val lumaScale = max(sqrt(sumSq / count.coerceAtLeast(1)), 1e-4).toFloat()
-        for (i in normLuma.indices) {
-            if (mask[i]) normLuma[i] /= lumaScale
-        }
 
-        // 1. 16x16 masked local-contrast luma grid
-        val lumaGridDim = 16
-        val block = size / lumaGridDim
-        val lumaGrid = FloatArray(lumaGridDim * lumaGridDim)
-        for (by in 0 until lumaGridDim) {
-            for (bx in 0 until lumaGridDim) {
+        // Vertical pass
+        for (y in 0 until height) {
+            val rowOff = y * width
+            for (x in 0 until width) {
+                val idx = rowOff + x
+                if (!mask[idx]) continue
                 var acc = 0.0
-                var c = 0
-                for (dy in 0 until block) {
-                    for (dx in 0 until block) {
-                        val idx = (by * block + dy) * size + (bx * block + dx)
-                        if (mask[idx]) {
-                            acc += normLuma[idx]
-                            c++
+                var wSum = 0.0
+                for (k in -radius..radius) {
+                    val yy = y + k
+                    if (yy in 0 until height) {
+                        val nIdx = yy * width + x
+                        if (mask[nIdx]) {
+                            val w = kernel[k + radius].toDouble()
+                            acc += temp[nIdx] * w
+                            wSum += w
                         }
                     }
                 }
-                lumaGrid[by * lumaGridDim + bx] = if (c > 0) (acc / c).toFloat() else 0f
+                out[idx] = if (wSum > 1e-6) (acc / wSum).toFloat() else temp[idx]
             }
         }
-
-        // 2. 16x16x2 signed horizontal & vertical edge gradients (direction + sign, not unsigned magnitude)
-        val signedGradGrid = FloatArray(lumaGridDim * lumaGridDim * 2)
-        val gradOffset = lumaGridDim * lumaGridDim
-        for (by in 0 until lumaGridDim) {
-            for (bx in 0 until lumaGridDim) {
-                var accGx = 0.0
-                var accGy = 0.0
-                var c = 0
-                for (dy in 0 until block) {
-                    val y = by * block + dy
-                    val ym = max(0, y - 1)
-                    val yp = min(size - 1, y + 1)
-                    for (dx in 0 until block) {
-                        val x = bx * block + dx
-                        val xm = max(0, x - 1)
-                        val xp = min(size - 1, x + 1)
-                        val idx = y * size + x
-                        if (mask[idx] && mask[y * size + xm] && mask[y * size + xp] &&
-                            mask[ym * size + x] && mask[yp * size + x]
-                        ) {
-                            accGx += normLuma[y * size + xp] - normLuma[y * size + xm]
-                            accGy += normLuma[yp * size + x] - normLuma[ym * size + x]
-                            c++
-                        }
-                    }
-                }
-                val cellIdx = by * lumaGridDim + bx
-                if (c > 0) {
-                    signedGradGrid[cellIdx] = (accGx / c).toFloat()
-                    signedGradGrid[gradOffset + cellIdx] = (accGy / c).toFloat()
-                }
-            }
-        }
-
-        // 3. 8x8x2 inner-face chrominance descriptor
-        val chromaDim = 8
-        val cBlock = size / chromaDim
-        val chromaGrid = FloatArray(chromaDim * chromaDim * 2)
-        val chromaOffset = chromaDim * chromaDim
-        for (by in 0 until chromaDim) {
-            for (bx in 0 until chromaDim) {
-                var accRg = 0.0
-                var accBg = 0.0
-                var c = 0
-                for (dy in 0 until cBlock) {
-                    for (dx in 0 until cBlock) {
-                        val idx = (by * cBlock + dy) * size + (bx * cBlock + dx)
-                        if (mask[idx]) {
-                            accRg += rg[idx]
-                            accBg += bg[idx]
-                            c++
-                        }
-                    }
-                }
-                val cellIdx = by * chromaDim + bx
-                if (c > 0) {
-                    chromaGrid[cellIdx] = (accRg / c).toFloat()
-                    chromaGrid[chromaOffset + cellIdx] = (accBg / c).toFloat()
-                }
-            }
-        }
-
-        return AlignedFaceDescriptor(
-            lumaGrid = lumaGrid,
-            signedGradGrid = signedGradGrid,
-            chromaGrid = chromaGrid
-        )
+        return out
     }
 
-    private fun computeAlignedPatchSimilarity(
-        a: AlignedFaceDescriptor,
-        b: AlignedFaceDescriptor
-    ): Double {
-        val lumaSim = computeZeroMeanCosineSimilarity(a.lumaGrid, b.lumaGrid)
-        val gradSim = computeZeroMeanCosineSimilarity(a.signedGradGrid, b.signedGradGrid)
-        val chromaSim = computeZeroMeanCosineSimilarity(a.chromaGrid, b.chromaGrid)
-        return ((lumaSim * 0.35) + (gradSim * 0.50) + (chromaSim * 0.15)).coerceIn(0.0, 1.0)
+    /**
+     * L2-Hys normalization (clamp at 0.2 then renormalize) prevents extreme single edges
+     * (like glasses frames or harsh shadows) from dominating a biometric cell.
+     */
+    private fun normalizeL2Hys(vec: FloatArray, offset: Int, length: Int) {
+        var sumSq = 0.0
+        for (i in 0 until length) {
+            val v = vec[offset + i].toDouble()
+            sumSq += v * v
+        }
+        val norm1 = sqrt(sumSq) + 1e-4
+        var sumSq2 = 0.0
+        for (i in 0 until length) {
+            val clamped = min(vec[offset + i] / norm1, 0.2).toFloat()
+            vec[offset + i] = clamped
+            sumSq2 += clamped * clamped
+        }
+        val norm2 = sqrt(sumSq2) + 1e-4
+        for (i in 0 until length) {
+            vec[offset + i] = (vec[offset + i] / norm2).toFloat()
+        }
     }
 
     private fun decodeBase64Bitmap(raw: String): Bitmap? {

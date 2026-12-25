@@ -152,8 +152,11 @@ class SawariGrowthLogicUnitTest {
 
         assertTrue(activeCampaign.isCurrentlyActive(now))
         assertFalse(expiredCampaign.isCurrentlyActive(now))
-        assertFalse(captainWithoutPass.canGoOnline(now, globalFreePassActive = false))
+        // Going online no longer requires an active Duty Pass; pass/campaign controls commission waiver.
+        assertTrue(captainWithoutPass.canGoOnline(now, globalFreePassActive = false))
         assertTrue(captainWithoutPass.canGoOnline(now, globalFreePassActive = true))
+        assertFalse(captainWithoutPass.hasDutyPassCommissionWaiver(now, globalFreePassActive = false))
+        assertTrue(captainWithoutPass.hasDutyPassCommissionWaiver(now, globalFreePassActive = true))
     }
 
     @Test
@@ -463,19 +466,90 @@ class SawariGrowthLogicUnitTest {
             onlineActive = false
         )
 
-        // Inactive pass + inactive campaign -> blocked (UI shows Duty Pass Required popup)
-        assertFalse(noPassCaptain.canGoOnline(nowMillis = now, globalFreePassActive = false))
+        // Inactive pass + inactive campaign -> still allowed On-Duty (no commission waiver)
+        assertTrue(noPassCaptain.canGoOnline(nowMillis = now, globalFreePassActive = false))
+        assertFalse(noPassCaptain.hasDutyPassCommissionWaiver(nowMillis = now, globalFreePassActive = false))
 
-        // Inactive pass + active global free campaign -> allowed
+        // Inactive pass + active global free campaign -> allowed with commission waiver
         assertTrue(noPassCaptain.canGoOnline(nowMillis = now, globalFreePassActive = true))
+        assertTrue(noPassCaptain.hasDutyPassCommissionWaiver(nowMillis = now, globalFreePassActive = true))
 
-        // Active unexpired pass -> allowed
+        // Active unexpired pass -> allowed with commission waiver
         val activePassCaptain = noPassCaptain.copy(dutyPassExpiresAt = now + 3_600_000L)
         assertTrue(activePassCaptain.canGoOnline(nowMillis = now, globalFreePassActive = false))
+        assertTrue(activePassCaptain.hasDutyPassCommissionWaiver(nowMillis = now, globalFreePassActive = false))
 
         // Suspended captain -> blocked even with active pass & campaign
         val suspendedCaptain = activePassCaptain.copy(isSuspended = true)
         assertFalse(suspendedCaptain.canGoOnline(nowMillis = now, globalFreePassActive = true))
+        assertFalse(suspendedCaptain.hasDutyPassCommissionWaiver(nowMillis = now, globalFreePassActive = true))
+    }
+
+    @Test
+    fun dutyPassWaiver_appliesPlatformFeeOnlyWhileNoPassChargesCommissionPlusFee() {
+        val adminPercent10 = OperationsSettings(
+            platformFeeInr = 2L,
+            cashWalletDebitMode = Sawari.com.model.SETTLEMENT_MODE_PERCENT,
+            cashWalletDebitPercent = 10.0,
+            onlineWalletCreditMode = Sawari.com.model.SETTLEMENT_MODE_PERCENT,
+            onlineCaptainCreditPercent = 90.0
+        )
+
+        // WITH active Duty Pass -> Platform Fee (₹2) ONLY, 0% commission
+        val withPassOps = adminPercent10.forCaptainDutyPassStatus(hasActiveDutyPass = true)
+        val passCash = calculateRideSettlement(
+            baseFareInr = 98L, platformFeeInr = 2L, discountInr = 0L,
+            walletPaidInr = 0L, cashToCollectInr = 100L, operationsSettings = withPassOps
+        )
+        val passOnline = calculateRideSettlement(
+            baseFareInr = 98L, platformFeeInr = 2L, discountInr = 0L,
+            walletPaidInr = 0L, onlinePaidInr = 100L, cashToCollectInr = 0L, operationsSettings = withPassOps
+        )
+        val passHybrid = calculateRideSettlement(
+            baseFareInr = 98L, platformFeeInr = 2L, discountInr = 0L,
+            walletPaidInr = 50L, cashToCollectInr = 50L, operationsSettings = withPassOps
+        )
+        assertEquals(2L, passCash.platformFeeDebitInr)
+        assertEquals(98L, passOnline.walletEarningCreditInr)
+        assertEquals(2L, passOnline.sawariRetainedInr)
+        assertEquals(2L, passHybrid.sawariRetainedInr)
+
+        // WITHOUT active Duty Pass -> 10% Commission (₹10) + Platform Fee (₹2) = ₹12
+        val noPassOps = adminPercent10.forCaptainDutyPassStatus(hasActiveDutyPass = false)
+        val noPassCash = calculateRideSettlement(
+            baseFareInr = 98L, platformFeeInr = 2L, discountInr = 0L,
+            walletPaidInr = 0L, cashToCollectInr = 100L, operationsSettings = noPassOps
+        )
+        val noPassOnline = calculateRideSettlement(
+            baseFareInr = 98L, platformFeeInr = 2L, discountInr = 0L,
+            walletPaidInr = 0L, onlinePaidInr = 100L, cashToCollectInr = 0L, operationsSettings = noPassOps
+        )
+        val noPassHybrid = calculateRideSettlement(
+            baseFareInr = 98L, platformFeeInr = 2L, discountInr = 0L,
+            walletPaidInr = 50L, cashToCollectInr = 50L, operationsSettings = noPassOps
+        )
+        assertEquals(12L, noPassCash.platformFeeDebitInr)
+        assertEquals(88L, noPassOnline.walletEarningCreditInr)
+        assertEquals(12L, noPassOnline.sawariRetainedInr)
+        // Hybrid: 10% of ₹50 (₹5) + ₹2 + 10% of ₹50 (₹5) = ₹12 (no double flat fee)
+        assertEquals(12L, noPassHybrid.sawariRetainedInr)
+
+        // Admin FLAT_PLUS_PERCENT with 20% commission
+        val admin20 = OperationsSettings(
+            platformFeeInr = 3L,
+            cashWalletDebitMode = Sawari.com.model.SETTLEMENT_MODE_FLAT_PLUS_PERCENT,
+            cashWalletDebitFlatInr = 3L,
+            cashWalletDebitPercent = 20.0,
+            onlineWalletCreditMode = Sawari.com.model.SETTLEMENT_MODE_FLAT_PLUS_PERCENT,
+            onlinePlatformDeductionFlatInr = 3L,
+            onlineCaptainCreditPercent = 80.0
+        )
+        val noPass20 = admin20.forCaptainDutyPassStatus(hasActiveDutyPass = false)
+        val withPass20 = admin20.forCaptainDutyPassStatus(hasActiveDutyPass = true)
+        assertEquals(23L, noPass20.resolveCashRideWalletDebitInr(100L, 3L))
+        assertEquals(77L, noPass20.resolveOnlineRideCaptainCreditInr(100L, 3L))
+        assertEquals(3L, withPass20.resolveCashRideWalletDebitInr(100L, 3L))
+        assertEquals(97L, withPass20.resolveOnlineRideCaptainCreditInr(100L, 3L))
     }
 
     @Test
@@ -570,7 +644,8 @@ class SawariGrowthLogicUnitTest {
         )
         assertFalse(removedCaptain.hasValidDutyPass(resumeTime))
         assertFalse(removedCaptain.hasActiveOrPausedDutyPass(resumeTime))
-        assertFalse(removedCaptain.canGoOnline(resumeTime, globalFreePassActive = false))
+        assertTrue(removedCaptain.canGoOnline(resumeTime, globalFreePassActive = false))
+        assertFalse(removedCaptain.hasDutyPassCommissionWaiver(resumeTime, globalFreePassActive = false))
         assertEquals(0L, removedCaptain.effectiveDutyPassRemainingMs(resumeTime))
     }
 
@@ -3408,6 +3483,11 @@ class SawariGrowthLogicUnitTest {
         assertTrue(SawariRetentionRules.shouldClearDutyOnSelfie("selfieB64", olderThan24h, now))
         assertFalse(SawariRetentionRules.shouldClearDutyOnSelfie("selfieB64", fresh10h, now))
         assertFalse(SawariRetentionRules.shouldClearDutyOnSelfie("", olderThan24h, now))
+        assertTrue(SawariRetentionRules.shouldDeleteDutySelfieLog(matched = false, livenessPassed = true, createdAtMillis = fresh10h, nowMillis = now))
+        assertTrue(SawariRetentionRules.shouldDeleteDutySelfieLog(matched = true, livenessPassed = false, createdAtMillis = fresh10h, nowMillis = now))
+        assertTrue(SawariRetentionRules.shouldDeleteDutySelfieLog(matched = true, livenessPassed = true, createdAtMillis = olderThan24h, nowMillis = now))
+        assertTrue(SawariRetentionRules.shouldDeleteDutySelfieLog(matched = true, livenessPassed = true, createdAtMillis = fresh10h, nowMillis = now, expiresAtMillis = now - 1L))
+        assertFalse(SawariRetentionRules.shouldDeleteDutySelfieLog(matched = true, livenessPassed = true, createdAtMillis = fresh10h, nowMillis = now, expiresAtMillis = now + 10_000L))
 
         // 3. Completed/Cancelled Parcel Pickup & Drop Photos > 24h (keeps order bill!)
         assertTrue(SawariRetentionRules.shouldClearParcelProofPhotos("delivered", "p1", "d1", olderThan24h, now))

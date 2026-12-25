@@ -256,7 +256,7 @@ fun SpinAndWinScreen(
                     {
                         soundEngine.playRewardClaimFanfare()
                         claimPhase = SpinClaimPhase.CLAIMED
-                        statusBannerText = "${segment.label} has been credited directly to your $walletName!"
+                        statusBannerText = "${segment.label} has been credited directly to your Bonus Wallet!"
                         statusBannerIsError = false
                     },
                     { errMsg ->
@@ -408,7 +408,7 @@ fun SpinAndWinScreen(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Win instant $walletName cash",
+                        text = "Win instant Bonus Wallet cash",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -873,7 +873,7 @@ fun SpinAndWinScreen(
                     Text(
                         text = "• Every $participantRoleLabel gets 3 Free Spins every 24 hours.\n" +
                             "• After free spins are used, each extra spin costs ₹2 deducted immediately from your $walletName.\n" +
-                            "• After the wheel stops on a cash prize, watch the full Rewarded Video Ad to credit your won prize directly to your $walletName.",
+                            "• After the wheel stops on a cash prize, watch the full Rewarded Video Ad to credit your won prize directly to your Bonus Wallet.",
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )

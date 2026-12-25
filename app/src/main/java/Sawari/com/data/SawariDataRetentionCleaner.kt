@@ -110,6 +110,19 @@ object SawariRetentionRules {
     ): Boolean = selfieBase64.isNotBlank() &&
         isOlderThanRetention(createdAtMillis, nowMillis, DATA_RETENTION_24H_MS)
 
+    /** 2B. Deletes any failed Duty-On selfie log immediately and removes entire log nodes >= 24h old. */
+    fun shouldDeleteDutySelfieLog(
+        matched: Boolean,
+        livenessPassed: Boolean,
+        createdAtMillis: Long,
+        nowMillis: Long,
+        expiresAtMillis: Long = 0L
+    ): Boolean {
+        if (!matched || !livenessPassed) return true
+        if (expiresAtMillis > 0L && nowMillis >= expiresAtMillis) return true
+        return isOlderThanRetention(createdAtMillis, nowMillis, DATA_RETENTION_24H_MS)
+    }
+
     /** 3. Completed/Cancelled Parcel Pickup & Delivery Photos > 24h (keeps order bill intact). */
     fun shouldClearParcelProofPhotos(
         status: String,
@@ -429,20 +442,28 @@ class SawariDataRetentionCleaner(
                 }
             }
 
-            // 2. Captain Duty-On Selfie logs > 24h (never touches permanent KYC selfie on /captains/{uid}/selfieBase64)
+            // 2. Captain Duty-On Selfie logs: delete failed logs immediately & delete any log >= 24h old
+            // (never touches permanent KYC selfie on /captains/{uid}/selfieBase64)
             fetchOnceOrNull("duty_selfie_logs")?.children?.forEach { snap ->
                 val logId = snap.key.orEmpty()
                 if (logId.isBlank()) return@forEach
-                val selfie = snap.str("selfieBase64")
+                val matched = snap.bool("matched")
+                val livenessPassed = if (snap.hasChild("livenessPassed")) snap.bool("livenessPassed") else matched
                 val createdAt = snap.lng("createdAt")
-                if (SawariRetentionRules.shouldClearDutyOnSelfie(selfie, createdAt, nowMillis)) {
-                    updates["duty_selfie_logs/$logId/selfieBase64"] = ""
-                    updates["duty_selfie_logs/$logId/selfiePrunedAt"] = nowMillis
+                val expiresAt = snap.lng("expiresAt")
+                if (SawariRetentionRules.shouldDeleteDutySelfieLog(
+                        matched = matched,
+                        livenessPassed = livenessPassed,
+                        createdAtMillis = createdAt,
+                        nowMillis = nowMillis,
+                        expiresAtMillis = expiresAt
+                    )
+                ) {
+                    updates["duty_selfie_logs/$logId"] = null
                     val capUid = snap.str("captainUid")
                     val dateKey = snap.str("dateKey")
                     if (capUid.isNotBlank() && dateKey.isNotBlank()) {
-                        updates["captains/$capUid/dutySelfieLogs/$dateKey/$logId/selfieBase64"] = ""
-                        updates["captains/$capUid/dutySelfieLogs/$dateKey/$logId/selfiePrunedAt"] = nowMillis
+                        updates["captains/$capUid/dutySelfieLogs/$dateKey/$logId"] = null
                     }
                     dutySelfiesCleared++
                 }
@@ -454,11 +475,19 @@ class SawariDataRetentionCleaner(
                     dateSnap.children.forEach { logSnap ->
                         val logId = logSnap.key.orEmpty()
                         if (logId.isBlank()) return@forEach
-                        val selfie = logSnap.str("selfieBase64")
+                        val matched = logSnap.bool("matched")
+                        val livenessPassed = if (logSnap.hasChild("livenessPassed")) logSnap.bool("livenessPassed") else matched
                         val createdAt = logSnap.lng("createdAt")
-                        if (SawariRetentionRules.shouldClearDutyOnSelfie(selfie, createdAt, nowMillis)) {
-                            updates["captains/$activeCaptainUid/dutySelfieLogs/$dateKey/$logId/selfieBase64"] = ""
-                            updates["captains/$activeCaptainUid/dutySelfieLogs/$dateKey/$logId/selfiePrunedAt"] = nowMillis
+                        val expiresAt = logSnap.lng("expiresAt")
+                        if (SawariRetentionRules.shouldDeleteDutySelfieLog(
+                                matched = matched,
+                                livenessPassed = livenessPassed,
+                                createdAtMillis = createdAt,
+                                nowMillis = nowMillis,
+                                expiresAtMillis = expiresAt
+                            )
+                        ) {
+                            updates["captains/$activeCaptainUid/dutySelfieLogs/$dateKey/$logId"] = null
                             dutySelfiesCleared++
                         }
                     }

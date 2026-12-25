@@ -270,6 +270,8 @@ class SawariRepository(
         val suspendedFlag = bool("isSuspended", false) || rawStatus.equals("blocked", ignoreCase = true) || rawStatus.equals("suspended", ignoreCase = true)
         val exactWallet = (Math.round(dbl("walletBalance", 0.0).coerceAtLeast(0.0) * 100.0) / 100.0)
         val wholeWallet = kotlin.math.floor(exactWallet + 1e-6).toLong().coerceAtLeast(0L)
+        val exactBonusWallet = (Math.round(dbl("bonusWalletBalance", 0.0).coerceAtLeast(0.0) * 100.0) / 100.0)
+        val wholeBonusWallet = kotlin.math.floor(exactBonusWallet + 1e-6).toLong().coerceAtLeast(0L)
         return SawariUser(
             id = key.orEmpty(),
             userId = uid,
@@ -278,7 +280,8 @@ class SawariRepository(
             totalRides = lng("totalRides", 0L),
             walletBalance = wholeWallet,
             walletBalanceExact = exactWallet,
-            bonusWalletBalance = lng("bonusWalletBalance", 0L).coerceAtLeast(0L),
+            bonusWalletBalance = wholeBonusWallet,
+            bonusWalletBalanceExact = exactBonusWallet,
             lockedBonusBalance = lng("lockedBonusBalance", 0L).coerceAtLeast(0L),
             lockedBonusExpiresAt = lng("lockedBonusExpiresAt", 0L).coerceAtLeast(0L),
             hasCompletedFirstRide = bool("hasCompletedFirstRide", false),
@@ -346,7 +349,11 @@ class SawariRepository(
         return SawariCaptain(
             id = key.orEmpty(),
             userId = uid,
-            name = str("name").ifBlank { str("fullName") }.ifBlank { str("captainName") },
+            name = str("name")
+                .ifBlank { str("fullName") }
+                .ifBlank { str("captainName") }
+                .ifBlank { str("driverName") }
+                .ifBlank { str("displayName") },
             phone = str("phone").ifBlank { uid },
             vehicleType = str("vehicleType", VehicleType.BIKE.name),
             vehicleSubType = str("vehicleSubType", VEHICLE_SUBTYPE_STANDARD),
@@ -380,7 +387,11 @@ class SawariRepository(
             promoWalletBalanceExact = dbl("promoWalletBalance", Double.NaN).let { parsed ->
                 if (parsed.isNaN()) lng("promoWalletBalance", 0L).toDouble() else parsed
             },
-            bonusWalletBalance = lng("bonusWalletBalance", 0L).coerceAtLeast(0L),
+            bonusWalletBalance = run {
+                val exact = (Math.round(dbl("bonusWalletBalance", 0.0).coerceAtLeast(0.0) * 100.0) / 100.0)
+                kotlin.math.floor(exact + 1e-6).toLong().coerceAtLeast(0L)
+            },
+            bonusWalletBalanceExact = (Math.round(dbl("bonusWalletBalance", 0.0).coerceAtLeast(0.0) * 100.0) / 100.0),
             topUpBlockedUntil = lng("topUpBlockedUntil", 0L).coerceAtLeast(0L),
             challengeId = str("challengeId"),
             challengeStartedAt = lng("challengeStartedAt", 0L),
@@ -400,7 +411,10 @@ class SawariRepository(
                 "reKycRequestedDocs",
                 "requestedKycDocs",
                 "reKycDocumentIds",
-                "requestedDocuments"
+                "requestedDocuments",
+                "rejectedDocs",
+                "rejectedDocuments",
+                "rejectedKycDocs"
             ),
             reKycReason = str("reKycReason")
                 .ifBlank { str("reKycNote") }
@@ -522,7 +536,11 @@ class SawariRepository(
             id = key.orEmpty(),
             captainId = capId,
             userId = str("userId").ifBlank { capId },
-            name = str("name").ifBlank { str("fullName") }.ifBlank { str("captainName") },
+            name = str("name")
+                .ifBlank { str("fullName") }
+                .ifBlank { str("captainName") }
+                .ifBlank { str("driverName") }
+                .ifBlank { str("displayName") },
             phone = str("phone").ifBlank { capId },
             vehicleType = str("vehicleType", VehicleType.BIKE.name),
             vehicleSubType = str("vehicleSubType", VEHICLE_SUBTYPE_STANDARD),
@@ -551,7 +569,10 @@ class SawariRepository(
                 "reKycRequestedDocs",
                 "requestedKycDocs",
                 "reKycDocumentIds",
-                "requestedDocuments"
+                "requestedDocuments",
+                "rejectedDocs",
+                "rejectedDocuments",
+                "rejectedKycDocs"
             ),
             reKycReason = str("reKycReason")
                 .ifBlank { str("reKycNote") }
@@ -985,13 +1006,14 @@ class SawariRepository(
                             if (!SawariAntiFraudGuard.isValidSpinRewardClaim(pendingAmt, segment.amountInr)) {
                                 return Transaction.abort()
                             }
-                            val liveBal = (currentData.child("walletBalance").value as? Number)?.toDouble() ?: 0.0
+                            val liveBonusBal = (currentData.child("bonusWalletBalance").value as? Number)?.toDouble() ?: 0.0
                             val prevWon = (spinNode.child("totalWonInr").value as? Number)?.toDouble() ?: 0.0
                             creditedAmount = pendingAmt
                             spinNode.child("pendingRewardInr").value = 0.0
                             spinNode.child("pendingSegmentLabel").value = ""
                             spinNode.child("totalWonInr").value = prevWon + pendingAmt
-                            currentData.child("walletBalance").value = liveBal + pendingAmt
+                            currentData.child("bonusWalletBalance").value =
+                                (Math.round((liveBonusBal + pendingAmt).coerceAtLeast(0.0) * 100.0) / 100.0)
                             currentData.child("updatedAt").value = ServerValue.TIMESTAMP
                             return Transaction.success(currentData)
                         }
@@ -1015,17 +1037,18 @@ class SawariRepository(
             val updates = mapOf<String, Any?>(
                 "users/$cleanUid/walletTransactions/spin_win_$txId" to mapOf(
                     "type" to "SPIN_AND_WIN_REWARD",
+                    "walletType" to "BONUS_WALLET",
                     "title" to "Spin & Win Reward (${segment.label})",
                     "direction" to "CREDIT",
                     "amount" to creditedAmount,
-                    "description" to "Won ${segment.label} on Sawari Spin & Win after watching Rewarded Ad.",
+                    "description" to "Bonus Wallet (Ride booking only • Non-withdrawable): Won ${segment.label} on Sawari Spin & Win after watching Rewarded Ad.",
                     "referenceId" to txId,
                     "createdAt" to ServerValue.TIMESTAMP
                 ),
                 "pushNotifications/users/$cleanUid/spin_win_$txId" to buildPushEventMap(
                     type = "spin_reward",
                     title = "You Won ${segment.label} in Spin & Win!",
-                    body = "${segment.label} has been credited directly to your Sawari Wallet.",
+                    body = "${segment.label} has been credited directly to your Bonus Wallet.",
                     channelId = Sawari.com.model.NOTIFICATION_CHANNEL_GENERAL
                 )
             )
@@ -1040,7 +1063,7 @@ class SawariRepository(
         }
     }
 
-    // ---- CAPTAIN SPIN & WIN (captains/{uid}/spinAndWin + promoWalletBalance) ----
+    // ---- CAPTAIN SPIN & WIN (captains/{uid}/spinAndWin + bonusWalletBalance for rewards) ----
 
     fun observeCaptainSpinState(captainId: String): Flow<UserSpinState> =
         observeNode(rtdb.getReference("captains").child(captainId).child("spinAndWin")) { snap ->
@@ -1182,13 +1205,14 @@ class SawariRepository(
                             if (!SawariAntiFraudGuard.isValidSpinRewardClaim(pendingAmt, segment.amountInr)) {
                                 return Transaction.abort()
                             }
-                            val liveBal = (currentData.child("promoWalletBalance").value as? Number)?.toDouble() ?: 0.0
+                            val liveBonusBal = (currentData.child("bonusWalletBalance").value as? Number)?.toDouble() ?: 0.0
                             val prevWon = (spinNode.child("totalWonInr").value as? Number)?.toDouble() ?: 0.0
                             creditedAmount = pendingAmt
                             spinNode.child("pendingRewardInr").value = 0.0
                             spinNode.child("pendingSegmentLabel").value = ""
                             spinNode.child("totalWonInr").value = prevWon + pendingAmt
-                            currentData.child("promoWalletBalance").value = liveBal + pendingAmt
+                            currentData.child("bonusWalletBalance").value =
+                                (Math.round((liveBonusBal + pendingAmt).coerceAtLeast(0.0) * 100.0) / 100.0)
                             currentData.child("updatedAt").value = ServerValue.TIMESTAMP
                             return Transaction.success(currentData)
                         }
@@ -1212,9 +1236,11 @@ class SawariRepository(
             val updates = mapOf<String, Any?>(
                 "captains/$cleanUid/promoTransactions/spin_win_$txId" to mapOf(
                     "type" to "SPIN_AND_WIN_REWARD",
+                    "walletType" to "BONUS_WALLET",
+                    "title" to "Spin & Win Reward (${segment.label})",
                     "direction" to "CREDIT",
                     "amount" to creditedAmount,
-                    "description" to "Won ${segment.label} on Captain Spin & Win after watching Rewarded Ad.",
+                    "description" to "Bonus Wallet (Duty Pass Only • Non-Withdrawable): Won ${segment.label} on Captain Spin & Win after watching Rewarded Ad.",
                     "referenceId" to txId,
                     "status" to "completed",
                     "createdAt" to ServerValue.TIMESTAMP
@@ -1222,7 +1248,7 @@ class SawariRepository(
                 "pushNotifications/captains/$cleanUid/spin_win_$txId" to buildPushEventMap(
                     type = "spin_reward",
                     title = "You Won ${segment.label} in Spin & Win!",
-                    body = "${segment.label} has been credited directly to your Captain Wallet.",
+                    body = "${segment.label} has been credited directly to your Bonus Wallet.",
                     channelId = Sawari.com.model.NOTIFICATION_CHANNEL_GENERAL
                 )
             )
@@ -1586,7 +1612,7 @@ class SawariRepository(
                             "title" to "Welcome Bonus (Locked)",
                             "direction" to "INFO",
                             "amount" to welcomeAmount,
-                            "description" to "Complete your 1st ride within ${validityHours}h to unlock ₹$welcomeAmount into usable wallet.",
+                            "description" to "Complete your 1st ride within ${validityHours}h to unlock ₹$welcomeAmount into your Bonus Wallet (Ride booking only).",
                             "referenceId" to "welcome_bonus",
                             "createdAt" to ServerValue.TIMESTAMP
                         )
@@ -1704,12 +1730,32 @@ class SawariRepository(
             val captainSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(cleanPhone))
             if (captainSnap.exists()) {
                 val parsed = captainSnap.toSawariCaptain()!!
-                val resolvedCaptain = if (parsed.trustedDeviceId.isBlank()) {
-                    val kycDevice = runCatching {
+                val resolvedCaptain = if (parsed.trustedDeviceId.isBlank() || parsed.name.isBlank()) {
+                    val kycSnap = runCatching {
                         fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
-                            .str("trustedDeviceId")
-                    }.getOrDefault("")
-                    if (kycDevice.isNotBlank()) parsed.copy(trustedDeviceId = kycDevice) else parsed
+                    }.getOrNull()
+                    val kycDevice = kycSnap?.str("trustedDeviceId").orEmpty()
+                    val kycName = kycSnap?.let {
+                        it.str("name")
+                            .ifBlank { it.str("fullName") }
+                            .ifBlank { it.str("captainName") }
+                            .ifBlank { it.str("driverName") }
+                            .ifBlank { it.str("displayName") }
+                    }.orEmpty()
+                    if (parsed.name.isBlank() && kycName.isNotBlank()) {
+                        runCatching {
+                            syncCaptainNameIfMissing(
+                                captainId = cleanPhone,
+                                name = kycName,
+                                syncCaptainNode = true,
+                                syncKycNode = true
+                            )
+                        }
+                    }
+                    parsed.copy(
+                        trustedDeviceId = parsed.trustedDeviceId.ifBlank { kycDevice },
+                        name = parsed.name.ifBlank { kycName }
+                    )
                 } else {
                     parsed
                 }
@@ -1953,12 +1999,32 @@ class SawariRepository(
                 if (capSnap.exists()) {
                     val captain = capSnap.toSawariCaptain()
                     if (captain != null) {
-                        val resolvedCaptain = if (captain.trustedDeviceId.isBlank()) {
-                            val kycDevice = runCatching {
+                        val resolvedCaptain = if (captain.trustedDeviceId.isBlank() || captain.name.isBlank()) {
+                            val kycSnap = runCatching {
                                 fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
-                                    .str("trustedDeviceId")
-                            }.getOrDefault("")
-                            if (kycDevice.isNotBlank()) captain.copy(trustedDeviceId = kycDevice) else captain
+                            }.getOrNull()
+                            val kycDevice = kycSnap?.str("trustedDeviceId").orEmpty()
+                            val kycName = kycSnap?.let {
+                                it.str("name")
+                                    .ifBlank { it.str("fullName") }
+                                    .ifBlank { it.str("captainName") }
+                                    .ifBlank { it.str("driverName") }
+                                    .ifBlank { it.str("displayName") }
+                            }.orEmpty()
+                            if (captain.name.isBlank() && kycName.isNotBlank()) {
+                                runCatching {
+                                    syncCaptainNameIfMissing(
+                                        captainId = cleanPhone,
+                                        name = kycName,
+                                        syncCaptainNode = true,
+                                        syncKycNode = true
+                                    )
+                                }
+                            }
+                            captain.copy(
+                                trustedDeviceId = captain.trustedDeviceId.ifBlank { kycDevice },
+                                name = captain.name.ifBlank { kycName }
+                            )
                         } else {
                             captain
                         }
@@ -2115,6 +2181,8 @@ class SawariRepository(
                 "captainId" to captainId,
                 "userId" to captainId,
                 "name" to cleanName,
+                "fullName" to cleanName,
+                "captainName" to cleanName,
                 "phone" to cleanPhone,
                 "vehicleType" to vehicleType.name,
                 "vehicleSubType" to normalizedSubType,
@@ -2187,7 +2255,9 @@ class SawariRepository(
     suspend fun submitCaptainReKycDocuments(
         captain: SawariCaptain,
         uploadedDocs: Map<String, String>,
-        updatedIdNumbers: Map<String, String> = emptyMap()
+        updatedIdNumbers: Map<String, String> = emptyMap(),
+        hasExistingCaptainNode: Boolean = true,
+        resetStatusToPendingOnResubmit: Boolean = false
     ): Result<Unit> {
         return try {
             val captainId = captain.userId.ifBlank { captain.id }.trim()
@@ -2200,10 +2270,10 @@ class SawariRepository(
                 .toMap()
             require(validDocs.isNotEmpty()) { "Please upload at least one requested KYC document." }
 
+            val cleanCaptainName = captain.name.trim().take(80)
             val updates = mutableMapOf<String, Any?>(
                 "kyc_requests/$captainId/captainId" to captainId,
                 "kyc_requests/$captainId/userId" to captainId,
-                "kyc_requests/$captainId/name" to captain.name.trim().take(80),
                 "kyc_requests/$captainId/phone" to captain.phone.trim().take(15),
                 "kyc_requests/$captainId/vehicleType" to captain.vehicleType,
                 "kyc_requests/$captainId/vehicleSubType" to captain.vehicleSubType,
@@ -2211,19 +2281,37 @@ class SawariRepository(
                 "kyc_requests/$captainId/reKycStatus" to "submitted",
                 "kyc_requests/$captainId/reKycSubmittedDocs" to validDocs.keys.toList(),
                 "kyc_requests/$captainId/reKycSubmittedAt" to ServerValue.TIMESTAMP,
-                "kyc_requests/$captainId/updatedAt" to ServerValue.TIMESTAMP,
-                "captains/$captainId/reKycRequired" to false,
-                "captains/$captainId/reKycStatus" to "submitted",
-                "captains/$captainId/reKycSubmittedDocs" to validDocs.keys.toList(),
-                "captains/$captainId/reKycSubmittedAt" to ServerValue.TIMESTAMP,
-                "captains/$captainId/updatedAt" to ServerValue.TIMESTAMP
+                "kyc_requests/$captainId/updatedAt" to ServerValue.TIMESTAMP
             )
+            if (cleanCaptainName.isNotBlank()) {
+                updates["kyc_requests/$captainId/name"] = cleanCaptainName
+                updates["kyc_requests/$captainId/fullName"] = cleanCaptainName
+                updates["kyc_requests/$captainId/captainName"] = cleanCaptainName
+                if (hasExistingCaptainNode) {
+                    updates["captains/$captainId/name"] = cleanCaptainName
+                    updates["captains/$captainId/fullName"] = cleanCaptainName
+                    updates["captains/$captainId/captainName"] = cleanCaptainName
+                }
+            }
+            if (resetStatusToPendingOnResubmit) {
+                updates["kyc_requests/$captainId/status"] = KycStatus.PENDING.wireValue
+            }
+            if (hasExistingCaptainNode) {
+                updates["captains/$captainId/reKycRequired"] = false
+                updates["captains/$captainId/reKycStatus"] = "submitted"
+                updates["captains/$captainId/reKycSubmittedDocs"] = validDocs.keys.toList()
+                updates["captains/$captainId/reKycSubmittedAt"] = ServerValue.TIMESTAMP
+                updates["captains/$captainId/updatedAt"] = ServerValue.TIMESTAMP
+                if (resetStatusToPendingOnResubmit) {
+                    updates["captains/$captainId/kycStatus"] = KycStatus.PENDING.wireValue
+                }
+            }
 
             validDocs.forEach { (safeKey, base64Data) ->
                 val knownType = Sawari.com.model.KycDocumentType.fromRawOrNull(safeKey)
                 if (knownType != null) {
                     updates["kyc_requests/$captainId/${knownType.firebaseBase64Field}"] = base64Data
-                    if (knownType == Sawari.com.model.KycDocumentType.SELFIE) {
+                    if (knownType == Sawari.com.model.KycDocumentType.SELFIE && hasExistingCaptainNode) {
                         updates["captains/$captainId/selfieBase64"] = base64Data
                     }
                 }
@@ -2243,7 +2331,9 @@ class SawariRepository(
                     "panNumber" -> {
                         val pan = cleaned.uppercase().take(16)
                         updates["kyc_requests/$captainId/panNumber"] = pan
-                        updates["captains/$captainId/panNumber"] = pan
+                        if (hasExistingCaptainNode) {
+                            updates["captains/$captainId/panNumber"] = pan
+                        }
                     }
                     "dlNumber" -> {
                         updates["kyc_requests/$captainId/dlNumber"] = cleaned.uppercase().take(24)
@@ -2279,6 +2369,47 @@ class SawariRepository(
         }
     }
 
+    /**
+     * Backfills a Captain's canonical name fields (`name`, `fullName`, `captainName`)
+     * on existing `/captains/{id}` and/or `/kyc_requests/{id}` nodes without creating
+     * a `/captains/{id}` node prematurely before Admin approves KYC.
+     */
+    suspend fun syncCaptainNameIfMissing(
+        captainId: String,
+        name: String,
+        syncCaptainNode: Boolean,
+        syncKycNode: Boolean
+    ): Result<Unit> {
+        return try {
+            val cleanId = captainId.trim()
+            val cleanName = name.trim().take(80)
+            if (cleanId.isBlank() || cleanName.isBlank() || (!syncCaptainNode && !syncKycNode)) {
+                return Result.success(Unit)
+            }
+            val updates = mutableMapOf<String, Any?>()
+            if (syncCaptainNode) {
+                updates["captains/$cleanId/name"] = cleanName
+                updates["captains/$cleanId/fullName"] = cleanName
+                updates["captains/$cleanId/captainName"] = cleanName
+                updates["captains/$cleanId/updatedAt"] = ServerValue.TIMESTAMP
+            }
+            if (syncKycNode) {
+                updates["kyc_requests/$cleanId/name"] = cleanName
+                updates["kyc_requests/$cleanId/fullName"] = cleanName
+                updates["kyc_requests/$cleanId/captainName"] = cleanName
+                updates["kyc_requests/$cleanId/updatedAt"] = ServerValue.TIMESTAMP
+            }
+            withTimeout(10_000L) {
+                rootRef.updateChildren(updates).await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun setCaptainOnlineState(
         captain: SawariCaptain,
         goOnline: Boolean,
@@ -2300,8 +2431,9 @@ class SawariRepository(
                 require(captain.kycStatus == KycStatus.APPROVED.wireValue) {
                     "Complete KYC approval before going online."
                 }
-                require(captain.canGoOnline(globalFreePassActive = globalFreePassActive)) {
-                    "Active Duty Pass required to go online. Activate a pass or contact Admin."
+                val reKycState = captain.reKycStatus.trim().lowercase()
+                require(!captain.reKycRequired && reKycState != "requested" && reKycState != "submitted") {
+                    "Complete pending KYC verification before going On-Duty."
                 }
             }
             val uid = captain.userId
@@ -2830,8 +2962,8 @@ class SawariRepository(
             require(captain.promoWalletBalance >= 0L) {
                 "Please clear your negative wallet balance (top-up to ₹0 or positive) before accepting rides."
             }
-            require(captain.kycStatus == KycStatus.APPROVED.wireValue && captain.canGoOnline(globalFreePassActive = globalFreePassActive)) {
-                "Verified KYC and active Duty Pass required."
+            require(captain.kycStatus == KycStatus.APPROVED.wireValue) {
+                "Verified KYC required to accept rides."
             }
             // Anti-Fraud: Block Captain from accepting their own ride (same phone OR same physical device)
             val passengerDeviceId = if (request.passengerUid.isNotBlank()) {
@@ -3524,6 +3656,13 @@ class SawariRepository(
                 ?: DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
             val maxNegativeLimitInr = if (rawMaxNeg > 0L) -rawMaxNeg else rawMaxNeg
             val livePlatformFeeInr = (liveOpsSnap?.lng("platformFeeInr", ride.platformFeeInr) ?: ride.platformFeeInr).coerceAtLeast(0L)
+            val fallbackCommPct = when {
+                liveOpsSnap?.hasChild("commissionPercent") == true ->
+                    liveOpsSnap.dbl("commissionPercent", 0.0).coerceIn(0.0, 100.0)
+                liveOpsSnap?.hasChild("captainCommissionPercent") == true ->
+                    liveOpsSnap.dbl("captainCommissionPercent", 0.0).coerceIn(0.0, 100.0)
+                else -> 0.0
+            }
             val liveOpsSettings = OperationsSettings(
                 platformFeeInr = livePlatformFeeInr,
                 captainWalletMaxNegativeLimitInr = maxNegativeLimitInr,
@@ -3532,7 +3671,11 @@ class SawariRepository(
                 cashWalletDebitFlatInr = if (liveOpsSnap?.hasChild("cashWalletDebitFlatInr") == true) {
                     liveOpsSnap.lng("cashWalletDebitFlatInr", livePlatformFeeInr).coerceAtLeast(0L)
                 } else -1L,
-                cashWalletDebitPercent = (liveOpsSnap?.dbl("cashWalletDebitPercent", 0.0) ?: 0.0).coerceIn(0.0, 100.0),
+                cashWalletDebitPercent = when {
+                    liveOpsSnap?.hasChild("cashWalletDebitPercent") == true ->
+                        liveOpsSnap.dbl("cashWalletDebitPercent", 0.0).coerceIn(0.0, 100.0)
+                    else -> fallbackCommPct
+                },
                 onlineWalletCreditMode = liveOpsSnap?.str("onlineWalletCreditMode", Sawari.com.model.SETTLEMENT_MODE_FLAT)?.uppercase()
                     ?: Sawari.com.model.SETTLEMENT_MODE_FLAT,
                 onlinePlatformDeductionFlatInr = if (liveOpsSnap?.hasChild("onlinePlatformDeductionFlatInr") == true) {
@@ -3540,12 +3683,36 @@ class SawariRepository(
                 } else -1L,
                 onlineCaptainCreditPercent = when {
                     liveOpsSnap?.hasChild("onlineCaptainCreditPercent") == true ->
-                        liveOpsSnap.dbl("onlineCaptainCreditPercent", 100.0).coerceIn(0.0, 100.0)
+                        liveOpsSnap.dbl("onlineCaptainCreditPercent", 100.0).coerceAtLeast(0.0).coerceAtMost(100.0)
                     liveOpsSnap?.hasChild("onlineCommissionPercent") == true ->
                         (100.0 - liveOpsSnap.dbl("onlineCommissionPercent", 0.0).coerceIn(0.0, 100.0)).coerceIn(0.0, 100.0)
+                    fallbackCommPct > 0.0 -> (100.0 - fallbackCommPct).coerceIn(0.0, 100.0)
                     else -> 100.0
                 }
             )
+
+            val captainUid = ride.captainUid
+            val capSnap = if (captainUid.isNotBlank()) {
+                fetchSnapshotOnce(rtdb.getReference("captains").child(captainUid))
+            } else null
+            val cap = capSnap?.toSawariCaptain()
+            val campaignSnap = runCatching {
+                fetchSnapshotOnce(rtdb.getReference("appConfig").child("globalFreePassCampaign"))
+            }.getOrNull()
+            val globalFreePassActive = campaignSnap?.let {
+                Sawari.com.model.GlobalFreePassCampaign(
+                    enabled = it.bool("enabled", false),
+                    startTimeMillis = it.lng("startTimeMillis", 0L),
+                    endTimeMillis = it.lng("endTimeMillis", 0L)
+                ).isCurrentlyActive(nowMillis)
+            } ?: false
+            val hasDutyPassWaiver = cap?.hasDutyPassCommissionWaiver(nowMillis, globalFreePassActive) == true
+            val effectiveOpsSettings = liveOpsSettings.forCaptainDutyPassStatus(hasDutyPassWaiver)
+            val commissionModelTag = if (hasDutyPassWaiver) {
+                "DUTY_PASS_PLATFORM_FEE_ONLY"
+            } else {
+                "NO_PASS_COMMISSION_PLUS_PLATFORM_FEE"
+            }
 
             val baseRideEarning = if (ride.captainEarningInr > 0L) {
                 ride.captainEarningInr
@@ -3559,7 +3726,7 @@ class SawariRepository(
                 walletPaidInr = ride.walletPaidAmount,
                 cashToCollectInr = ride.effectiveCashToPayInr,
                 onlinePaidInr = ride.onlinePaidAmount,
-                operationsSettings = liveOpsSettings
+                operationsSettings = effectiveOpsSettings
             )
 
             var promoCredited = 0L
@@ -3575,6 +3742,8 @@ class SawariRepository(
             updates["rides/$rideId/captainOnlineCreditInr"] = settlement.walletEarningCreditInr
             updates["rides/$rideId/captainCashDebitInr"] = settlement.platformFeeDebitInr
             updates["rides/$rideId/sawariCommissionInr"] = settlement.sawariRetainedInr
+            updates["rides/$rideId/dutyPassWaiverApplied"] = hasDutyPassWaiver
+            updates["rides/$rideId/commissionModel"] = commissionModelTag
 
             // Record Sawari Platform Fee / Commission Revenue atomically
             if (settlement.sawariRetainedInr > 0L) {
@@ -3593,13 +3762,14 @@ class SawariRepository(
                     "captainCashDebitInr" to settlement.platformFeeDebitInr,
                     "captainBaseEarningInr" to baseRideEarning,
                     "paymentMethod" to resolvedPaymentMethod,
-                    "cashDebitRule" to liveOpsSettings.cashDebitSummaryLabel(ride.platformFeeInr),
-                    "onlineCreditRule" to liveOpsSettings.onlineCreditSummaryLabel(ride.platformFeeInr),
+                    "dutyPassWaiverApplied" to hasDutyPassWaiver,
+                    "commissionModel" to commissionModelTag,
+                    "cashDebitRule" to effectiveOpsSettings.cashDebitSummaryLabel(ride.platformFeeInr),
+                    "onlineCreditRule" to effectiveOpsSettings.onlineCreditSummaryLabel(ride.platformFeeInr),
                     "createdAt" to ServerValue.TIMESTAMP
                 )
             }
 
-            val captainUid = ride.captainUid
             if (captainUid.isNotBlank()) {
                 // 1. Admin-Configured Cash Debit & Online Credit Wallet Settlement
                 if (settlement.promoCreditInr > 0L) {
@@ -3620,12 +3790,13 @@ class SawariRepository(
                 if (settlement.walletEarningCreditInr > 0L) {
                     walletCredited = settlement.walletEarningCreditInr
                     val walletTxKey = "ride_wallet_$rideId"
+                    val passNote = if (hasDutyPassWaiver) "Duty Pass • Platform Fee Only" else "No Duty Pass • Commission + Platform Fee"
                     val walletDesc = if (settlement.isPureWalletRide && settlement.sawariRetainedInr > 0L) {
-                        "Online Ride Credit (Ride #${rideId.takeLast(6)} • ₹${settlement.sawariRetainedInr} Sawari share retained)"
+                        "Online Ride Credit (Ride #${rideId.takeLast(6)} • $passNote • ₹${settlement.sawariRetainedInr} deducted)"
                     } else if (settlement.isPureWalletRide) {
                         "Online Ride Credit (Ride #${rideId.takeLast(6)})"
                     } else {
-                        "Ride Online/Wallet Share Credited (#${rideId.takeLast(6)})"
+                        "Ride Online/Wallet Share Credited (#${rideId.takeLast(6)} • $passNote)"
                     }
                     updates["captains/$captainUid/promoTransactions/$walletTxKey"] = mapOf(
                         "type" to "RIDE_WALLET_CREDIT",
@@ -3640,10 +3811,11 @@ class SawariRepository(
 
                 if (settlement.platformFeeDebitInr > 0L) {
                     val feeTxKey = "platform_fee_$rideId"
-                    val debitDesc = if (liveOpsSettings.effectiveCashWalletDebitMode != Sawari.com.model.SETTLEMENT_MODE_FLAT) {
-                        "Cash Ride Commission (${liveOpsSettings.cashDebitSummaryLabel(ride.platformFeeInr)}) • Ride #${rideId.takeLast(6)}"
+                    val passNote = if (hasDutyPassWaiver) "Duty Pass • Platform Fee Only" else "No Duty Pass • Commission + Platform Fee"
+                    val debitDesc = if (effectiveOpsSettings.effectiveCashWalletDebitMode != Sawari.com.model.SETTLEMENT_MODE_FLAT) {
+                        "Cash Ride Deduction ($passNote: ${effectiveOpsSettings.cashDebitSummaryLabel(ride.platformFeeInr)}) • Ride #${rideId.takeLast(6)}"
                     } else {
-                        "Cash Ride Wallet Deduction (${liveOpsSettings.cashDebitSummaryLabel(ride.platformFeeInr)}) • Ride #${rideId.takeLast(6)}"
+                        "Cash Ride Platform Fee ($passNote: ${effectiveOpsSettings.cashDebitSummaryLabel(ride.platformFeeInr)}) • Ride #${rideId.takeLast(6)}"
                     }
                     updates["captains/$captainUid/promoTransactions/$feeTxKey"] = mapOf(
                         "type" to "PLATFORM_FEE_ADJUSTMENT",
@@ -3662,8 +3834,6 @@ class SawariRepository(
                 }
 
                 // 2. Auto Off-Duty Check + Automated Ride Challenge Progress
-                val capSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(captainUid))
-                val cap = capSnap.toSawariCaptain()
                 val passengerSnapForFraud = if (ride.passengerUid.isNotBlank()) {
                     runCatching { fetchSnapshotOnce(rtdb.getReference("users").child(ride.passengerUid)) }.getOrNull()
                 } else null
@@ -3935,14 +4105,15 @@ class SawariRepository(
                     if (passenger.lockedBonusBalance > 0L) {
                         val bonusAmt = passenger.lockedBonusBalance
                         if (passenger.lockedBonusExpiresAt == 0L || nowMillis < passenger.lockedBonusExpiresAt) {
-                            updates["users/$passengerUid/walletBalance"] = ServerValue.increment(bonusAmt)
+                            updates["users/$passengerUid/bonusWalletBalance"] = ServerValue.increment(bonusAmt)
                             updates["users/$passengerUid/lockedBonusBalance"] = 0L
                             updates["users/$passengerUid/walletTransactions/welcome_unlocked"] = mapOf(
                                 "type" to "WELCOME_UNLOCKED",
+                                "walletType" to "BONUS_WALLET",
                                 "title" to "Welcome Bonus Unlocked",
                                 "direction" to "CREDIT",
                                 "amount" to bonusAmt,
-                                "description" to "1st ride completed in time! ₹$bonusAmt unlocked into usable wallet.",
+                                "description" to "1st ride completed in time! ₹$bonusAmt unlocked into your Bonus Wallet (Ride booking only • Non-withdrawable).",
                                 "referenceId" to rideId,
                                 "createdAt" to ServerValue.TIMESTAMP
                             )
@@ -4437,10 +4608,12 @@ class SawariRepository(
     // ---- CAPTAIN ON-DUTY SELFIE VERIFICATION LOGS ----
 
     /**
-     * Records an On-Duty live selfie verification attempt in Firebase WITHOUT duplicating
+     * Records a VERIFIED On-Duty live selfie in Firebase WITHOUT duplicating
      * the heavy Base64 image across two nodes:
+     * - Failed verification attempts are NOT saved.
      * - Full Base64 image is stored ONCE under `duty_selfie_logs/{logId}`
      * - Lightweight metadata index is stored under `captains/{uid}/dutySelfieLogs/{dateKey}/{logId}`
+     * - Entries are tagged with `expiresAt` (24 hours) and auto-deleted by [SawariDataRetentionCleaner].
      */
     suspend fun recordOnDutySelfieLog(
         captain: SawariCaptain,
@@ -4450,8 +4623,12 @@ class SawariRepository(
         failureReason: String,
         selfieBase64: String
     ): Result<Unit> {
+        if (!matched || !livenessPassed) {
+            return Result.success(Unit)
+        }
         return try {
             val nowMillis = System.currentTimeMillis()
+            val expiresAtMillis = nowMillis + DATA_RETENTION_24H_MS
             val dateKey = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.US)
                 .format(java.util.Date(nowMillis))
             val logId = rtdb.getReference("duty_selfie_logs").push().key ?: "selfie_$nowMillis"
@@ -4461,36 +4638,29 @@ class SawariRepository(
                 "captainPhone" to captain.phone.take(15),
                 "vehicleNumber" to captain.vehicleNumber.take(24),
                 "dateKey" to dateKey,
-                "matched" to matched,
-                "livenessPassed" to livenessPassed,
+                "matched" to true,
+                "livenessPassed" to true,
                 "confidenceScore" to confidenceScore,
-                "failureReason" to failureReason.take(240),
+                "failureReason" to "",
                 "selfieBase64" to selfieBase64,
-                "createdAt" to ServerValue.TIMESTAMP
+                "createdAt" to ServerValue.TIMESTAMP,
+                "expiresAt" to expiresAtMillis
             )
             // Lightweight captain index without duplicating Base64 blob
             val lightweightSummary = mapOf(
                 "logId" to logId,
                 "dateKey" to dateKey,
-                "matched" to matched,
-                "livenessPassed" to livenessPassed,
+                "matched" to true,
+                "livenessPassed" to true,
                 "confidenceScore" to confidenceScore,
-                "failureReason" to failureReason.take(240),
-                "createdAt" to ServerValue.TIMESTAMP
+                "failureReason" to "",
+                "createdAt" to ServerValue.TIMESTAMP,
+                "expiresAt" to expiresAtMillis
             )
-            val updates = mutableMapOf<String, Any?>(
+            val updates = mapOf<String, Any?>(
                 "duty_selfie_logs/$logId" to fullPayload,
                 "captains/${captain.userId}/dutySelfieLogs/$dateKey/$logId" to lightweightSummary
             )
-            if (!matched) {
-                val adminLogKey = rtdb.getReference("admin_logs").push().key ?: "log_$nowMillis"
-                val pct = (confidenceScore * 100.0).toInt()
-                updates["admin_logs/$adminLogKey"] = adminLogMap(
-                    action = "ON_DUTY_FACE_VERIFY_FAILED",
-                    targetId = captain.userId,
-                    details = "On-Duty face verification FAILED for ${captain.name} (${captain.phone}, score=${pct}%): ${failureReason.ifBlank { "Face mismatch" }}"
-                )
-            }
             rootRef.updateChildren(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {

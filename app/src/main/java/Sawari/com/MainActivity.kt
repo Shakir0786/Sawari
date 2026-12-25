@@ -871,7 +871,13 @@ private fun SawariUserRoleHost(
                         }
                     }
 
-                    AppRole.USER_SCHEDULED_RIDES -> UserScheduledRideScreen(
+                    AppRole.USER_SCHEDULED_RIDES -> {
+                        if (!featureConfig.scheduledRidesEnabled) {
+                            LaunchedEffect(Unit) {
+                                viewModel.navigateTo(AppRole.USER_HOME)
+                            }
+                        } else {
+                        UserScheduledRideScreen(
                         currentPickup = pickupLocation,
                         fareSettings = fareSettings,
                         myScheduledRides = userScheduledRides,
@@ -903,8 +909,16 @@ private fun SawariUserRoleHost(
                         onCancelScheduledRide = viewModel::cancelScheduledRide,
                         onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
                     )
+                        }
+                    }
 
-                    AppRole.USER_PARCEL_DELIVERY -> UserParcelDeliveryScreen(
+                    AppRole.USER_PARCEL_DELIVERY -> {
+                        if (!featureConfig.parcelDeliveryEnabled) {
+                            LaunchedEffect(Unit) {
+                                viewModel.navigateTo(AppRole.USER_HOME)
+                            }
+                        } else {
+                        UserParcelDeliveryScreen(
                         currentPickup = pickupLocation,
                         featureConfig = featureConfig,
                         myParcels = userParcels,
@@ -948,8 +962,16 @@ private fun SawariUserRoleHost(
                         onCancelParcelOrder = viewModel::cancelParcelOrder,
                         onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
                     )
+                        }
+                    }
 
-                    AppRole.USER_RENTAL_OUTSTATION -> UserRentalOutstationScreen(
+                    AppRole.USER_RENTAL_OUTSTATION -> {
+                        if (!featureConfig.rentalsOutstationEnabled) {
+                            LaunchedEffect(Unit) {
+                                viewModel.navigateTo(AppRole.USER_HOME)
+                            }
+                        } else {
+                        UserRentalOutstationScreen(
                         currentPickup = pickupLocation,
                         featureConfig = featureConfig,
                         myBookings = userRentalOutstation,
@@ -983,6 +1005,8 @@ private fun SawariUserRoleHost(
                         onCancelBooking = viewModel::cancelRentalOutstationBooking,
                         onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
                     )
+                        }
+                    }
 
                     else -> Unit
                 }
@@ -1258,14 +1282,60 @@ private fun SawariCaptainRoleHost(
             val applicant = captainProfileOrApplicant
             val kyc = (currentKycState as? UiState.Success<KycRequest?>)?.data
             when {
-                applicant != null -> CaptainKycStatusScreen(
-                    captain = applicant,
-                    kycRequest = kyc,
-                    onReuploadDocuments = { viewModel.navigateTo(AppRole.CAPTAIN_KYC) },
-                    onLoginToDashboard = { viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD) },
-                    onLogout = viewModel::logoutCaptainSession,
-                    onBack = { viewModel.navigateTo(AppRole.LANDING) }
-                )
+                applicant != null -> {
+                    val statusSummary = remember(applicant, kyc) {
+                        Sawari.com.model.resolveCaptainKycUiSummary(captain = applicant, kycRequest = kyc)
+                    }
+                    val isLocked = statusSummary.status != Sawari.com.model.CaptainKycUiStatus.VERIFIED
+                    if (statusSummary.showReUploadButton) {
+                        Sawari.com.ui.screens.CaptainKycCenterScreen(
+                            captain = applicant,
+                            kycRequest = kyc,
+                            isBusy = isBusy,
+                            isLocked = true,
+                            onLogout = viewModel::logoutCaptainSession,
+                            onCompressUri = viewModel::compressSelectedUri,
+                            onSubmitReKycDocuments = { uploadedDocs, updatedIdNumbers, onDone ->
+                                viewModel.submitCaptainReKycDocuments(
+                                    captain = applicant,
+                                    uploadedDocs = uploadedDocs,
+                                    updatedIdNumbers = updatedIdNumbers,
+                                    onSuccessCallback = onDone
+                                )
+                            },
+                            onShowMessage = viewModel::showMessage,
+                            onBack = { hostActivity?.moveTaskToBack(true) }
+                        )
+                    } else {
+                        CaptainKycStatusScreen(
+                            captain = applicant,
+                            kycRequest = kyc,
+                            isLocked = isLocked,
+                            onReuploadDocuments = {
+                                if (statusSummary.showReUploadButton) {
+                                    viewModel.openCaptainKycCenter()
+                                } else {
+                                    viewModel.navigateTo(AppRole.CAPTAIN_KYC)
+                                }
+                            },
+                            onLoginToDashboard = {
+                                if (statusSummary.status == Sawari.com.model.CaptainKycUiStatus.VERIFIED) {
+                                    viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD)
+                                } else {
+                                    viewModel.showMessage("Please wait for KYC approval before accessing the dashboard.")
+                                }
+                            },
+                            onLogout = viewModel::logoutCaptainSession,
+                            onBack = {
+                                if (isLocked) {
+                                    hostActivity?.moveTaskToBack(true)
+                                } else {
+                                    viewModel.navigateTo(AppRole.LANDING)
+                                }
+                            }
+                        )
+                    }
+                }
                 currentKycState is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     CircularProgressIndicator(color = SawariAmber)
                 }
@@ -1276,6 +1346,65 @@ private fun SawariCaptainRoleHost(
                 )
                 else -> SessionRecoveryView(
                     message = "KYC application not found. Please Sign Up or Login again.",
+                    onRetry = viewModel::retryActiveSession,
+                    onBackToLogin = viewModel::logoutCaptainSession
+                )
+            }
+            return
+        }
+        AppRole.CAPTAIN_KYC_CENTER -> {
+            val applicant = captainProfileOrApplicant
+            val kyc = (currentKycState as? UiState.Success<KycRequest?>)?.data
+            when {
+                applicant != null -> {
+                    val centerSummary = remember(applicant, kyc) {
+                        Sawari.com.model.resolveCaptainKycUiSummary(captain = applicant, kycRequest = kyc)
+                    }
+                    val isLocked = centerSummary.status != Sawari.com.model.CaptainKycUiStatus.VERIFIED
+                    if (isLocked && !centerSummary.showReUploadButton) {
+                        CaptainKycStatusScreen(
+                            captain = applicant,
+                            kycRequest = kyc,
+                            isLocked = true,
+                            onReuploadDocuments = { viewModel.openCaptainKycCenter() },
+                            onLoginToDashboard = {
+                                viewModel.showMessage("Please wait for KYC approval before accessing the dashboard.")
+                            },
+                            onLogout = viewModel::logoutCaptainSession,
+                            onBack = { hostActivity?.moveTaskToBack(true) }
+                        )
+                    } else {
+                        Sawari.com.ui.screens.CaptainKycCenterScreen(
+                            captain = applicant,
+                            kycRequest = kyc,
+                            isBusy = isBusy,
+                            isLocked = isLocked,
+                            onLogout = if (isLocked) viewModel::logoutCaptainSession else null,
+                            onCompressUri = viewModel::compressSelectedUri,
+                            onSubmitReKycDocuments = { uploadedDocs, updatedIdNumbers, onDone ->
+                                viewModel.submitCaptainReKycDocuments(
+                                    captain = applicant,
+                                    uploadedDocs = uploadedDocs,
+                                    updatedIdNumbers = updatedIdNumbers,
+                                    onSuccessCallback = onDone
+                                )
+                            },
+                            onShowMessage = viewModel::showMessage,
+                            onBack = {
+                                if (isLocked) {
+                                    hostActivity?.moveTaskToBack(true)
+                                } else {
+                                    viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD)
+                                }
+                            }
+                        )
+                    }
+                }
+                currentKycState is UiState.Loading -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = SawariAmber)
+                }
+                else -> SessionRecoveryView(
+                    message = "KYC session not found. Please login again.",
                     onRetry = viewModel::retryActiveSession,
                     onBackToLogin = viewModel::logoutCaptainSession
                 )
@@ -1295,13 +1424,86 @@ private fun SawariCaptainRoleHost(
             onBackToLogin = viewModel::logoutCaptainSession
         )
         is UiState.Success<SawariCaptain?> -> {
-            val captain = state.data
+            val rawCaptain = state.data
+            val captainKyc = (currentKycState as? UiState.Success<KycRequest?>)?.data
+            val captain = remember(rawCaptain, captainKyc) {
+                rawCaptain?.copy(
+                    name = rawCaptain.name.ifBlank { captainKyc?.name.orEmpty() },
+                    selfieBase64 = rawCaptain.selfieBase64.ifBlank { captainKyc?.selfieBase64.orEmpty() }
+                )
+            }
+            LaunchedEffect(rawCaptain?.userId, rawCaptain?.name, captainKyc?.name) {
+                val capId = rawCaptain?.userId.orEmpty()
+                val kycName = captainKyc?.name?.trim().orEmpty()
+                if (rawCaptain != null && capId.isNotBlank() && rawCaptain.name.isBlank() && kycName.isNotBlank()) {
+                    viewModel.syncCaptainNameIfMissing(
+                        captainId = capId,
+                        name = kycName,
+                        syncCaptainNode = true,
+                        syncKycNode = true
+                    )
+                }
+            }
+            val captainKycSummary = remember(captain, captainKyc) {
+                captain?.let { Sawari.com.model.resolveCaptainKycUiSummary(captain = it, kycRequest = captainKyc) }
+            }
+            val isCaptainKycLocked = captain != null &&
+                captainKycSummary?.status != Sawari.com.model.CaptainKycUiStatus.VERIFIED &&
+                !hasOngoingCaptainRide
+            LaunchedEffect(captain?.userId, captain?.onlineActive, isCaptainKycLocked, hasOngoingCaptainRide) {
+                if (captain != null && captain.onlineActive && isCaptainKycLocked && !hasOngoingCaptainRide) {
+                    viewModel.toggleCaptainOnline(captain, false)
+                }
+            }
             if (captain == null) {
                 SessionRecoveryView(
                     message = "Captain account awaits Admin KYC approval before accessing the dashboard.",
                     onRetry = viewModel::retryActiveSession,
                     onBackToLogin = viewModel::logoutCaptainSession
                 )
+            } else if (currentKycState is UiState.Loading && !hasOngoingCaptainRide) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = SawariAmber)
+                }
+            } else if (isCaptainKycLocked && captainKycSummary != null) {
+                if (captainKycSummary.showReUploadButton) {
+                    Sawari.com.ui.screens.CaptainKycCenterScreen(
+                        captain = captain,
+                        kycRequest = captainKyc,
+                        isBusy = isBusy,
+                        isLocked = true,
+                        onLogout = viewModel::logoutCaptainSession,
+                        onCompressUri = viewModel::compressSelectedUri,
+                        onSubmitReKycDocuments = { uploadedDocs, updatedIdNumbers, onDone ->
+                            viewModel.submitCaptainReKycDocuments(
+                                captain = captain,
+                                uploadedDocs = uploadedDocs,
+                                updatedIdNumbers = updatedIdNumbers,
+                                onSuccessCallback = onDone
+                            )
+                        },
+                        onShowMessage = viewModel::showMessage,
+                        onBack = { hostActivity?.moveTaskToBack(true) }
+                    )
+                } else {
+                    CaptainKycStatusScreen(
+                        captain = captain,
+                        kycRequest = captainKyc,
+                        isLocked = true,
+                        onReuploadDocuments = {
+                            if (captainKycSummary.showReUploadButton) {
+                                viewModel.openCaptainKycCenter()
+                            } else {
+                                viewModel.navigateTo(AppRole.CAPTAIN_KYC)
+                            }
+                        },
+                        onLoginToDashboard = {
+                            viewModel.showMessage("Please wait for KYC approval before accessing the dashboard.")
+                        },
+                        onLogout = viewModel::logoutCaptainSession,
+                        onBack = { hostActivity?.moveTaskToBack(true) }
+                    )
+                }
             } else if (
                 currentRole != AppRole.CAPTAIN_ANALYTICS &&
                 currentRole != AppRole.CAPTAIN_REFERRAL &&
@@ -1359,7 +1561,11 @@ private fun SawariCaptainRoleHost(
                     CaptainServiceOrdersScreen(
                         captainUid = captain.userId,
                         featureConfig = featureConfig,
-                        operationsSettings = operationsSettings,
+                        operationsSettings = operationsSettings.forCaptainDutyPassStatus(
+                            captain.hasDutyPassCommissionWaiver(
+                                globalFreePassActive = globalFreePassCampaign.isCurrentlyActive()
+                            )
+                        ),
                         scheduledRides = captainScheduledRides,
                         parcels = captainParcels,
                         parcelHistory = captainParcelHistory,
@@ -1410,15 +1616,8 @@ private fun SawariCaptainRoleHost(
                         LaunchedEffect(captain.userId) {
                             viewModel.enforceCaptainOfflineOnStartupIfIdle(captain)
                         }
-                        val dashboardKyc = (currentKycState as? UiState.Success<KycRequest?>)?.data
-                        val hydratedCaptain = remember(captain, dashboardKyc) {
-                            captain.copy(
-                                name = captain.name.ifBlank { dashboardKyc?.name.orEmpty() },
-                                selfieBase64 = captain.selfieBase64.ifBlank { dashboardKyc?.selfieBase64.orEmpty() }
-                            )
-                        }
                         CaptainDashboardScreen(
-                            captain = hydratedCaptain,
+                            captain = captain,
                             onlineCaptains = onlineCaptains,
                             openDispatchRequests = openDispatchRequests,
                             captainRides = captainRides,
@@ -1548,23 +1747,6 @@ private fun SawariCaptainRoleHost(
                             onBack = { viewModel.navigateTo(AppRole.LANDING) }
                         )
                     }
-
-                    AppRole.CAPTAIN_KYC_CENTER -> Sawari.com.ui.screens.CaptainKycCenterScreen(
-                        captain = captain,
-                        kycRequest = (currentKycState as? UiState.Success<KycRequest?>)?.data,
-                        isBusy = isBusy,
-                        onCompressUri = viewModel::compressSelectedUri,
-                        onSubmitReKycDocuments = { uploadedDocs, updatedIdNumbers, onDone ->
-                            viewModel.submitCaptainReKycDocuments(
-                                captain = captain,
-                                uploadedDocs = uploadedDocs,
-                                updatedIdNumbers = updatedIdNumbers,
-                                onSuccessCallback = onDone
-                            )
-                        },
-                        onShowMessage = viewModel::showMessage,
-                        onBack = { viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD) }
-                    )
 
                     AppRole.CAPTAIN_ANALYTICS -> CaptainAnalyticsDashboardScreen(
                         captain = captain,
@@ -1720,10 +1902,20 @@ private fun SawariCaptainRoleHost(
                         }
                     }
 
-                    AppRole.CAPTAIN_SERVICE_ORDERS -> CaptainServiceOrdersScreen(
+                    AppRole.CAPTAIN_SERVICE_ORDERS -> {
+                        if (!featureConfig.hasAnyMoreSawariServiceEnabled && captainActiveOrderLock == null) {
+                            LaunchedEffect(Unit) {
+                                viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD)
+                            }
+                        } else {
+                        CaptainServiceOrdersScreen(
                         captainUid = captain.userId,
                         featureConfig = featureConfig,
-                        operationsSettings = operationsSettings,
+                        operationsSettings = operationsSettings.forCaptainDutyPassStatus(
+                            captain.hasDutyPassCommissionWaiver(
+                                globalFreePassActive = globalFreePassCampaign.isCurrentlyActive()
+                            )
+                        ),
                         scheduledRides = captainScheduledRides,
                         parcels = captainParcels,
                         parcelHistory = captainParcelHistory,
@@ -1763,6 +1955,8 @@ private fun SawariCaptainRoleHost(
                         onCompleteRentalWithPayment = { id, isQr -> viewModel.captainCompleteRentalOutstationWithSettlement(id, captain.userId, isOnlineQrPayment = isQr) },
                         onBack = { viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD) }
                     )
+                        }
+                    }
 
                     else -> Unit
                 }

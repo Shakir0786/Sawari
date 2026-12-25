@@ -119,4 +119,27 @@ class SawariBonusWalletUnitTest {
         assertEquals(30L, deduction.mainDeductedInr)
         assertEquals(0L, deduction.remainingShortfallInr)
     }
+
+    @Test
+    fun `bonus wallet preserves fractional spin reward formatting without inflating usable whole rupees`() {
+        val user = SawariUser(
+            userId = "9999988888",
+            walletBalance = 0L,
+            bonusWalletBalance = 1L,
+            bonusWalletBalanceExact = 1.50
+        )
+        assertEquals("₹1.50", user.formattedBonusWalletBalance)
+        assertEquals("₹0", user.formattedWalletBalance)
+        assertEquals(1L, user.totalRideUsableWalletBalance)
+
+        val captain = SawariCaptain(
+            userId = "9876543210",
+            promoWalletBalance = 0L,
+            bonusWalletBalance = 0L,
+            bonusWalletBalanceExact = 0.50
+        )
+        assertEquals("₹0.50", captain.formattedBonusWalletBalance)
+        assertEquals("₹0", captain.formattedPromoWalletBalance)
+        assertEquals(0L, captain.totalDutyPassUsableBalance)
+    }
 }

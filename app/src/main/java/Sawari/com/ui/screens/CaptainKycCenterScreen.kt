@@ -31,10 +31,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.rounded.Badge
 import androidx.compose.material.icons.rounded.CameraAlt
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.HourglassTop
@@ -121,7 +121,9 @@ fun CaptainKycCenterScreen(
         onSuccess: () -> Unit
     ) -> Unit,
     onShowMessage: (String) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    isLocked: Boolean = false,
+    onLogout: (() -> Unit)? = null
 ) {
     BackHandler(onBack = onBack)
 
@@ -130,9 +132,6 @@ fun CaptainKycCenterScreen(
         resolveCaptainKycUiSummary(captain = captain, kycRequest = kycRequest)
     }
 
-    var showUploadPanel by remember(kycSummary.status, kycSummary.requestedDocs) {
-        mutableStateOf(false)
-    }
     val uploadedDocs = remember(captain.userId, kycSummary.requestedDocs) {
         mutableStateMapOf<String, String>()
     }
@@ -285,24 +284,31 @@ fun CaptainKycCenterScreen(
                     modifier = Modifier
                         .statusBarsPadding()
                         .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                        .padding(
+                            start = if (isLocked) 16.dp else 8.dp,
+                            end = 8.dp,
+                            top = 8.dp,
+                            bottom = 8.dp
+                        ),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier
-                            .size(48.dp)
-                            .testTag("captain_kyc_back_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                            contentDescription = "Back",
-                            tint = TextPrimary
-                        )
+                    if (!isLocked) {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("captain_kyc_back_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                contentDescription = "Back",
+                                tint = TextPrimary
+                            )
+                        }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Captain KYC & Documents",
+                            text = if (kycSummary.showReUploadButton) "KYC Re-Upload" else "Captain KYC & Documents",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold,
@@ -321,7 +327,7 @@ fun CaptainKycCenterScreen(
                         shape = CircleShape,
                         color = statusSurface,
                         border = BorderStroke(1.dp, statusColor.copy(alpha = 0.5f)),
-                        modifier = Modifier.padding(end = 8.dp)
+                        modifier = Modifier.padding(end = if (isLocked && onLogout != null) 4.dp else 8.dp)
                     ) {
                         Text(
                             text = kycSummary.badgeLabel,
@@ -332,6 +338,20 @@ fun CaptainKycCenterScreen(
                                 .padding(horizontal = 10.dp, vertical = 4.dp)
                                 .testTag("captain_kyc_status_pill")
                         )
+                    }
+                    if (isLocked && onLogout != null) {
+                        IconButton(
+                            onClick = onLogout,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("captain_kyc_logout_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Logout,
+                                contentDescription = "Logout",
+                                tint = SawariCoral
+                            )
+                        }
                     }
                 }
             }
@@ -423,63 +443,13 @@ fun CaptainKycCenterScreen(
                             }
                         }
 
-                        // Prominent Re-Upload CTA Button — ONLY visible when Admin requests Re-KYC documents
-                        if (kycSummary.showReUploadButton) {
-                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text(
-                                    text = "Requested Document IDs (${kycSummary.requestedDocs.size}): " +
-                                        kycSummary.requestedDocs.joinToString(", ") { it.displayTitle },
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = TextPrimary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                                Button(
-                                    onClick = { showUploadPanel = !showUploadPanel },
-                                    enabled = !isBusy,
-                                    colors = ButtonDefaults.buttonColors(
-                                        containerColor = SawariAmber,
-                                        contentColor = OnAmberText
-                                    ),
-                                    shape = RoundedCornerShape(14.dp),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(48.dp)
-                                        .testTag("captain_kyc_open_reupload_button")
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.CloudUpload,
-                                        contentDescription = "Upload Requested KYC Documents",
-                                        modifier = Modifier.size(20.dp)
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = if (showUploadPanel) {
-                                            "Hide Document Upload Form"
-                                        } else {
-                                            "Upload Requested Documents"
-                                        },
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
+                        // Notice stays concise; requested upload card(s) appear directly below without extra toggles.
                     }
                 }
             }
 
-            // 2. Interactive Admin Re-KYC Upload Form (expanded when Captain clicks the visible Upload button)
-            if (kycSummary.showReUploadButton && showUploadPanel) {
-                item(key = "rekyc_upload_section_header") {
-                    Text(
-                        text = "Upload Requested Documents",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = SawariAmberBright,
-                        fontWeight = FontWeight.ExtraBold
-                    )
-                }
+            // 2. Targeted Admin Re-KYC Upload Form — ONLY requested document(s)/selfie are shown
+            if (kycSummary.showReUploadButton) {
 
                 items(
                     items = kycSummary.requestedDocs,
@@ -528,7 +498,6 @@ fun CaptainKycCenterScreen(
                                         .toMap()
                                     onSubmitReKycDocuments(docsPayload, idPayload) {
                                         uploadedDocs.clear()
-                                        showUploadPanel = false
                                     }
                                 }
                             },
@@ -552,7 +521,7 @@ fun CaptainKycCenterScreen(
                                 Spacer(Modifier.width(8.dp))
                             }
                             Text(
-                                text = "Submit Documents for Verification",
+                                text = "Submit for Verification",
                                 style = MaterialTheme.typography.labelLarge,
                                 fontWeight = FontWeight.ExtraBold,
                                 maxLines = 1,
@@ -563,122 +532,108 @@ fun CaptainKycCenterScreen(
                 }
             }
 
-            // 3. Captain Registered ID Summary Card
-            item(key = "kyc_id_details") {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = CharcoalSurface,
-                    border = BorderStroke(1.dp, GlassBorder),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
+            // 3. Captain Registered ID Summary Card (ONLY shown when KYC is fully Verified; hidden during re-upload & pending review)
+            if (kycSummary.status == CaptainKycUiStatus.VERIFIED) {
+                item(key = "kyc_id_details") {
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = CharcoalSurface,
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Badge,
-                                contentDescription = "Identity Details",
-                                tint = SawariBlue,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = "Registered Identity & Vehicle Details",
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.ExtraBold
-                            )
-                        }
-                        HorizontalDivider(color = GlassBorder)
-                        KycDetailRow("Captain Name", captain.name.ifBlank { kycRequest?.name.orEmpty().ifBlank { "—" } })
-                        KycDetailRow("Phone", captain.phone.ifBlank { captain.userId })
-                        KycDetailRow("Vehicle Number", captain.vehicleNumber.ifBlank { kycRequest?.vehicleNumber.orEmpty().ifBlank { "—" } })
-                        KycDetailRow("Aadhaar Number", maskAadhaarNumber(kycRequest?.aadhaarNumber.orEmpty()))
-                        val panVal = kycRequest?.panNumber?.ifBlank { captain.panNumber }.orEmpty()
-                        if (panVal.isNotBlank()) {
-                            KycDetailRow("PAN Number", panVal)
-                        }
-                        val dlVal = kycRequest?.dlNumber.orEmpty()
-                        if (dlVal.isNotBlank()) {
-                            KycDetailRow("Driving Licence", dlVal)
-                        }
-                        val chassisVal = kycRequest?.chassisNumber?.ifBlank { captain.chassisNumber }.orEmpty()
-                        if (chassisVal.isNotBlank()) {
-                            KycDetailRow("EV Chassis Number", chassisVal)
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Badge,
+                                    contentDescription = "Identity Details",
+                                    tint = SawariBlue,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Text(
+                                    text = "Registered Identity & Vehicle Details",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                            HorizontalDivider(color = GlassBorder)
+                            KycDetailRow("Captain Name", captain.name.ifBlank { kycRequest?.name.orEmpty().ifBlank { "—" } })
+                            KycDetailRow("Phone", captain.phone.ifBlank { captain.userId })
+                            KycDetailRow("Vehicle Number", captain.vehicleNumber.ifBlank { kycRequest?.vehicleNumber.orEmpty().ifBlank { "—" } })
+                            KycDetailRow("Aadhaar Number", maskAadhaarNumber(kycRequest?.aadhaarNumber.orEmpty()))
+                            val panVal = kycRequest?.panNumber?.ifBlank { captain.panNumber }.orEmpty()
+                            if (panVal.isNotBlank()) {
+                                KycDetailRow("PAN Number", panVal)
+                            }
+                            val dlVal = kycRequest?.dlNumber.orEmpty()
+                            if (dlVal.isNotBlank()) {
+                                KycDetailRow("Driving Licence", dlVal)
+                            }
+                            val chassisVal = kycRequest?.chassisNumber?.ifBlank { captain.chassisNumber }.orEmpty()
+                            if (chassisVal.isNotBlank()) {
+                                KycDetailRow("EV Chassis Number", chassisVal)
+                            }
                         }
                     }
                 }
             }
 
-            // 4. Uploaded Documents Overview List
-            item(key = "kyc_docs_overview_header") {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Description,
-                        contentDescription = "Submitted Documents",
-                        tint = SawariAmberBright,
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Text(
-                        text = "Your KYC Documents",
-                        style = MaterialTheme.typography.titleSmall,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold
-                    )
+            // 4. Verified Documents Overview (ONLY shown when KYC is fully approved; never shows 'Pending', 'Not Uploaded', or already-submitted docs during re-upload/pending states)
+            val verifiedSubmittedDocs = if (kycSummary.status == CaptainKycUiStatus.VERIFIED) {
+                standardDocsForVehicle.filter { docType ->
+                    docType.readExistingBase64(kycRequest = kycRequest, captain = captain).isNotBlank()
                 }
+            } else {
+                emptyList()
             }
 
-            items(
-                items = standardDocsForVehicle,
-                key = { "doc_preview_${it.wireKey}" }
-            ) { docType ->
-                val base64 = docType.readExistingBase64(kycRequest = kycRequest, captain = captain)
-                val needsReUpload = docType.wireKey in requestedKeySet && kycSummary.showReUploadButton
-                val isSubmitted = base64.isNotBlank()
-                val docBadgeColor = when {
-                    needsReUpload -> SawariCoral
-                    !isSubmitted -> TextSecondary
-                    kycSummary.status == CaptainKycUiStatus.VERIFIED -> SawariEmerald
-                    else -> SawariAmberDark
-                }
-                val docBadgeBg = when {
-                    needsReUpload -> SawariCoralSurface
-                    !isSubmitted -> ElevatedCard
-                    kycSummary.status == CaptainKycUiStatus.VERIFIED -> SawariEmeraldSurface
-                    else -> SawariAmberSurface
-                }
-                val docBadgeLabel = when {
-                    needsReUpload -> "Re-Upload Needed"
-                    !isSubmitted -> "Not Uploaded"
-                    kycSummary.status == CaptainKycUiStatus.VERIFIED -> "Verified"
-                    else -> "Pending"
+            if (verifiedSubmittedDocs.isNotEmpty()) {
+                item(key = "kyc_docs_overview_header") {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Description,
+                            contentDescription = "Verified Documents",
+                            tint = SawariEmerald,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Text(
+                            text = "Verified KYC Documents",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
                 }
 
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = CharcoalSurface,
-                    border = BorderStroke(
-                        1.dp,
-                        if (needsReUpload) SawariCoral.copy(alpha = 0.65f) else GlassBorder
-                    ),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                items(
+                    items = verifiedSubmittedDocs,
+                    key = { "doc_preview_${it.wireKey}" }
+                ) { docType ->
+                    val base64 = docType.readExistingBase64(kycRequest = kycRequest, captain = captain)
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = CharcoalSurface,
+                        border = BorderStroke(1.dp, GlassBorder),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (isSubmitted) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
                             Base64ImageThumbnail(
                                 base64 = base64,
                                 contentDescription = docType.displayTitle,
@@ -686,56 +641,41 @@ fun CaptainKycCenterScreen(
                                     .size(52.dp)
                                     .clip(RoundedCornerShape(10.dp))
                             )
-                        } else {
-                            Box(
-                                modifier = Modifier
-                                    .size(52.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(ElevatedCard),
-                                contentAlignment = Alignment.Center
+
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Description,
-                                    contentDescription = docType.displayTitle,
-                                    tint = TextSecondary,
-                                    modifier = Modifier.size(22.dp)
+                                Text(
+                                    text = docType.displayTitle,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = "ID: ${docType.wireKey}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = TextSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
-                        }
 
-                        Column(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                        ) {
-                            Text(
-                                text = docType.displayTitle,
-                                style = MaterialTheme.typography.titleSmall,
-                                color = TextPrimary,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = "ID: ${docType.wireKey}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = TextSecondary,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        Surface(
-                            shape = CircleShape,
-                            color = docBadgeBg,
-                            border = BorderStroke(1.dp, docBadgeColor.copy(alpha = 0.45f))
-                        ) {
-                            Text(
-                                text = docBadgeLabel,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = docBadgeColor,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = SawariEmeraldSurface,
+                                border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f))
+                            ) {
+                                Text(
+                                    text = "Verified",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = SawariEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
                         }
                     }
                 }
@@ -799,7 +739,7 @@ private fun RequestedKycDocUploadCard(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "${item.subtitle} • ID: ${item.docId}",
+                        text = item.subtitle,
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )

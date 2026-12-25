@@ -1588,6 +1588,7 @@ fun UserHomeScreen(
                             nativeAd = historyNativeAd,
                             nativeAdEnabled = adMobSettings?.canShowHistoryNativeAd == true,
                             rideReceiptsEnabled = featureConfig.rideReceiptsEnabled,
+                            parcelDeliveryEnabled = featureConfig.parcelDeliveryEnabled,
                             onShowMessage = onShowMessage,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -1970,8 +1971,9 @@ fun UserHomeScreen(
                         }
                     }
 
-                    val activeOtpParcels = remember(userParcels) {
-                        userParcels.filter {
+                    val activeOtpParcels = remember(userParcels, featureConfig.parcelDeliveryEnabled) {
+                        if (!featureConfig.parcelDeliveryEnabled) emptyList()
+                        else userParcels.filter {
                             it.status == Sawari.com.model.ServiceBookingStatus.ACCEPTED.wireValue &&
                                 it.deliveryOtp.trim().length == 4
                         }
