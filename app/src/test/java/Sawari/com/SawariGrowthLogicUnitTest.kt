@@ -739,7 +739,7 @@ class SawariGrowthLogicUnitTest {
     @Test
     fun notificationsAndPrivacyPolicy_constantsAndModelFieldsAreConfigured() {
         assertEquals(
-            "https://sites.google.com/view/sawari-bijnor-app/privacy-policy",
+            "https://shakir0786.github.io/Sawari/privacy.html",
             Sawari.com.model.SAWARI_PRIVACY_POLICY_URL
         )
         assertEquals(

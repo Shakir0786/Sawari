@@ -1137,7 +1137,7 @@ data class DutyPass(
 
 const val MIN_CAPTAIN_WALLET_TOPUP_INR = 200L
 const val FAKE_PROOF_TOPUP_BLOCK_MS = 24L * 3_600_000L
-const val SAWARI_PRIVACY_POLICY_URL = "https://sites.google.com/view/sawari-bijnor-app/privacy-policy"
+const val SAWARI_PRIVACY_POLICY_URL = "https://shakir0786.github.io/Sawari/privacy.html"
 const val SAWARI_SUPPORT_EMAIL = "sawaribijnor@gmail.com"
 const val NOTIFICATION_CHANNEL_GENERAL = "sawari_general_updates"
 const val NOTIFICATION_CHANNEL_RIDE_ALERTS = "sawari_ride_alerts"
