@@ -1220,6 +1220,8 @@ class SawariGrowthRepository(
                 ),
                 requiredVersionCode = snap.lng("requiredVersionCode", 1L).coerceAtLeast(1L),
                 requiredVersionName = snap.str("requiredVersionName", "1.0").ifBlank { "1.0" },
+                latestVersionCode = snap.lng("latestVersionCode", snap.lng("latest_version_code", 0L)).coerceAtLeast(0L),
+                latestVersionName = snap.str("latestVersionName").ifBlank { snap.str("latest_version_name") },
                 updateUrl = snap.str("updateUrl"),
                 appTheme = Sawari.com.model.SawariAppTheme.fromWireValue(snap.str("appTheme")).wireValue,
                 spinAndWinEnabled = snap.bool("spin_and_win_enabled", snap.bool("spinAndWinEnabled", false)),

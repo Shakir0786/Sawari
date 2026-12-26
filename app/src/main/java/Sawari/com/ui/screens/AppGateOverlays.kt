@@ -161,3 +161,129 @@ fun ForceUpdateBlockingScreen(
         }
     }
 }
+
+@Composable
+fun AppVersionAndUpdateDialog(
+    settings: AppSettings,
+    onShowMessage: (String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val isHindi = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
+    val currentName = BuildConfig.VERSION_NAME
+    val currentCode = BuildConfig.VERSION_CODE
+    val latestName = settings.effectiveLatestVersionName()
+    val latestCode = settings.effectiveLatestVersionCode()
+    val updateAvailable = settings.hasUpdateAvailable(currentCode, currentName)
+
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = Sawari.com.ui.theme.CharcoalSurface,
+        icon = {
+            Icon(
+                imageVector = if (updateAvailable) Icons.Rounded.SystemUpdate else androidx.compose.material.icons.Icons.Rounded.Build,
+                contentDescription = if (isHindi) "ऐप वर्ज़न" else "App Version",
+                tint = if (updateAvailable) SawariAmber else SawariEmerald,
+                modifier = Modifier.size(34.dp)
+            )
+        },
+        title = {
+            Text(
+                text = if (isHindi) "ऐप वर्ज़न और अपडेट" else "App Version & Update",
+                color = TextPrimary,
+                fontWeight = FontWeight.ExtraBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(
+                    text = (if (isHindi) "इंस्टॉल वर्ज़न: " else "Installed Version: ") + "v$currentName (Build $currentCode)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextPrimary,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Text(
+                    text = (if (isHindi) "लेटेस्ट वर्ज़न: " else "Latest Version: ") + "v$latestName (Build $latestCode)",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = TextSecondary
+                )
+                androidx.compose.material3.Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = if (updateAvailable) Sawari.com.ui.theme.SawariAmberSurface else Sawari.com.ui.theme.SawariEmeraldSurface,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = if (updateAvailable) {
+                            if (isHindi) "नया अपडेट उपलब्ध है! बेहतर अनुभव के लिए अभी अपडेट करें।"
+                            else "A new update is available! Update now for the latest features and fixes."
+                        } else {
+                            if (isHindi) "आप सवारी का लेटेस्ट वर्ज़न इस्तेमाल कर रहे हैं।"
+                            else "You are using the latest version of Sawari."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = if (updateAvailable) Sawari.com.ui.theme.SawariAmberDark else SawariEmerald,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(12.dp)
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (updateAvailable) {
+                Button(
+                    onClick = {
+                        val url = settings.updateUrl.trim()
+                        if (url.isBlank()) {
+                            onShowMessage(
+                                if (isHindi) "अपडेट लिंक अभी सेट नहीं है। कृपया एडमिन सपोर्ट से संपर्क करें।"
+                                else "Update link not configured yet. Please contact Sawari support."
+                            )
+                        } else {
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                            }.onFailure {
+                                onShowMessage("Could not open update link. Please visit: $url")
+                            }
+                        }
+                        onDismiss()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SawariEmerald,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("app_update_now_button")
+                ) {
+                    Text(if (isHindi) "अभी अपडेट करें" else "Update Now", fontWeight = FontWeight.Bold)
+                }
+            } else {
+                Button(
+                    onClick = onDismiss,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = SawariEmerald,
+                        contentColor = MaterialTheme.colorScheme.onSecondary
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("app_version_ok_button")
+                ) {
+                    Text(if (isHindi) "ठीक है" else "OK", fontWeight = FontWeight.Bold)
+                }
+            }
+        },
+        dismissButton = {
+            if (updateAvailable) {
+                androidx.compose.material3.TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Text(if (isHindi) "बाद में" else "Later", color = TextSecondary)
+                }
+            }
+        }
+    )
+}
+

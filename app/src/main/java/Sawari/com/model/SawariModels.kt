@@ -1787,6 +1787,8 @@ data class AppSettings(
     val maintenanceMessage: String = "Sawari is currently undergoing scheduled maintenance. Please check back shortly.",
     val requiredVersionCode: Long = 1L,
     val requiredVersionName: String = "1.0",
+    val latestVersionCode: Long = 0L,
+    val latestVersionName: String = "",
     val updateUrl: String = "",
     val appTheme: String = SawariAppTheme.STANDARD_LIGHT.wireValue,
     val spinAndWinEnabled: Boolean = false,
@@ -1796,10 +1798,24 @@ data class AppSettings(
     val resolvedAppTheme: SawariAppTheme
         get() = SawariAppTheme.fromWireValue(appTheme)
 
+    fun effectiveLatestVersionCode(): Long = maxOf(latestVersionCode, requiredVersionCode).coerceAtLeast(1L)
+
+    fun effectiveLatestVersionName(): String = latestVersionName.trim().ifBlank { requiredVersionName.ifBlank { "1.0" } }
+
     fun requiresForceUpdate(currentVersionCode: Int, currentVersionName: String): Boolean {
         if (requiredVersionCode > currentVersionCode.toLong()) return true
-        val reqParts = requiredVersionName.trim().split(".").mapNotNull { it.toIntOrNull() }
-        val curParts = currentVersionName.trim().split(".").mapNotNull { it.toIntOrNull() }
+        return isVersionNewer(requiredVersionName, currentVersionName)
+    }
+
+    fun hasUpdateAvailable(currentVersionCode: Int, currentVersionName: String): Boolean {
+        if (requiresForceUpdate(currentVersionCode, currentVersionName)) return true
+        if (effectiveLatestVersionCode() > currentVersionCode.toLong()) return true
+        return isVersionNewer(effectiveLatestVersionName(), currentVersionName)
+    }
+
+    private fun isVersionNewer(targetVersion: String, currentVersion: String): Boolean {
+        val reqParts = targetVersion.trim().split(".").mapNotNull { it.toIntOrNull() }
+        val curParts = currentVersion.trim().split(".").mapNotNull { it.toIntOrNull() }
         if (reqParts.isEmpty() || curParts.isEmpty()) return false
         val maxLen = maxOf(reqParts.size, curParts.size)
         for (i in 0 until maxLen) {
@@ -3158,4 +3174,45 @@ fun filterCaptainRidesLastThreeDays(
         .sortedByDescending { if (it.updatedAt > 0L) it.updatedAt else it.createdAt }
 }
 
+data class AccountDeletionReasonOption(
+    val code: String,
+    val labelEn: String,
+    val labelHi: String
+)
 
+val ACCOUNT_DELETION_REASON_OPTIONS: List<AccountDeletionReasonOption> = listOf(
+    AccountDeletionReasonOption("not_using", "Not using the app anymore", "ऐप का उपयोग नहीं कर रहा हूँ"),
+    AccountDeletionReasonOption("switching_app", "Switching to another app", "किसी अन्य ऐप पर जा रहा हूँ"),
+    AccountDeletionReasonOption("privacy_concerns", "Privacy or data concerns", "प्राइवेसी या डेटा की चिंता"),
+    AccountDeletionReasonOption("too_many_notifications", "Too many notifications or calls", "बहुत ज़्यादा नोटिफिकेशन या कॉल"),
+    AccountDeletionReasonOption("app_issues", "Technical issues or bad experience", "ऐप में समस्या या खराब अनुभव"),
+    AccountDeletionReasonOption("other", "Other reason", "अन्य कारण")
+)
+
+fun accountDeletionRequestKey(role: String, uid: String): String {
+    val normalizedRole = role.trim().lowercase().let { if (it == "captain") "captain" else "user" }
+    val cleanUid = uid.trim().filter { it.isLetterOrDigit() || it == '_' || it == '-' }.take(64)
+    return "${normalizedRole}_$cleanUid"
+}
+
+@Keep
+@IgnoreExtraProperties
+data class AccountDeletionRequest(
+    val id: String = "",
+    val accountRole: String = "USER",
+    val uid: String = "",
+    val name: String = "",
+    val phone: String = "",
+    val vehicleType: String = "",
+    val vehicleNumber: String = "",
+    val walletBalance: Long = 0L,
+    val bonusWalletBalance: Long = 0L,
+    val reasonCode: String = "",
+    val reasonText: String = "",
+    val customDetails: String = "",
+    val status: String = "pending",
+    val requestedAt: Long = 0L,
+    val processedAt: Long = 0L,
+    val processedBy: String = "",
+    val adminNote: String = ""
+)

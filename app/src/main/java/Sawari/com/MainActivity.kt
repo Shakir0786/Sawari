@@ -475,6 +475,8 @@ private fun SawariUserRoleHost(
     val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
     val onlineCaptains by viewModel.onlineCaptains.collectAsStateWithLifecycle()
     val userRides by viewModel.userRides.collectAsStateWithLifecycle()
+    val userDeletionRequest by viewModel.userDeletionRequest.collectAsStateWithLifecycle()
+    val userAppSettings by viewModel.appSettings.collectAsStateWithLifecycle()
     val userActiveDispatch by viewModel.userActiveDispatch.collectAsStateWithLifecycle()
     val bookingRoute by viewModel.bookingRoute.collectAsStateWithLifecycle()
     val mapFocusEvent by viewModel.mapFocusEvent.collectAsStateWithLifecycle()
@@ -757,6 +759,20 @@ private fun SawariUserRoleHost(
                         onOpenParcelDelivery = viewModel::openUserParcelDelivery,
                         onOpenRentalOutstation = viewModel::openUserRentalOutstation,
                         onShowMessage = viewModel::showMessage,
+                        appSettings = userAppSettings,
+                        deletionRequest = userDeletionRequest,
+                        onSubmitDeleteAccountRequest = { reasonCode, reasonText, customDetails, onDone ->
+                            viewModel.submitUserAccountDeletionRequest(
+                                user = user,
+                                reasonCode = reasonCode,
+                                reasonText = reasonText,
+                                customDetails = customDetails,
+                                onDone = onDone
+                            )
+                        },
+                        onCancelDeleteAccountRequest = { onDone ->
+                            viewModel.cancelUserAccountDeletionRequest(user = user, onDone = onDone)
+                        },
                         onLogout = viewModel::logoutUserSession,
                         onBack = { viewModel.navigateTo(AppRole.LANDING) }
                     )
@@ -1052,6 +1068,8 @@ private fun SawariCaptainRoleHost(
     val activeCaptainTab by viewModel.activeCaptainTab.collectAsStateWithLifecycle()
     val captainNotifications by viewModel.captainNotifications.collectAsStateWithLifecycle()
     val captainReferrals by viewModel.captainReferrals.collectAsStateWithLifecycle()
+    val captainDeletionRequest by viewModel.captainDeletionRequest.collectAsStateWithLifecycle()
+    val captainAppSettings by viewModel.appSettings.collectAsStateWithLifecycle()
     val activeCaptainRideMessages by viewModel.activeCaptainRideMessages.collectAsStateWithLifecycle()
     val captainComplaints by viewModel.captainComplaints.collectAsStateWithLifecycle()
     val activeSupportTicketId by viewModel.activeSupportTicketId.collectAsStateWithLifecycle()
@@ -1743,6 +1761,20 @@ private fun SawariCaptainRoleHost(
                             kycRequest = (currentKycState as? UiState.Success<KycRequest?>)?.data,
                             onOpenKycCenter = viewModel::openCaptainKycCenter,
                             captainReferrals = captainReferrals,
+                            appSettings = captainAppSettings,
+                            deletionRequest = captainDeletionRequest,
+                            onSubmitDeleteAccountRequest = { reasonCode, reasonText, customDetails, onDone ->
+                                viewModel.submitCaptainAccountDeletionRequest(
+                                    captain = captain,
+                                    reasonCode = reasonCode,
+                                    reasonText = reasonText,
+                                    customDetails = customDetails,
+                                    onDone = onDone
+                                )
+                            },
+                            onCancelDeleteAccountRequest = { onDone ->
+                                viewModel.cancelCaptainAccountDeletionRequest(captain = captain, onDone = onDone)
+                            },
                             onLogout = viewModel::logoutCaptainSession,
                             onBack = { viewModel.navigateTo(AppRole.LANDING) }
                         )

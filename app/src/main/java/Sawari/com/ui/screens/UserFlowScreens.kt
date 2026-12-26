@@ -49,6 +49,7 @@ import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Fullscreen
@@ -67,6 +68,7 @@ import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Translate
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
@@ -905,6 +907,10 @@ fun UserHomeScreen(
     onOpenParcelDelivery: () -> Unit = {},
     onOpenRentalOutstation: () -> Unit = {},
     onShowMessage: (String) -> Unit = {},
+    appSettings: Sawari.com.model.AppSettings = Sawari.com.model.AppSettings(),
+    deletionRequest: Sawari.com.model.AccountDeletionRequest? = null,
+    onSubmitDeleteAccountRequest: (String, String, String, () -> Unit) -> Unit = { _, _, _, _ -> },
+    onCancelDeleteAccountRequest: (() -> Unit) -> Unit = {},
     onLogout: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -913,6 +919,8 @@ fun UserHomeScreen(
     var showSaveFavoriteDialog by remember { mutableStateOf(false) }
     var showManageFavoritesDialog by remember { mutableStateOf(false) }
     var showThemeStudioDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showAppVersionDialog by remember { mutableStateOf(false) }
 
     var hasUserTappedVehicle by remember { mutableStateOf(false) }
     var showRidePaymentPage by remember { mutableStateOf(false) }
@@ -1313,10 +1321,96 @@ fun UserHomeScreen(
                         modifier = Modifier.testTag("user_menu_privacy_policy_item")
                     )
 
+                    val userHasAppUpdate = remember(appSettings) {
+                        appSettings.hasUpdateAvailable(Sawari.com.BuildConfig.VERSION_CODE, Sawari.com.BuildConfig.VERSION_NAME)
+                    }
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            drawerScope.launch { drawerState.close() }
+                            showAppVersionDialog = true
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = if (userHasAppUpdate) SawariEmerald else TextSecondary
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                                    "ऐप अपडेट (v${Sawari.com.BuildConfig.VERSION_NAME})"
+                                } else {
+                                    "App Update (v${Sawari.com.BuildConfig.VERSION_NAME})"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        },
+                        badge = {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (userHasAppUpdate) SawariAmberSurface else SawariEmeraldSurface
+                            ) {
+                                Text(
+                                    text = if (userHasAppUpdate) {
+                                        if (userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "अपडेट" else "Update"
+                                    } else {
+                                        "v${Sawari.com.BuildConfig.VERSION_NAME}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (userHasAppUpdate) SawariAmberDark else SawariEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = ElevatedCard),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("user_menu_app_update_item")
+                    )
+
                     if (!isRideActivelyInProgress) {
                         HorizontalDivider(
                             color = GlassBorder,
                             modifier = Modifier.padding(vertical = 6.dp)
+                        )
+                        val isDeletePending = deletionRequest?.status.equals("pending", ignoreCase = true)
+                        NavigationDrawerItem(
+                            selected = false,
+                            onClick = {
+                                drawerScope.launch { drawerState.close() }
+                                showDeleteAccountDialog = true
+                            },
+                            icon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = SawariCoral) },
+                            label = {
+                                Text(
+                                    text = if (userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                                        "अकाउंट डिलीट करें"
+                                    } else {
+                                        "Delete Account"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    color = SawariCoral
+                                )
+                            },
+                            badge = {
+                                if (isDeletePending) {
+                                    Surface(shape = CircleShape, color = SawariAmberSurface) {
+                                        Text(
+                                            text = if (userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "पेंडिंग" else "Pending",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SawariAmberDark,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = ElevatedCard),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("user_delete_account_button")
                         )
                         NavigationDrawerItem(
                             selected = false,
@@ -2727,6 +2821,25 @@ fun UserHomeScreen(
             onSelectLocalTheme = onSelectLocalTheme,
             onResetToAdminDefault = onResetThemeToAdminDefault,
             onDismiss = { showThemeStudioDialog = false }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        Sawari.com.ui.components.DeleteAccountRequestDialog(
+            isCaptain = false,
+            existingRequest = deletionRequest,
+            isBusy = isBusy,
+            onSubmitRequest = onSubmitDeleteAccountRequest,
+            onCancelRequest = onCancelDeleteAccountRequest,
+            onDismiss = { showDeleteAccountDialog = false }
+        )
+    }
+
+    if (showAppVersionDialog) {
+        AppVersionAndUpdateDialog(
+            settings = appSettings,
+            onShowMessage = onShowMessage,
+            onDismiss = { showAppVersionDialog = false }
         )
     }
 

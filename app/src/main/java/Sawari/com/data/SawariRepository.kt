@@ -1,7 +1,9 @@
 package Sawari.com.data
 
 import Sawari.com.geo.BijnorGeoFence
+import Sawari.com.model.AccountDeletionRequest
 import Sawari.com.model.ActiveCaptain
+import Sawari.com.model.accountDeletionRequestKey
 import Sawari.com.model.BookingCategory
 import Sawari.com.model.CaptainDutyPassEntry
 import Sawari.com.model.CaptainLookupResult
@@ -4938,4 +4940,126 @@ class SawariRepository(
             "details" to details.take(300),
             "createdAt" to ServerValue.TIMESTAMP
         )
+
+    // ---- ACCOUNT DELETION REQUESTS (USER & CAPTAIN) ----
+
+    private fun DataSnapshot.toAccountDeletionRequest(): AccountDeletionRequest? {
+        if (!exists()) return null
+        val idVal = str("id").ifBlank { key.orEmpty() }
+        if (idVal.isBlank()) return null
+        return AccountDeletionRequest(
+            id = idVal,
+            accountRole = str("accountRole", "USER"),
+            uid = str("uid"),
+            name = str("name"),
+            phone = str("phone"),
+            vehicleType = str("vehicleType"),
+            vehicleNumber = str("vehicleNumber"),
+            walletBalance = lng("walletBalance", 0L),
+            bonusWalletBalance = lng("bonusWalletBalance", 0L),
+            reasonCode = str("reasonCode"),
+            reasonText = str("reasonText"),
+            customDetails = str("customDetails"),
+            status = str("status", "pending"),
+            requestedAt = lng("requestedAt", 0L),
+            processedAt = lng("processedAt", 0L),
+            processedBy = str("processedBy"),
+            adminNote = str("adminNote")
+        )
+    }
+
+    fun observeAccountDeletionRequest(role: String, uid: String): Flow<AccountDeletionRequest?> =
+        observeNode(
+            rtdb.getReference("account_deletion_requests")
+                .child(accountDeletionRequestKey(role, uid))
+        ) { it.toAccountDeletionRequest() }
+
+    suspend fun submitAccountDeletionRequest(
+        accountRole: String,
+        uid: String,
+        name: String,
+        phone: String,
+        reasonCode: String,
+        reasonText: String,
+        customDetails: String,
+        vehicleType: String = "",
+        vehicleNumber: String = "",
+        walletBalance: Long = 0L,
+        bonusWalletBalance: Long = 0L
+    ): Result<Unit> {
+        return try {
+            val cleanUid = uid.trim()
+            require(cleanUid.isNotBlank()) { "Account session missing." }
+            val normalizedRole = if (accountRole.equals("CAPTAIN", ignoreCase = true)) "CAPTAIN" else "USER"
+            val reqId = accountDeletionRequestKey(normalizedRole, cleanUid)
+            val profileRoot = if (normalizedRole == "CAPTAIN") "captains" else "users"
+            val cleanReasonText = reasonText.trim().take(200)
+            val cleanDetails = customDetails.trim().take(300)
+            val summaryReason = listOf(cleanReasonText, cleanDetails)
+                .filter { it.isNotBlank() }
+                .distinct()
+                .joinToString(" - ")
+                .take(250)
+            val logId = rtdb.getReference("admin_logs").push().key ?: "del_${System.currentTimeMillis()}"
+
+            val updates = mapOf<String, Any?>(
+                "account_deletion_requests/$reqId" to mapOf(
+                    "id" to reqId,
+                    "accountRole" to normalizedRole,
+                    "uid" to cleanUid,
+                    "name" to name.trim().take(80),
+                    "phone" to phone.trim().take(20),
+                    "vehicleType" to vehicleType.trim().take(40),
+                    "vehicleNumber" to vehicleNumber.trim().take(32),
+                    "walletBalance" to walletBalance,
+                    "bonusWalletBalance" to bonusWalletBalance,
+                    "reasonCode" to reasonCode.trim().take(40),
+                    "reasonText" to cleanReasonText,
+                    "customDetails" to cleanDetails,
+                    "status" to "pending",
+                    "requestedAt" to ServerValue.TIMESTAMP,
+                    "updatedAt" to ServerValue.TIMESTAMP
+                ),
+                "$profileRoot/$cleanUid/accountDeletionRequested" to true,
+                "$profileRoot/$cleanUid/accountDeletionStatus" to "pending",
+                "$profileRoot/$cleanUid/accountDeletionReason" to summaryReason,
+                "$profileRoot/$cleanUid/accountDeletionRequestedAt" to ServerValue.TIMESTAMP,
+                "admin_logs/$logId" to adminLogMap(
+                    action = "ACCOUNT_DELETION_REQUESTED",
+                    targetId = reqId,
+                    details = "$normalizedRole ${name.ifBlank { cleanUid }} requested deletion: $summaryReason"
+                )
+            )
+            rootRef.updateChildren(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun cancelAccountDeletionRequest(accountRole: String, uid: String): Result<Unit> {
+        return try {
+            val cleanUid = uid.trim()
+            require(cleanUid.isNotBlank()) { "Account session missing." }
+            val normalizedRole = if (accountRole.equals("CAPTAIN", ignoreCase = true)) "CAPTAIN" else "USER"
+            val reqId = accountDeletionRequestKey(normalizedRole, cleanUid)
+            val profileRoot = if (normalizedRole == "CAPTAIN") "captains" else "users"
+            val updates = mapOf<String, Any?>(
+                "account_deletion_requests/$reqId" to null,
+                "$profileRoot/$cleanUid/accountDeletionRequested" to false,
+                "$profileRoot/$cleanUid/accountDeletionStatus" to "",
+                "$profileRoot/$cleanUid/accountDeletionReason" to "",
+                "$profileRoot/$cleanUid/accountDeletionRequestedAt" to 0L
+            )
+            rootRef.updateChildren(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 }
+

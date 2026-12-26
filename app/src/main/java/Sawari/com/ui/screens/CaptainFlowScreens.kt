@@ -54,6 +54,7 @@ import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CardGiftcard
 import androidx.compose.material.icons.rounded.ChatBubble
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.EmojiEvents
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -77,6 +78,7 @@ import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
 import androidx.compose.material.icons.rounded.SupportAgent
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.VerifiedUser
@@ -1831,6 +1833,10 @@ fun CaptainDashboardScreen(
     kycRequest: KycRequest? = null,
     onOpenKycCenter: () -> Unit = {},
     captainReferrals: List<Sawari.com.model.ReferralRecord> = emptyList(),
+    appSettings: Sawari.com.model.AppSettings = Sawari.com.model.AppSettings(),
+    deletionRequest: Sawari.com.model.AccountDeletionRequest? = null,
+    onSubmitDeleteAccountRequest: (String, String, String, () -> Unit) -> Unit = { _, _, _, _ -> },
+    onCancelDeleteAccountRequest: (() -> Unit) -> Unit = {},
     onLogout: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -1838,6 +1844,8 @@ fun CaptainDashboardScreen(
     val drawerScope = rememberCoroutineScope()
     var showNotificationSidebar by remember { mutableStateOf(false) }
     var showThemeStudioDialog by remember { mutableStateOf(false) }
+    var showDeleteAccountDialog by remember { mutableStateOf(false) }
+    var showAppVersionDialog by remember { mutableStateOf(false) }
     var locallyReadNotifIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     val unreadNotificationCount = remember(captainNotifications, locallyReadNotifIds) {
         captainNotifications.count { !it.isRead && it.id !in locallyReadNotifIds }
@@ -2697,8 +2705,94 @@ fun CaptainDashboardScreen(
                         modifier = Modifier.testTag("captain_menu_privacy_policy_item")
                     )
 
+                    val captainHasAppUpdate = remember(appSettings) {
+                        appSettings.hasUpdateAvailable(Sawari.com.BuildConfig.VERSION_CODE, Sawari.com.BuildConfig.VERSION_NAME)
+                    }
+                    NavigationDrawerItem(
+                        selected = false,
+                        onClick = {
+                            drawerScope.launch { drawerState.close() }
+                            showAppVersionDialog = true
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.SystemUpdate,
+                                contentDescription = null,
+                                tint = if (captainHasAppUpdate) SawariEmerald else TextSecondary
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = if (capStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                                    "ऐप अपडेट (v${Sawari.com.BuildConfig.VERSION_NAME})"
+                                } else {
+                                    "App Update (v${Sawari.com.BuildConfig.VERSION_NAME})"
+                                },
+                                fontWeight = FontWeight.Bold,
+                                color = TextPrimary
+                            )
+                        },
+                        badge = {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (captainHasAppUpdate) SawariAmberSurface else SawariEmeraldSurface
+                            ) {
+                                Text(
+                                    text = if (captainHasAppUpdate) {
+                                        if (capStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "अपडेट" else "Update"
+                                    } else {
+                                        "v${Sawari.com.BuildConfig.VERSION_NAME}"
+                                    },
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (captainHasAppUpdate) SawariAmberDark else SawariEmerald,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        },
+                        colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = ElevatedCard),
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier.testTag("captain_menu_app_update_item")
+                    )
+
                     if (activeRide == null) {
                         HorizontalDivider(color = GlassBorder, modifier = Modifier.padding(vertical = 4.dp))
+                        val isDeletePending = deletionRequest?.status.equals("pending", ignoreCase = true)
+                        NavigationDrawerItem(
+                            selected = false,
+                            onClick = {
+                                drawerScope.launch { drawerState.close() }
+                                showDeleteAccountDialog = true
+                            },
+                            icon = { Icon(Icons.Rounded.DeleteForever, contentDescription = null, tint = SawariCoral) },
+                            label = {
+                                Text(
+                                    text = if (capStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                                        "अकाउंट डिलीट करें"
+                                    } else {
+                                        "Delete Account"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    color = SawariCoral
+                                )
+                            },
+                            badge = {
+                                if (isDeletePending) {
+                                    Surface(shape = CircleShape, color = SawariAmberSurface) {
+                                        Text(
+                                            text = if (capStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "पेंडिंग" else "Pending",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SawariAmberDark,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                            },
+                            colors = NavigationDrawerItemDefaults.colors(unselectedContainerColor = ElevatedCard),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier.testTag("captain_delete_account_button")
+                        )
                         NavigationDrawerItem(
                             selected = false,
                             onClick = {
@@ -3713,6 +3807,25 @@ fun CaptainDashboardScreen(
             onSelectLocalTheme = onSelectLocalTheme,
             onResetToAdminDefault = onResetThemeToAdminDefault,
             onDismiss = { showThemeStudioDialog = false }
+        )
+    }
+
+    if (showDeleteAccountDialog) {
+        Sawari.com.ui.components.DeleteAccountRequestDialog(
+            isCaptain = true,
+            existingRequest = deletionRequest,
+            isBusy = isBusy,
+            onSubmitRequest = onSubmitDeleteAccountRequest,
+            onCancelRequest = onCancelDeleteAccountRequest,
+            onDismiss = { showDeleteAccountDialog = false }
+        )
+    }
+
+    if (showAppVersionDialog) {
+        AppVersionAndUpdateDialog(
+            settings = appSettings,
+            onShowMessage = onShowMessage,
+            onDismiss = { showAppVersionDialog = false }
         )
     }
 

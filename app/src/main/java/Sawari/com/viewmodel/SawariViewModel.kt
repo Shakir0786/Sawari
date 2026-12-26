@@ -34,6 +34,7 @@ import Sawari.com.payment.SawariRazorpayHelper
 import Sawari.com.util.SawariNetworkMonitor
 import Sawari.com.safety.SAFETY_STATUS_ACTIVE
 import Sawari.com.safety.SafetyAlert
+import Sawari.com.model.AccountDeletionRequest
 import Sawari.com.model.ActiveCaptain
 import Sawari.com.model.AdMobConfig
 import Sawari.com.model.AdMobSettings
@@ -575,6 +576,36 @@ class SawariViewModel(
             emit(emptyList())
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val userDeletionRequest: StateFlow<AccountDeletionRequest?> = _activeUserPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(null)
+        else repository.observeAccountDeletionRequest("USER", phone)
+            .onEach { req ->
+                if (req?.status.equals("deleted", ignoreCase = true) && _activeUserPhone.value == phone) {
+                    forceLogoutDeletedUser()
+                }
+            }
+            .catch { err ->
+                Log.w("SawariVM", "User deletion request observer error", err)
+                emit(null)
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val captainDeletionRequest: StateFlow<AccountDeletionRequest?> = _activeCaptainPhone.flatMapLatest { phone ->
+        if (phone.isNullOrBlank()) flowOf(null)
+        else repository.observeAccountDeletionRequest("CAPTAIN", phone)
+            .onEach { req ->
+                if (req?.status.equals("deleted", ignoreCase = true) && _activeCaptainPhone.value == phone) {
+                    forceLogoutDeletedCaptain()
+                }
+            }
+            .catch { err ->
+                Log.w("SawariVM", "Captain deletion request observer error", err)
+                emit(null)
+            }
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val userActiveDispatch: StateFlow<DispatchRequest?> = _activeUserPhone.flatMapLatest { phone ->
@@ -5279,6 +5310,122 @@ class SawariViewModel(
         }
         batteryReceiver = null
         stopIncomingRideAlert()
+    }
+
+    fun submitUserAccountDeletionRequest(
+        user: SawariUser,
+        reasonCode: String,
+        reasonText: String,
+        customDetails: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (!requireLiveInternetOrWarn("Internet required to send account deletion request.")) return
+        val hasActiveRide = userRides.value.any { it.isRideInProgress() }
+        val hasActiveParcel = userParcels.value.any {
+            it.status == ServiceBookingStatus.OPEN.wireValue ||
+                it.status == ServiceBookingStatus.ACCEPTED.wireValue ||
+                it.status == ServiceBookingStatus.PICKED_UP.wireValue
+        }
+        val hasActiveScheduled = userScheduledRides.value.any {
+            it.status == ServiceBookingStatus.SCHEDULED.wireValue ||
+                it.status == ServiceBookingStatus.ACCEPTED.wireValue
+        }
+        val hasActiveRental = userRentalOutstation.value.any {
+            it.status == ServiceBookingStatus.OPEN.wireValue ||
+                it.status == ServiceBookingStatus.ACCEPTED.wireValue
+        }
+        if (hasActiveRide || hasActiveParcel || hasActiveScheduled || hasActiveRental) {
+            showMessage("Please complete or cancel your active ride/order before requesting account deletion.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitAccountDeletionRequest(
+                accountRole = "USER",
+                uid = user.userId,
+                name = user.name,
+                phone = user.phone,
+                reasonCode = reasonCode,
+                reasonText = reasonText,
+                customDetails = customDetails,
+                walletBalance = user.walletBalance,
+                bonusWalletBalance = user.bonusWalletBalance
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Account deletion request sent to Admin.")
+                onDone()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to submit account deletion request.")
+            }
+        }
+    }
+
+    fun cancelUserAccountDeletionRequest(user: SawariUser, onDone: () -> Unit = {}) {
+        if (!requireLiveInternetOrWarn("Internet required to cancel request.")) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.cancelAccountDeletionRequest("USER", user.userId)
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Account deletion request cancelled.")
+                onDone()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to cancel request.")
+            }
+        }
+    }
+
+    fun submitCaptainAccountDeletionRequest(
+        captain: SawariCaptain,
+        reasonCode: String,
+        reasonText: String,
+        customDetails: String,
+        onDone: () -> Unit = {}
+    ) {
+        if (!requireLiveInternetOrWarn("Internet required to send account deletion request.")) return
+        if (captainActiveOrderLock.value != null || captainRides.value.any { it.isRideInProgress() }) {
+            showMessage("Please complete your active ride/order before requesting account deletion.")
+            return
+        }
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.submitAccountDeletionRequest(
+                accountRole = "CAPTAIN",
+                uid = captain.userId,
+                name = captain.name,
+                phone = captain.phone,
+                reasonCode = reasonCode,
+                reasonText = reasonText,
+                customDetails = customDetails,
+                vehicleType = captain.vehicleType,
+                vehicleNumber = captain.vehicleNumber,
+                walletBalance = captain.promoWalletBalance,
+                bonusWalletBalance = captain.bonusWalletBalance
+            )
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Captain account deletion request sent to Admin.")
+                onDone()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to submit account deletion request.")
+            }
+        }
+    }
+
+    fun cancelCaptainAccountDeletionRequest(captain: SawariCaptain, onDone: () -> Unit = {}) {
+        if (!requireLiveInternetOrWarn("Internet required to cancel request.")) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            val res = repository.cancelAccountDeletionRequest("CAPTAIN", captain.userId)
+            _isBusy.value = false
+            res.onSuccess {
+                showMessage("Account deletion request cancelled.")
+                onDone()
+            }.onFailure { err ->
+                showMessage(err.localizedMessage ?: "Failed to cancel request.")
+            }
+        }
     }
 
     companion object {
