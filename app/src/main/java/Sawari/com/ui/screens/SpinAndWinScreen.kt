@@ -322,7 +322,7 @@ fun SpinAndWinScreen(
                         if (step != lastTickStep) {
                             lastTickStep = step
                             val progress = ((value - startDeg) / totalDelta).coerceIn(0f, 1f)
-                            val dynamicRate = 1.14f - (0.18f * progress)
+                            val dynamicRate = 1.24f - (0.28f * progress)
                             soundEngine.playSpinTick(rate = dynamicRate)
                         }
                     }

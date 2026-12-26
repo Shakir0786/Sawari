@@ -252,19 +252,20 @@ fun BijnorDistrictMapView(
 
     // Fit camera bounds automatically on live ride tracking, Captain pickup overview, or when user explicitly taps "Route"
     LaunchedEffect(pickupLatLng, dropLatLng, activeCaptainLocation, routePoints, approachingRoutePoints, viewportSize, fitRouteSeq) {
-        val fitTargetReady = pickupLatLng != null && (dropLatLng != null || activeCaptainLocation != null)
-        if (fitTargetReady && viewportSize.width > 0 && viewportSize.height > 0) {
-            val secondLat = dropLatLng?.latitude ?: activeCaptainLocation!!.latitude
-            val secondLng = dropLatLng?.longitude ?: activeCaptainLocation!!.longitude
+        val pickup = pickupLatLng
+        val capLoc = activeCaptainLocation
+        if (pickup != null && (dropLatLng != null || capLoc != null) && viewportSize.width > 0 && viewportSize.height > 0) {
+            val secondLat = dropLatLng?.latitude ?: capLoc?.latitude ?: return@LaunchedEffect
+            val secondLng = dropLatLng?.longitude ?: capLoc?.longitude ?: return@LaunchedEffect
             val hasApproachingRoute = approachingRoutePoints.size >= 2
-            val capFrameKey = if (!interactivePins && activeCaptainLocation != null && !hasUserPannedOrZoomed) {
-                "${"%.2f".format(activeCaptainLocation.latitude)},${"%.2f".format(activeCaptainLocation.longitude)}"
+            val capFrameKey = if (!interactivePins && capLoc != null && !hasUserPannedOrZoomed) {
+                "${"%.2f".format(capLoc.latitude)},${"%.2f".format(capLoc.longitude)}"
             } else {
                 ""
             }
-            val pairKey = "${"%.4f".format(pickupLatLng!!.latitude)},${"%.4f".format(pickupLatLng.longitude)}|" +
+            val pairKey = "${"%.4f".format(pickup.latitude)},${"%.4f".format(pickup.longitude)}|" +
                 "${"%.4f".format(secondLat)},${"%.4f".format(secondLng)}|" +
-                "cap=${activeCaptainLocation != null}|app=$hasApproachingRoute|$capFrameKey"
+                "cap=${capLoc != null}|app=$hasApproachingRoute|$capFrameKey"
             val explicitFit = fitRouteSeq > 0
             // While interactively picking pins, preserve the zoomed-in house/street focus unless user taps "Route"
             if (interactivePins && !explicitFit) {

@@ -677,9 +677,9 @@ class BijnorGeocodingService(private val context: Context) {
 
         // Support direct "lat, lng" coordinate queries inside Bijnor
         val coordParts = trimmed.split(",").map { it.trim().toDoubleOrNull() }
-        if (coordParts.size == 2 && coordParts[0] != null && coordParts[1] != null) {
-            val lat = coordParts[0]!!
-            val lng = coordParts[1]!!
+        val lat = coordParts.getOrNull(0)
+        val lng = coordParts.getOrNull(1)
+        if (coordParts.size == 2 && lat != null && lng != null) {
             if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) {
                 return@withContext Result.failure(
                     IllegalArgumentException("Coordinates are outside Bijnor District boundary.")

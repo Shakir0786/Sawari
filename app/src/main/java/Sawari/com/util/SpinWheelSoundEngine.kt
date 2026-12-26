@@ -20,15 +20,15 @@ import kotlin.math.sin
 import kotlin.math.tanh
 
 /**
- * High-volume, pre-loaded SoundPool + PCM fallback sound engine for Sawari Spin & Win.
+ * High-clarity, pre-loaded SoundPool + PCM fallback sound engine for Sawari Spin & Win.
  *
- * Pre-generates 44.1 kHz 16-bit normalized WAV files into app cache and loads every effect
- * into Android's native [SoundPool] upon initialization so playback is immediate, loud,
- * polyphonic (rapid spin ticks never drop), and guaranteed ready before the user taps Spin:
- *  - Loud punchy mechanical wheel peg ticks during spin
- *  - Loud, unmistakable brass winning bell ("DING-DING-DIIING!") on prize win
- *  - Celebratory winning bell + ascending fanfare upon reward wallet credit
- *  - Friendly two-note descent tone on "Better luck next time"
+ * Pre-generates 44.1 kHz 16-bit clean WAV files into app cache and loads every effect
+ * into Android's native [SoundPool] upon initialization so playback is immediate, clear,
+ * polyphonic (rapid spin chimes never clip or drop), and guaranteed ready before the user taps Spin:
+ *  - Sparkling crystal/golden bell ticks during spin
+ *  - Warm, shimmering prize bell chord ("Ting-Ting-Tiiiing!") on win
+ *  - Celebratory ascending golden bell arpeggio upon reward wallet credit
+ *  - Soft, friendly two-note chime on "Better luck next time"
  */
 class SpinWheelSoundEngine(context: Context) {
 
@@ -89,7 +89,7 @@ class SpinWheelSoundEngine(context: Context) {
                 .build()
 
             val pool = SoundPool.Builder()
-                .setMaxStreams(8)
+                .setMaxStreams(10)
                 .setAudioAttributes(attrs)
                 .build()
 
@@ -114,21 +114,22 @@ class SpinWheelSoundEngine(context: Context) {
             loadExecutor.execute {
                 if (isReleased) return@execute
                 try {
-                    val tick = generateLoudPegTickPcm()
-                    val winBell = generateLoudWinningBellPcm()
-                    val claimBell = generateLoudRewardClaimBellPcm()
-                    val betterLuck = generateBetterLuckPcm()
+                    val tick = generateCrystalBellTickPcm()
+                    val winBell = generateGoldenWinningBellPcm()
+                    val claimBell = generateRewardClaimChimePcm()
+                    val betterLuck = generateSoftBetterLuckPcm()
 
                     tickPcm = tick
                     winningBellPcm = winBell
                     rewardClaimPcm = claimBell
                     betterLuckPcm = betterLuck
 
-                    val sfxDir = File(appContext.cacheDir, "sawari_spin_sfx_v2").apply { mkdirs() }
-                    val tickFile = writeWavFile(File(sfxDir, "spin_tick.wav"), tick)
-                    val winBellFile = writeWavFile(File(sfxDir, "winning_bell.wav"), winBell)
-                    val claimFile = writeWavFile(File(sfxDir, "reward_claim_bell.wav"), claimBell)
-                    val betterLuckFile = writeWavFile(File(sfxDir, "better_luck.wav"), betterLuck)
+                    runCatching { File(appContext.cacheDir, "sawari_spin_sfx_v2").deleteRecursively() }
+                    val sfxDir = File(appContext.cacheDir, "sawari_spin_sfx_v3").apply { mkdirs() }
+                    val tickFile = writeWavFile(File(sfxDir, "spin_bell_tick.wav"), tick)
+                    val winBellFile = writeWavFile(File(sfxDir, "golden_winning_bell.wav"), winBell)
+                    val claimFile = writeWavFile(File(sfxDir, "reward_claim_chime.wav"), claimBell)
+                    val betterLuckFile = writeWavFile(File(sfxDir, "soft_better_luck.wav"), betterLuck)
 
                     if (!isReleased) {
                         tickSoundId = pool.load(tickFile.absolutePath, 1)
@@ -150,20 +151,20 @@ class SpinWheelSoundEngine(context: Context) {
     fun playSpinTick(rate: Float = 1.0f) {
         if (isMuted || isReleased) return
         val now = System.currentTimeMillis()
-        if (now - lastTickPlayedAtMs < 36L) return
+        if (now - lastTickPlayedAtMs < 48L) return
         lastTickPlayedAtMs = now
 
         val pool = soundPool
         val sid = tickSoundId
         if (pool != null && sid != 0 && loadedSoundIds.contains(sid)) {
-            pool.play(sid, 1.0f, 1.0f, 2, 0, rate.coerceIn(0.85f, 1.25f))
+            pool.play(sid, 0.92f, 0.92f, 2, 0, rate.coerceIn(0.88f, 1.30f))
         } else {
-            playFallbackPcmAsync(tickPcm ?: generateLoudPegTickPcm())
+            playFallbackPcmAsync(tickPcm ?: generateCrystalBellTickPcm())
         }
     }
 
     /**
-     * Plays a loud, distinct metallic winning bell ("DING-DING-DIIING!") when the wheel
+     * Plays a warm, sparkling crystal/brass winning bell chord when the wheel
      * lands on any cash reward segment.
      */
     fun playWinningBell() {
@@ -173,12 +174,12 @@ class SpinWheelSoundEngine(context: Context) {
         if (pool != null && sid != 0 && loadedSoundIds.contains(sid)) {
             pool.play(sid, 1.0f, 1.0f, 3, 0, 1.0f)
         } else {
-            playFallbackPcmAsync(winningBellPcm ?: generateLoudWinningBellPcm())
+            playFallbackPcmAsync(winningBellPcm ?: generateGoldenWinningBellPcm())
         }
     }
 
     /**
-     * Plays a loud celebratory winning bell + ascending golden fanfare once the user finishes
+     * Plays a celebratory golden chime arpeggio once the user finishes
      * the Rewarded Ad and the prize is credited to their Sawari Wallet.
      */
     fun playRewardClaimFanfare() {
@@ -188,21 +189,21 @@ class SpinWheelSoundEngine(context: Context) {
         if (pool != null && sid != 0 && loadedSoundIds.contains(sid)) {
             pool.play(sid, 1.0f, 1.0f, 3, 0, 1.0f)
         } else {
-            playFallbackPcmAsync(rewardClaimPcm ?: generateLoudRewardClaimBellPcm())
+            playFallbackPcmAsync(rewardClaimPcm ?: generateRewardClaimChimePcm())
         }
     }
 
     /**
-     * Plays a gentle two-tone downward sound when the wheel stops on "Better luck next time".
+     * Plays a soft, warm two-note chime when the wheel stops on "Better luck next time".
      */
     fun playBetterLuckTone() {
         if (isMuted || isReleased) return
         val pool = soundPool
         val sid = betterLuckSoundId
         if (pool != null && sid != 0 && loadedSoundIds.contains(sid)) {
-            pool.play(sid, 0.95f, 0.95f, 2, 0, 1.0f)
+            pool.play(sid, 0.88f, 0.88f, 2, 0, 1.0f)
         } else {
-            playFallbackPcmAsync(betterLuckPcm ?: generateBetterLuckPcm())
+            playFallbackPcmAsync(betterLuckPcm ?: generateSoftBetterLuckPcm())
         }
     }
 
@@ -295,43 +296,41 @@ class SpinWheelSoundEngine(context: Context) {
     }
 
     /**
-     * Loud, punchy carnival wheel-peg clack (65 ms) with resonant low-mid thump + crisp
-     * upper-harmonic snap, soft-saturated and normalized near full-scale loudness.
+     * Clean, sparkling crystal bell tick (110 ms) with subtle dual-oscillator shimmer
+     * and gentle wooden mallet touch — zero harsh clipping or speaker rattle.
      */
-    private fun generateLoudPegTickPcm(): ShortArray {
-        val durationSec = 0.065
+    private fun generateCrystalBellTickPcm(): ShortArray {
+        val durationSec = 0.110
         val count = (sampleRate * durationSec).toInt()
         val raw = DoubleArray(count)
+        val f = 1046.50 // C6 sparkling bell fundamental
         for (i in 0 until count) {
             val t = i.toDouble() / sampleRate.toDouble()
-            // Fast punchy attack + audible resonant body
-            val bodyEnv = exp(-t * 58.0) * (1.0 - exp(-t * 1800.0))
-            val snapEnv = exp(-t * 135.0)
-            // Pitch-drop wood/plastic clack + bright metallic peg ping
-            val thumpFreq = 460.0 + 380.0 * exp(-t * 110.0)
-            val wave = 0.55 * sin(2.0 * PI * thumpFreq * t) * bodyEnv +
-                0.70 * sin(2.0 * PI * 1420.0 * t) * bodyEnv +
-                0.50 * sin(2.0 * PI * 2840.0 * t) * snapEnv +
-                0.30 * sin(2.0 * PI * 4260.0 * t) * snapEnv
-            raw[i] = tanh(wave * 1.9)
+            val attack = 1.0 - exp(-t * 1400.0)
+            val fund = 0.58 * (0.55 * sin(2.0 * PI * f * t) + 0.45 * sin(2.0 * PI * (f + 1.5) * t)) * exp(-t * 28.0)
+            val octave = 0.30 * sin(2.0 * PI * (f * 2.0) * t) * exp(-t * 42.0)
+            val fifthSpark = 0.16 * sin(2.0 * PI * (f * 3.0) * t) * exp(-t * 68.0)
+            val glint = 0.06 * sin(2.0 * PI * (f * 4.0) * t) * exp(-t * 110.0)
+            val malletTap = 0.14 * sin(2.0 * PI * 520.0 * t) * exp(-t * 180.0)
+            val fadeOut = smoothTailFade(t, durationSec, fadeSec = 0.012)
+            raw[i] = (fund + octave + fifthSpark + glint + malletTap) * attack * fadeOut
         }
-        return normalizeToPcm(raw, peakFraction = 0.98)
+        return normalizeToPcm(raw, peakFraction = 0.86)
     }
 
     /**
-     * Loud, unmistakable jackpot brass winning bell ("DING! DING! DIIING!").
-     * Synthesizes real metallic bell inharmonic partials (1.0x, 2.0x, 2.756x, 4.07x, 5.404x)
-     * with sparkling triple bell strikes and long resonant ring-out at maximum safe loudness.
+     * Luxurious golden winning ring bell ("Ting-Ting-Tiiiing!") with pure harmonic bell
+     * overtones, subtle cast-bell chorus shimmer, and warm resonant ring-out.
      */
-    private fun generateLoudWinningBellPcm(): ShortArray {
-        val durationSec = 1.35
+    private fun generateGoldenWinningBellPcm(): ShortArray {
+        val durationSec = 1.70
         val count = (sampleRate * durationSec).toInt()
         val raw = DoubleArray(count)
 
-        // Triple brass bell strikes: B5 -> E6 -> B6 (classic bright prize bell triad)
-        val strikeStarts = doubleArrayOf(0.0, 0.16, 0.34)
-        val strikeFreqs = doubleArrayOf(987.77, 1318.51, 1567.98)
-        val strikeGains = doubleArrayOf(0.92, 1.00, 1.18)
+        // Ascending major golden bell chord: C6 -> E6 -> G6 -> C7
+        val strikeStarts = doubleArrayOf(0.0, 0.11, 0.22, 0.36)
+        val strikeFreqs = doubleArrayOf(1046.50, 1318.51, 1567.98, 2093.00)
+        val strikeGains = doubleArrayOf(0.78, 0.86, 0.94, 1.15)
 
         for (i in 0 until count) {
             val t = i.toDouble() / sampleRate.toDouble()
@@ -341,34 +340,27 @@ class SpinWheelSoundEngine(context: Context) {
                 if (lt >= 0.0) {
                     val f = strikeFreqs[s]
                     val isFinal = s == strikeStarts.lastIndex
-                    val decayFund = if (isFinal) 2.6 else 5.2
-                    val attack = 1.0 - exp(-lt * 1200.0)
-                    // Metallic bell strike transient + resonant bell overtones
-                    val shimmer = 1.0 + 0.06 * sin(2.0 * PI * 7.5 * lt)
-                    val fundamental = sin(2.0 * PI * f * lt) * exp(-lt * decayFund) * shimmer
-                    val octave = 0.55 * sin(2.0 * PI * (f * 2.0) * lt) * exp(-lt * (decayFund * 1.35))
-                    val thirdPartial = 0.36 * sin(2.0 * PI * (f * 2.756) * lt) * exp(-lt * (decayFund * 1.9))
-                    val fourthPartial = 0.22 * sin(2.0 * PI * (f * 4.07) * lt) * exp(-lt * (decayFund * 2.6))
-                    val clapperPing = 0.30 * sin(2.0 * PI * (f * 5.404) * lt) * exp(-lt * 32.0)
-
-                    mix += strikeGains[s] * attack * (fundamental + octave + thirdPartial + fourthPartial + clapperPing)
+                    val decay = if (isFinal) 2.2 else 4.2
+                    val attack = 1.0 - exp(-lt * 950.0)
+                    mix += strikeGains[s] * attack * synthesizePureBell(f, lt, decay)
                 }
             }
-            raw[i] = tanh(mix * 1.15)
+            raw[i] = softLimit(mix * 0.72) * smoothTailFade(t, durationSec, fadeSec = 0.060)
         }
-        return normalizeToPcm(raw, peakFraction = 0.99)
+        return normalizeToPcm(raw, peakFraction = 0.90)
     }
 
     /**
-     * Celebratory loud reward-claim bell & golden chime fanfare played once wallet credit succeeds.
+     * Sparkling golden reward-claim chime arpeggio played once wallet credit succeeds.
      */
-    private fun generateLoudRewardClaimBellPcm(): ShortArray {
-        val durationSec = 1.40
+    private fun generateRewardClaimChimePcm(): ShortArray {
+        val durationSec = 1.75
         val count = (sampleRate * durationSec).toInt()
         val raw = DoubleArray(count)
 
-        val notes = doubleArrayOf(783.99, 987.77, 1174.66, 1567.98) // G5 -> B5 -> D6 -> G6
-        val spacing = 0.115
+        // Celebratory bright arpeggio: G5 -> B5 -> D6 -> G6 -> B6 -> D7
+        val notes = doubleArrayOf(783.99, 987.77, 1174.66, 1567.98, 1975.53, 2349.32)
+        val spacing = 0.085
 
         for (i in 0 until count) {
             val t = i.toDouble() / sampleRate.toDouble()
@@ -377,37 +369,70 @@ class SpinWheelSoundEngine(context: Context) {
                 val lt = t - (n * spacing)
                 if (lt >= 0.0) {
                     val f = notes[n]
-                    val isLast = n == notes.lastIndex
-                    val decay = if (isLast) 2.8 else 7.0
-                    val attack = 1.0 - exp(-lt * 1000.0)
-                    val bell = sin(2.0 * PI * f * lt) * exp(-lt * decay) +
-                        0.50 * sin(2.0 * PI * (f * 2.0) * lt) * exp(-lt * (decay * 1.4)) +
-                        0.28 * sin(2.0 * PI * (f * 2.756) * lt) * exp(-lt * (decay * 2.0))
-                    mix += (if (isLast) 1.25 else 0.90) * attack * bell
+                    val isTop = n >= notes.size - 2
+                    val decay = if (isTop) 2.1 else 4.8
+                    val attack = 1.0 - exp(-lt * 1050.0)
+                    val gain = if (n == notes.lastIndex) 1.05 else 0.72 + (n * 0.04)
+                    mix += gain * attack * synthesizePureBell(f, lt, decay)
                 }
             }
-            raw[i] = tanh(mix * 1.1)
+            raw[i] = softLimit(mix * 0.62) * smoothTailFade(t, durationSec, fadeSec = 0.060)
         }
-        return normalizeToPcm(raw, peakFraction = 0.99)
+        return normalizeToPcm(raw, peakFraction = 0.90)
     }
 
     /**
-     * Clear, friendly two-note downward tone when the wheel stops on "Better luck next time".
+     * Soft, warm two-note chime when the wheel stops on "Better luck next time".
      */
-    private fun generateBetterLuckPcm(): ShortArray {
-        val durationSec = 0.46
+    private fun generateSoftBetterLuckPcm(): ShortArray {
+        val durationSec = 0.55
         val count = (sampleRate * durationSec).toInt()
         val raw = DoubleArray(count)
+        val starts = doubleArrayOf(0.0, 0.18)
+        val freqs = doubleArrayOf(659.25, 523.25) // E5 -> C5
         for (i in 0 until count) {
             val t = i.toDouble() / sampleRate.toDouble()
-            val firstNote = t < 0.20
-            val lt = if (firstNote) t else (t - 0.20)
-            val freq = if (firstNote) 440.0 else 329.63 // A4 -> E4
-            val env = exp(-lt * 6.5) * (1.0 - exp(-lt * 220.0))
-            val wave = 0.72 * sin(2.0 * PI * freq * lt) + 0.28 * sin(2.0 * PI * freq * 2.0 * lt)
-            raw[i] = tanh(wave * env * 1.3)
+            var mix = 0.0
+            for (s in starts.indices) {
+                val lt = t - starts[s]
+                if (lt >= 0.0) {
+                    val f = freqs[s]
+                    val env = exp(-lt * 6.8) * (1.0 - exp(-lt * 400.0))
+                    val tone = 0.78 * sin(2.0 * PI * f * lt) +
+                        0.22 * sin(2.0 * PI * (f * 2.0) * lt) * exp(-lt * 11.0)
+                    mix += tone * env
+                }
+            }
+            raw[i] = mix * smoothTailFade(t, durationSec, fadeSec = 0.035)
         }
-        return normalizeToPcm(raw, peakFraction = 0.90)
+        return normalizeToPcm(raw, peakFraction = 0.78)
+    }
+
+    /**
+     * Clean cast-bell voice with subtle dual-oscillator chorus shimmer and musical partials.
+     */
+    private fun synthesizePureBell(freq: Double, lt: Double, decay: Double): Double {
+        val fundamental = (0.56 * sin(2.0 * PI * freq * lt) + 0.44 * sin(2.0 * PI * (freq + 1.8) * lt)) *
+            exp(-lt * decay)
+        val octave = 0.34 * sin(2.0 * PI * (freq * 2.0) * lt) * exp(-lt * (decay * 1.45))
+        val shimmer = 0.12 * sin(2.0 * PI * (freq * 2.4) * lt) * exp(-lt * (decay * 2.2))
+        val fifth = 0.18 * sin(2.0 * PI * (freq * 3.0) * lt) * exp(-lt * (decay * 2.4))
+        val glint = 0.08 * sin(2.0 * PI * (freq * 4.0) * lt) * exp(-lt * (decay * 4.2))
+        return fundamental + octave + shimmer + fifth + glint
+    }
+
+    private fun smoothTailFade(t: Double, durationSec: Double, fadeSec: Double): Double {
+        val remaining = durationSec - t
+        return when {
+            remaining <= 0.0 -> 0.0
+            remaining < fadeSec -> remaining / fadeSec
+            else -> 1.0
+        }
+    }
+
+    private fun softLimit(x: Double): Double {
+        // Transparent below 0.75; gently rounds peaks above to keep chimes crystal-clear
+        return tanh(x * 0.92) / tanh(0.92)
     }
 
     private fun normalizeToPcm(raw: DoubleArray, peakFraction: Double): ShortArray {

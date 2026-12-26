@@ -207,4 +207,49 @@ class CaptainFaceVerifierBiometricUnitTest {
         assertTrue(samePass)
         assertFalse(otherPass)
     }
+
+    @Test
+    fun oppositeSideLightingAndSmallJitter_stillMatchesSamePerson() {
+        val mask = buildInnerFaceMask()
+        val kycIndoor = generateSyntheticFace(baseBrightness = 0.55, contrast = 1.0, shadowRampX = 0.24)
+        val liveOutdoor = generateSyntheticFace(
+            eyeY = 25.0, // simulates 2px vertical landmark jitter
+            baseBrightness = 0.70,
+            contrast = 0.85,
+            shadowRampX = -0.26
+        )
+
+        val sim = CaptainFaceVerifier.computeBestShiftAndMirrorSimilarity(
+            liveLuma = liveOutdoor,
+            liveMask = mask,
+            kycLuma = kycIndoor,
+            kycMask = mask
+        )
+        assertTrue("Expected same face across opposite lighting + 2px jitter >= 0.75, got $sim", sim >= 0.75)
+    }
+
+    @Test
+    fun unmirroredGalleryKycVsMirroredLiveSelfie_stillMatchesSamePerson() {
+        val mask = buildInnerFaceMask()
+        val kyc = generateSyntheticFace(shadowRampX = 0.10)
+        // Slightly asymmetric face mirrored horizontally
+        val size = CaptainFaceVerifier.ALIGNED_PATCH_SIZE
+        val mirrored = FloatArray(size * size)
+        val mirroredMask = BooleanArray(size * size)
+        for (y in 0 until size) {
+            for (x in 0 until size) {
+                val srcIdx = y * size + (size - 1 - x)
+                val dstIdx = y * size + x
+                mirrored[dstIdx] = kyc[srcIdx]
+                mirroredMask[dstIdx] = mask[srcIdx]
+            }
+        }
+        val sim = CaptainFaceVerifier.computeBestShiftAndMirrorSimilarity(
+            liveLuma = mirrored,
+            liveMask = mirroredMask,
+            kycLuma = kyc,
+            kycMask = mask
+        )
+        assertTrue("Expected mirrored selfie vs un-mirrored KYC >= 0.85, got $sim", sim >= 0.85)
+    }
 }

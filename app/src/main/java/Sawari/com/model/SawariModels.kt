@@ -1137,7 +1137,8 @@ data class DutyPass(
 
 const val MIN_CAPTAIN_WALLET_TOPUP_INR = 200L
 const val FAKE_PROOF_TOPUP_BLOCK_MS = 24L * 3_600_000L
-const val SAWARI_PRIVACY_POLICY_URL = "https://docs.google.com/document/d/1WGKa7CZlhU7CKBI74-G3Ot7_WhVHX_ozIKclwS_1CaU/edit?usp=drivesdk"
+const val SAWARI_PRIVACY_POLICY_URL = "https://sites.google.com/view/sawari-bijnor-app/privacy-policy"
+const val SAWARI_SUPPORT_EMAIL = "sawaribijnor@gmail.com"
 const val NOTIFICATION_CHANNEL_GENERAL = "sawari_general_updates"
 const val NOTIFICATION_CHANNEL_RIDE_ALERTS = "sawari_ride_alerts"
 const val NOTIFICATION_CHANNEL_OTP = "sawari_otp_alerts"
@@ -2092,7 +2093,7 @@ fun validateApplyReferralCode(
 fun resolveReferralInviteUrl(
     referralCode: String,
     settings: ReferralSettings,
-    packageName: String = "Sawari.com"
+    packageName: String = "com.sawari.bijnor"
 ): String {
     val configured = settings.appDownloadUrl.trim()
     if (configured.isNotBlank()) {
@@ -2104,7 +2105,7 @@ fun resolveReferralInviteUrl(
             "https://$configured"
         }
     }
-    val cleanPkg = packageName.trim().ifBlank { "Sawari.com" }
+    val cleanPkg = packageName.trim().ifBlank { "com.sawari.bijnor" }
     val cleanCode = normalizeReferralCode(referralCode)
     return if (cleanCode.isNotBlank()) {
         "https://play.google.com/store/apps/details?id=$cleanPkg&referrer=$cleanCode"
@@ -2118,7 +2119,7 @@ fun buildPassengerReferralShareText(
     referralCode: String,
     settings: ReferralSettings,
     isHindi: Boolean,
-    packageName: String = "Sawari.com"
+    packageName: String = "com.sawari.bijnor"
 ): String {
     val cleanCode = formatDisplayReferralCode(referralCode)
     val sender = referrerName.trim().ifBlank { if (isHindi) "आपका दोस्त" else "Your friend" }
@@ -2144,7 +2145,7 @@ fun buildCaptainReferralShareText(
     referralCode: String,
     settings: ReferralSettings,
     isHindi: Boolean,
-    packageName: String = "Sawari.com"
+    packageName: String = "com.sawari.bijnor"
 ): String {
     val cleanCode = formatDisplayReferralCode(referralCode)
     val sender = captainName.trim().ifBlank { if (isHindi) "सवारी कैप्टन" else "A Sawari Captain" }

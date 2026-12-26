@@ -739,7 +739,7 @@ class SawariGrowthLogicUnitTest {
     @Test
     fun notificationsAndPrivacyPolicy_constantsAndModelFieldsAreConfigured() {
         assertEquals(
-            "https://docs.google.com/document/d/1WGKa7CZlhU7CKBI74-G3Ot7_WhVHX_ozIKclwS_1CaU/edit?usp=drivesdk",
+            "https://sites.google.com/view/sawari-bijnor-app/privacy-policy",
             Sawari.com.model.SAWARI_PRIVACY_POLICY_URL
         )
         assertEquals(
@@ -1728,14 +1728,14 @@ class SawariGrowthLogicUnitTest {
         val enUserShare = buildPassengerReferralShareText("Aarav", "9876543210", settings, isHindi = false)
         val hiUserShare = buildPassengerReferralShareText("Aarav", "9876543210", settings, isHindi = true)
         assertTrue(enUserShare.contains("9876543210") && enUserShare.contains("₹50") && enUserShare.contains("₹30"))
-        assertTrue(enUserShare.contains("https://play.google.com/store/apps/details?id=Sawari.com&referrer=9876543210"))
+        assertTrue(enUserShare.contains("https://play.google.com/store/apps/details?id=com.sawari.bijnor&referrer=9876543210"))
         assertTrue(hiUserShare.contains("9876543210") && hiUserShare.contains("₹50") && hiUserShare.contains("₹30"))
-        assertTrue(hiUserShare.contains("https://play.google.com/store/apps/details?id=Sawari.com&referrer=9876543210"))
+        assertTrue(hiUserShare.contains("https://play.google.com/store/apps/details?id=com.sawari.bijnor&referrer=9876543210"))
 
         val enCapShare = buildCaptainReferralShareText("Vikram", "9988776655", settings, isHindi = false)
         val hiCapShare = buildCaptainReferralShareText("Vikram", "9988776655", settings, isHindi = true)
         assertTrue(enCapShare.contains("9988776655") && enCapShare.contains("₹75"))
-        assertTrue(enCapShare.contains("https://play.google.com/store/apps/details?id=Sawari.com&referrer=9988776655"))
+        assertTrue(enCapShare.contains("https://play.google.com/store/apps/details?id=com.sawari.bijnor&referrer=9988776655"))
         assertTrue(hiCapShare.contains("9988776655") && hiCapShare.contains("₹75"))
 
         val customUrlSettings = settings.copy(appDownloadUrl = "https://sawariapp.in/download")

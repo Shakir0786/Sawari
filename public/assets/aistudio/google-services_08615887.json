@@ -37,20 +37,12 @@
     },
     {
       "client_info": {
-        "mobilesdk_app_id": "1:979497602486:android:b6ba5445c3dab16c9e4517",
+        "mobilesdk_app_id": "1:979497602486:android:9deca811e10371399e4517",
         "android_client_info": {
-          "package_name": "Sawari.com"
+          "package_name": "com.sawari.bijnor"
         }
       },
       "oauth_client": [
-        {
-          "client_id": "979497602486-t59548vke0gu6akt5ugo8u2nr99tmgsl.apps.googleusercontent.com",
-          "client_type": 1,
-          "android_info": {
-            "package_name": "Sawari.com",
-            "certificate_hash": "628f0ba969523f84fd517e8bbdf5d86266cf4457"
-          }
-        },
         {
           "client_id": "979497602486-kgfi9be59fm15jdmbsg9tkb01h76narv.apps.googleusercontent.com",
           "client_type": 3

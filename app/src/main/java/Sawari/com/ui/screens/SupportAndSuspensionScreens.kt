@@ -1,9 +1,11 @@
 package Sawari.com.ui.screens
 
 import android.content.Context
+import android.content.Intent
 import android.media.AudioManager
 import android.media.ToneGenerator
 import android.net.Uri
+import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -43,6 +45,7 @@ import androidx.compose.material.icons.rounded.AddPhotoAlternate
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Email
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.SupportAgent
@@ -76,6 +79,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import Sawari.com.model.SAWARI_SUPPORT_EMAIL
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariRide
 import Sawari.com.model.SawariUser
@@ -105,6 +109,23 @@ fun playSoftSupportChime() {
     runCatching {
         val toneGen = ToneGenerator(AudioManager.STREAM_NOTIFICATION, 55)
         toneGen.startTone(ToneGenerator.TONE_PROP_BEEP, 160)
+    }
+}
+
+fun openSawariSupportEmail(context: Context, subject: String = "Sawari Support Request") {
+    val mailIntent = Intent(Intent.ACTION_SENDTO).apply {
+        data = Uri.parse("mailto:$SAWARI_SUPPORT_EMAIL")
+        putExtra(Intent.EXTRA_EMAIL, arrayOf(SAWARI_SUPPORT_EMAIL))
+        putExtra(Intent.EXTRA_SUBJECT, subject)
+    }
+    runCatching {
+        context.startActivity(mailIntent)
+    }.onFailure {
+        Toast.makeText(
+            context,
+            "Email us at $SAWARI_SUPPORT_EMAIL",
+            Toast.LENGTH_LONG
+        ).show()
     }
 }
 
@@ -179,6 +200,7 @@ fun AccountSuspendedLockScreen(
         return
     }
 
+    val context = LocalContext.current
     val fmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     Column(
@@ -358,6 +380,34 @@ fun AccountSuspendedLockScreen(
                         Spacer(Modifier.width(8.dp))
                         Text("Chat with Admin Support", fontWeight = FontWeight.Bold)
                     }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        val roleLabel = if (isCaptain) "Captain" else "Passenger"
+                        openSawariSupportEmail(context, "Sawari Account Appeal ($roleLabel)")
+                    },
+                    border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(14.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("suspended_email_support_button")
+                ) {
+                    Icon(
+                        Icons.Rounded.Email,
+                        contentDescription = "Email Support",
+                        tint = SawariAmberBright,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Email: $SAWARI_SUPPORT_EMAIL",
+                        color = SawariAmberBright,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 if (complaints.isNotEmpty()) {
@@ -556,6 +606,50 @@ fun SupportCenterScreen(
                         text = { Text("Report Issue", fontWeight = FontWeight.SemiBold) },
                         modifier = Modifier.testTag("support_report_issue_tab")
                     )
+                }
+                Surface(
+                    color = ElevatedCard,
+                    border = BorderStroke(1.dp, GlassBorder),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .height(48.dp)
+                        .clickable {
+                            val roleLabel = if (isCaptain) "Captain" else "Passenger"
+                            openSawariSupportEmail(context, "Sawari $roleLabel Support")
+                        }
+                        .testTag("support_email_contact_button")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Email,
+                            contentDescription = "Email Support",
+                            tint = SawariAmberBright,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Email Support",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = TextSecondary
+                            )
+                            Text(
+                                text = SAWARI_SUPPORT_EMAIL,
+                                style = MaterialTheme.typography.labelLarge,
+                                color = SawariAmberBright,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
                 }
             }
         }

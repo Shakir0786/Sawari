@@ -436,14 +436,15 @@ class SawariRepository(
             if (node.hasChildren()) {
                 node.children.forEach { ch ->
                     val rawVal = ch.value
+                    val childKey = ch.key?.trim().orEmpty()
                     when (rawVal) {
-                        is Boolean -> if (rawVal && !ch.key.isNullOrBlank()) collected.add(ch.key!!.trim())
+                        is Boolean -> if (rawVal && childKey.isNotEmpty()) collected.add(childKey)
                         is String -> rawVal.split(",", ";", "\n")
                             .map { it.trim() }
                             .filter { it.isNotBlank() && !it.equals("false", ignoreCase = true) }
                             .forEach { collected.add(it) }
-                        is Number -> if (rawVal.toInt() != 0 && !ch.key.isNullOrBlank()) collected.add(ch.key!!.trim())
-                        else -> if (!ch.key.isNullOrBlank()) collected.add(ch.key!!.trim())
+                        is Number -> if (rawVal.toInt() != 0 && childKey.isNotEmpty()) collected.add(childKey)
+                        else -> if (childKey.isNotEmpty()) collected.add(childKey)
                     }
                 }
             } else {
@@ -1509,7 +1510,8 @@ class SawariRepository(
             if (!existing.exists()) {
                 return Result.failure(IllegalStateException("No User account found for $cleanPhone. Please Sign Up first."))
             }
-            val parsed = existing.toSawariUser()!!
+            val parsed = existing.toSawariUser()
+                ?: return Result.failure(IllegalStateException("Unable to read User account data for $cleanPhone."))
             Result.success(parsed)
         } catch (e: CancellationException) {
             throw e
@@ -1536,7 +1538,8 @@ class SawariRepository(
             val docRef = rtdb.getReference("users").child(cleanPhone)
             val existing = fetchSnapshotOnce(docRef)
             if (existing.exists()) {
-                val parsed = existing.toSawariUser()!!
+                val parsed = existing.toSawariUser()
+                    ?: return Result.failure(IllegalStateException("Unable to read existing User profile for $cleanPhone."))
                 val updates = mutableMapOf<String, Any>(
                     "name" to cleanName,
                     "phone" to cleanPhone,
@@ -1731,7 +1734,8 @@ class SawariRepository(
 
             val captainSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(cleanPhone))
             if (captainSnap.exists()) {
-                val parsed = captainSnap.toSawariCaptain()!!
+                val parsed = captainSnap.toSawariCaptain()
+                    ?: return Result.failure(IllegalStateException("Unable to read Captain profile for $cleanPhone."))
                 val resolvedCaptain = if (parsed.trustedDeviceId.isBlank() || parsed.name.isBlank()) {
                     val kycSnap = runCatching {
                         fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
@@ -1766,7 +1770,8 @@ class SawariRepository(
 
             val kycSnap = fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
             if (kycSnap.exists()) {
-                val kyc = kycSnap.toKycRequest()!!
+                val kyc = kycSnap.toKycRequest()
+                    ?: return Result.failure(IllegalStateException("Unable to read KYC application for $cleanPhone."))
                 return Result.success(CaptainLookupResult.KycApplication(kyc))
             }
 

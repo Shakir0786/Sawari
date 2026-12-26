@@ -4314,11 +4314,11 @@ class SawariViewModel(
     }
 
     fun toggleCaptainOnline(captain: SawariCaptain, goOnline: Boolean) {
+        val activeLock = captainActiveOrderLock.value
         if (!goOnline) {
             stopIncomingRideAlert()
-        } else if (captainActiveOrderLock.value != null) {
-            val lock = captainActiveOrderLock.value!!
-            showMessage("Complete your active ${lock.kind.label} first before searching for new rides.")
+        } else if (activeLock != null) {
+            showMessage("Complete your active ${activeLock.kind.label} first before searching for new rides.")
             return
         } else if (captain.promoWalletBalance < 0L) {
             showMessage("Please clear your negative wallet balance (top-up to ₹0 or positive) before going On-Duty.")

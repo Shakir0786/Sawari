@@ -597,8 +597,8 @@ fun CaptainServiceOrdersScreen(
     val isStrictLockedToActiveOrder = activeOrderLock != null && lockedNonRideKind != null
 
     BackHandler {
-        if (isStrictLockedToActiveOrder) {
-            onShowLockedMessage("Please complete your active ${lockedNonRideKind!!.label} first.")
+        if (lockedNonRideKind != null) {
+            onShowLockedMessage("Please complete your active ${lockedNonRideKind.label} first.")
         } else {
             onBack()
         }
@@ -625,7 +625,7 @@ fun CaptainServiceOrdersScreen(
         }
     }
     val effectiveTab = when {
-        isStrictLockedToActiveOrder -> lockedNonRideKind!!.serviceTabIndex ?: selectedTab
+        lockedNonRideKind != null -> lockedNonRideKind.serviceTabIndex ?: selectedTab
         enabledTabIndices.isNotEmpty() && selectedTab !in enabledTabIndices -> enabledTabIndices.first()
         else -> selectedTab
     }
@@ -823,8 +823,8 @@ fun CaptainServiceOrdersScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (isStrictLockedToActiveOrder) {
-                            "Active ${lockedNonRideKind!!.label}"
+                        text = if (lockedNonRideKind != null) {
+                            "Active ${lockedNonRideKind.label}"
                         } else {
                             "Extra Earning Orders"
                         },
