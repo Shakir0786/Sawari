@@ -1,4 +1,4 @@
-name: Android Release AAB Build
+name: Android Release APK Build
 
 on:
   push:
@@ -61,7 +61,7 @@ jobs:
     - name: Grant execute permission for gradlew
       run: chmod +x gradlew
 
-    - name: Build Signed Release AAB
+    - name: Build Signed Release APK
       env:
         KEYSTORE_PATH: ${{ github.workspace }}/my-upload-key.jks
         STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
@@ -69,17 +69,17 @@ jobs:
         KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
       run: |
         ALIAS="${KEY_ALIAS:-upload}"
-        ./gradlew bundleRelease \
+        ./gradlew assembleRelease \
           -Pandroid.injected.signing.store.file="$KEYSTORE_PATH" \
           -Pandroid.injected.signing.store.password="$STORE_PASSWORD" \
           -Pandroid.injected.signing.key.alias="$ALIAS" \
           -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
 
-    - name: Upload Signed Release AAB
+    - name: Upload Signed Release APK
       uses: actions/upload-artifact@v4
       with:
-        name: sawari-release-aab
-        path: app/build/outputs/bundle/release/*.aab
+        name: sawari-release-apk
+        path: app/build/outputs/apk/release/*.apk
 
     - name: Clean up temporary keystore
       if: always()
