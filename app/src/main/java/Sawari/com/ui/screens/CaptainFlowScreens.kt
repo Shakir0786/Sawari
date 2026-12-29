@@ -158,6 +158,7 @@ import Sawari.com.ui.components.CaptainOrderQueueHeaderBar
 import Sawari.com.ui.components.GoToDestinationPickerDialog
 import kotlin.math.roundToInt
 import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.model.ActiveCaptain
 import Sawari.com.model.BANNER_TARGET_CAPTAIN
 import Sawari.com.model.BannerAd
@@ -211,6 +212,7 @@ import Sawari.com.ui.components.SafetyShieldSosMenuDialog
 import Sawari.com.ui.components.SosEmergencyDialog
 import Sawari.com.ui.components.UserNotificationSidebarOverlay
 import Sawari.com.ui.components.Vehicle3DAvatar
+import Sawari.com.util.AuthOtpQueueHelper
 import Sawari.com.verification.FaceVerificationResult
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
@@ -661,7 +663,12 @@ fun CaptainAuthScreen(
                         }
 
                         val resendWait = phoneAuthState.resendSecondsRemaining
-                        val resendLabel = if (resendWait > 0) "${strings.resendAction} (${resendWait}s)" else strings.resendAction
+                        val isResendEnabled = !isBusy && resendWait == 0
+                        val resendLabel = if (resendWait > 0) {
+                            "${strings.resendAction} (${AuthOtpQueueHelper.formatOtpResendCountdown(resendWait)})"
+                        } else {
+                            strings.resendAction
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
@@ -677,21 +684,39 @@ fun CaptainAuthScreen(
                                         resolvedVehicleSubType
                                     )
                                 },
-                                enabled = !isBusy && resendWait == 0,
+                                enabled = isResendEnabled,
                                 shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isResendEnabled) GlassBorder else GlassBorder.copy(alpha = 0.45f)
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = TextPrimary,
+                                    disabledContentColor = TextSecondary.copy(alpha = 0.75f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1.15f)
                                     .height(50.dp)
                                     .testTag("captain_login_resend_otp_button")
                             ) {
-                                Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = resendLabel,
+                                    color = if (isResendEnabled) TextPrimary else TextSecondary.copy(alpha = 0.75f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isResendEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Button(
                                 onClick = { onVerifyOtp(otpInput, AuthMode.LOGIN, "") },
                                 enabled = otpInput.length == 6 && !isBusy,
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
-                                    .weight(1.6f)
+                                    .weight(1.35f)
                                     .height(50.dp)
                                     .testTag("captain_login_verify_otp_button"),
                                 colors = ButtonDefaults.buttonColors(
@@ -706,7 +731,8 @@ fun CaptainAuthScreen(
                                         text = strings.loginAndContinue,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -916,31 +942,62 @@ fun CaptainAuthScreen(
                         }
 
                         val resendWait = phoneAuthState.resendSecondsRemaining
-                        val resendLabel = if (resendWait > 0) "${strings.resendAction} (${resendWait}s)" else strings.resendAction
+                        val isResendEnabled = !isBusy && resendWait == 0
+                        val resendLabel = if (resendWait > 0) {
+                            "${strings.resendAction} (${AuthOtpQueueHelper.formatOtpResendCountdown(resendWait)})"
+                        } else {
+                            strings.resendAction
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     otpInput = ""
                                     onRequestOtp(activity, name, phone.ifBlank { phoneAuthState.phoneNumber }, selectedVehicle, authMode, true, referralCode, resolvedVehicleSubType)
                                 },
-                                enabled = !isBusy && resendWait == 0,
+                                enabled = isResendEnabled,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isResendEnabled) GlassBorder else GlassBorder.copy(alpha = 0.45f)
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = TextPrimary,
+                                    disabledContentColor = TextSecondary.copy(alpha = 0.75f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1.15f)
                                     .height(52.dp)
                                     .testTag("captain_signup_resend_otp_button")
                             ) {
-                                Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = resendLabel,
+                                    color = if (isResendEnabled) TextPrimary else TextSecondary.copy(alpha = 0.75f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isResendEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Button(
                                 onClick = { onVerifyOtp(otpInput, authMode, name.trim()) },
                                 enabled = otpInput.length == 6 && !isBusy,
-                                modifier = Modifier.weight(1.6f).height(52.dp).testTag("captain_verify_otp_button"),
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
+                                modifier = Modifier
+                                    .weight(1.35f)
+                                    .height(52.dp)
+                                    .testTag("captain_verify_otp_button"),
                                 colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText)
                             ) {
                                 if (isBusy) CircularProgressIndicator(Modifier.size(20.dp), color = OnAmberText)
                                 else Text(
                                     text = strings.verifyAndContinue,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -1128,7 +1185,7 @@ fun CaptainKycScreen(
             Column {
                 Text(strings.captainKycTitle, style = MaterialTheme.typography.headlineSmall, color = TextPrimary)
                 Text(
-                    text = "${captainVehicle.localizedName(strings.language)}${if (isLowSpeedEv) " • Low-Speed EV" else ""}",
+                    text = "${captainVehicle.localizedName(strings.language)}${if (isLowSpeedEv) strings.tr(" • Low-Speed EV", " • लो-स्पीड ईवी") else ""}",
                     style = MaterialTheme.typography.labelSmall,
                     color = SawariEmerald
                 )
@@ -1280,7 +1337,7 @@ fun CaptainKycScreen(
                         value = chassisNumber,
                         onValueChange = { chassisNumber = it.uppercase().take(32) },
                         label = { Text(strings.evChassisLabel) },
-                        placeholder = { Text("e.g. EVCH2025XXXXX") },
+                        placeholder = { Text(strings.tr("e.g. EVCH2025XXXXX", "उदा. EVCH2025XXXXX")) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
@@ -1355,17 +1412,17 @@ fun CaptainKycScreen(
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     KycDocUploadTile(
-                        label = if (isLowSpeedEv) "DL Front (Opt.)" else "DL Front",
+                        label = if (isLowSpeedEv) strings.tr("DL Front (Opt.)", "डीएल फ्रंट (वैक.)") else strings.tr("DL Front", "डीएल फ्रंट"),
                         base64 = dlFront,
                         onPick = { launchPhotoPicker("dl_front") },
-                        onPreview = { previewDialogData = "DL Front" to dlFront },
+                        onPreview = { previewDialogData = strings.tr("DL Front", "डीएल फ्रंट") to dlFront },
                         modifier = Modifier.weight(1f)
                     )
                     KycDocUploadTile(
-                        label = if (isLowSpeedEv) "DL Back (Opt.)" else "DL Back",
+                        label = if (isLowSpeedEv) strings.tr("DL Back (Opt.)", "डीएल बैक (वैक.)") else strings.tr("DL Back", "डीएल बैक"),
                         base64 = dlBack,
                         onPick = { launchPhotoPicker("dl_back") },
-                        onPreview = { previewDialogData = "DL Back" to dlBack },
+                        onPreview = { previewDialogData = strings.tr("DL Back", "डीएल बैक") to dlBack },
                         modifier = Modifier.weight(1f)
                     )
                 }
@@ -1392,10 +1449,10 @@ fun CaptainKycScreen(
                     modifier = Modifier.fillMaxWidth().testTag("kyc_rc_input")
                 )
                 KycDocUploadTile(
-                    label = if (isLowSpeedEv) "RC Photo (Opt.)" else "RC Photo",
+                    label = if (isLowSpeedEv) strings.tr("RC Photo (Opt.)", "RC फ़ोटो (वैक.)") else strings.tr("RC Photo", "RC फ़ोटो"),
                     base64 = rcPhoto,
                     onPick = { launchPhotoPicker("rc") },
-                    onPreview = { previewDialogData = "RC Photo" to rcPhoto },
+                    onPreview = { previewDialogData = strings.tr("RC Photo", "RC फ़ोटो") to rcPhoto },
                     modifier = Modifier.fillMaxWidth()
                 )
             }
@@ -1491,7 +1548,7 @@ fun CaptainKycScreen(
 
     if (showLiveSelfieDialog) {
         CaptainLiveSelfieCaptureDialog(
-            captainName = captainFullName.trim().ifBlank { captain.name.ifBlank { "Captain" } },
+            captainName = captainFullName.trim().ifBlank { captain.name.ifBlank { strings.tr("Captain", "कैप्टन") } },
             onSelfieCaptured = { b64 ->
                 selfie = b64
                 showLiveSelfieDialog = false
@@ -1646,7 +1703,7 @@ fun CaptainKycStatusScreen(
                         Icon(Icons.Rounded.Cancel, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(48.dp))
                         Text(
                             text = if (kycSummary.status == Sawari.com.model.CaptainKycUiStatus.RE_KYC_REQUESTED) {
-                                kycSummary.headline
+                                strings.tr("Admin Requested KYC Documents", "एडमिन ने KYC दस्तावेज़ माँगे हैं")
                             } else {
                                 strings.kycRejectedTitle
                             },
@@ -1663,7 +1720,9 @@ fun CaptainKycStatusScreen(
                                 Text(strings.adminRejectionReason, style = MaterialTheme.typography.labelMedium, color = SawariCoral)
                                 Spacer(Modifier.height(4.dp))
                                 Text(
-                                    text = rejectionReason.ifBlank { "Document verification unsuccessful." },
+                                    text = rejectionReason.ifBlank {
+                                        strings.tr("Document verification unsuccessful.", "दस्तावेज़ सत्यापन असफल रहा।")
+                                    },
                                     style = MaterialTheme.typography.bodyLarge,
                                     color = TextPrimary
                                 )
@@ -1672,7 +1731,7 @@ fun CaptainKycStatusScreen(
                         if (kycSummary.requestedDocs.isNotEmpty()) {
                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                 Text(
-                                    text = "Requested Document(s) to Re-upload:",
+                                    text = strings.tr("Requested Document(s) to Re-upload:", "दोबारा अपलोड के लिए माँगे गए दस्तावेज़:"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextSecondary,
                                     fontWeight = FontWeight.Bold
@@ -1685,7 +1744,7 @@ fun CaptainKycStatusScreen(
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
                                         Text(
-                                            text = "• ${doc.displayTitle}",
+                                            text = "• ${doc.knownType?.localizedTitle(strings.language) ?: doc.displayTitle}",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.SemiBold,
@@ -1840,6 +1899,7 @@ fun CaptainDashboardScreen(
     onLogout: () -> Unit,
     onBack: () -> Unit
 ) {
+    val capStrings = Sawari.com.ui.i18n.LocalSawariStrings.current
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
     val drawerScope = rememberCoroutineScope()
     var showNotificationSidebar by remember { mutableStateOf(false) }
@@ -1865,7 +1925,7 @@ fun CaptainDashboardScreen(
         if (showNotificationSidebar) {
             showNotificationSidebar = false
         } else if (captainRides.any { it.isRideInProgress() } || activeOrderLock != null) {
-            onShowMessage("Please complete your active order first.")
+            onShowMessage(capStrings.tr("Please complete your active order first.", "कृपया पहले अपना सक्रिय ऑर्डर पूरा करें।"))
         } else if (drawerState.isOpen) {
             drawerScope.launch { drawerState.close() }
         } else if (activeTab != CaptainMainTab.HOME) {
@@ -1889,14 +1949,18 @@ fun CaptainDashboardScreen(
     val isPassPausedByAdmin = captain.dutyPassPaused
     val hasValidPass = captain.hasValidDutyPass(nowMillis)
     val canGoOnline = captain.canGoOnline(nowMillis, isCampaignActive)
-    val passRemainingText = remember(captain.dutyPassExpiresAt, captain.dutyPassPaused, captain.dutyPassRemainingMs, nowMillis) {
+    val passRemainingText = remember(captain.dutyPassExpiresAt, captain.dutyPassPaused, captain.dutyPassRemainingMs, nowMillis, capStrings.language) {
         val diff = captain.effectiveDutyPassRemainingMs(nowMillis)
-        if (diff <= 0L) "No Active Duty Pass"
+        if (diff <= 0L) capStrings.tr("No Active Duty Pass", "कोई सक्रिय ड्यूटी पास नहीं")
         else {
             val days = diff / 86_400_000L
             val hrs = (diff % 86_400_000L) / 3_600_000L
             val mins = (diff % 3_600_000L) / 60_000L
-            if (captain.dutyPassPaused) "${days}d ${hrs}h ${mins}m saved" else "${days}d ${hrs}h ${mins}m remaining"
+            if (captain.dutyPassPaused) {
+                capStrings.tr("${days}d ${hrs}h ${mins}m saved", "${days}दि ${hrs}घं ${mins}मि सुरक्षित")
+            } else {
+                capStrings.tr("${days}d ${hrs}h ${mins}m remaining", "${days}दि ${hrs}घं ${mins}मि शेष")
+            }
         }
     }
 
@@ -2177,10 +2241,18 @@ fun CaptainDashboardScreen(
         if (!wantOnline) {
             onToggleOnline(false)
         } else if (activeOrderLock != null) {
-            onShowMessage("Complete your active ${activeOrderLock.kind.label} first before searching for new rides.")
+            onShowMessage(
+                capStrings.tr(
+                    "Complete your active ${activeOrderLock.kind.label} first before searching for new rides.",
+                    "नई राइड खोजने से पहले अपना सक्रिय ${activeOrderLock.kind.localizedLabel(capStrings.language)} पूरा करें।"
+                )
+            )
         } else if (batteryState.isLowBatteryBlocked) {
             onShowMessage(
-                "Low battery (${batteryState.levelPercent}%). Please charge to ${Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS}%+ or plug in a charger to go On-Duty."
+                capStrings.tr(
+                    "Low battery (${batteryState.levelPercent}%). Please charge to ${Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS}%+ or plug in a charger to go On-Duty.",
+                    "कम बैटरी (${batteryState.levelPercent}%)। ऑन-ड्यूटी जाने के लिए कृपया ${Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS}%+ चार्ज करें या चार्जर लगाएँ।"
+                )
             )
         } else if (captain.hasNegativeWalletBalance) {
             showNegativeWalletDialog = true
@@ -2189,7 +2261,12 @@ fun CaptainDashboardScreen(
         } else if (canGoOnline) {
             val effectiveKycSelfie = captain.selfieBase64.ifBlank { kycRequest?.selfieBase64.orEmpty() }
             if (effectiveKycSelfie.isBlank()) {
-                onShowMessage("Registered KYC selfie not found. Please upload your live selfie in KYC Center before going On-Duty.")
+                onShowMessage(
+                    capStrings.tr(
+                        "Registered KYC selfie not found. Please upload your live selfie in KYC Center before going On-Duty.",
+                        "पंजीकृत KYC सेल्फी नहीं मिली। ऑन-ड्यूटी जाने से पहले कृपया KYC केंद्र में लाइव सेल्फी अपलोड करें।"
+                    )
+                )
             } else {
                 showOnDutySelfieDialog = true
             }
@@ -2200,7 +2277,12 @@ fun CaptainDashboardScreen(
 
     fun openSearchRideAndTriggerSeeking() {
         if (activeOrderLock != null && activeOrderLock.kind != Sawari.com.model.CaptainActiveOrderKind.REGULAR_RIDE) {
-            onShowMessage("Complete your active ${activeOrderLock.kind.label} first.")
+            onShowMessage(
+                capStrings.tr(
+                    "Complete your active ${activeOrderLock.kind.label} first.",
+                    "कृपया पहले अपना सक्रिय ${activeOrderLock.kind.localizedLabel(capStrings.language)} पूरा करें।"
+                )
+            )
             onResumeActiveOrder()
             return
         }
@@ -2263,9 +2345,8 @@ fun CaptainDashboardScreen(
         }
     }
 
-    val capStrings = Sawari.com.ui.i18n.LocalSawariStrings.current
     val localizedCaptainVehicle = VehicleType.fromRaw(captain.vehicleType).localizedName(capStrings.language)
-    val captainDisplayName = captain.name.trim().ifBlank { "Captain" }
+    val captainDisplayName = captain.name.trim().ifBlank { capStrings.tr("Captain", "कैप्टन") }
     val captainVehicleLine = when {
         captain.isLowSpeedEv -> "$localizedCaptainVehicle • EV"
         captain.vehicleNumber.isNotBlank() -> "$localizedCaptainVehicle • ${captain.vehicleNumber.trim()}"
@@ -2309,7 +2390,7 @@ fun CaptainDashboardScreen(
                             ) {
                                 Base64ImageThumbnail(
                                     base64 = captain.selfieBase64,
-                                    contentDescription = "Captain Avatar",
+                                    contentDescription = capStrings.tr("Captain Avatar", "कैप्टन अवतार"),
                                     modifier = Modifier.size(52.dp)
                                 )
                                 Column(modifier = Modifier.weight(1f)) {
@@ -2318,7 +2399,7 @@ fun CaptainDashboardScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = captain.name.ifBlank { "Captain" },
+                                            text = captain.name.ifBlank { capStrings.tr("Captain", "कैप्टन") },
                                             style = MaterialTheme.typography.titleMedium,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.ExtraBold,
@@ -2328,7 +2409,7 @@ fun CaptainDashboardScreen(
                                         )
                                         Icon(
                                             imageVector = Icons.Rounded.Verified,
-                                            contentDescription = "KYC Verified",
+                                            contentDescription = capStrings.tr("KYC Verified", "KYC सत्यापित"),
                                             tint = SawariEmerald,
                                             modifier = Modifier.size(16.dp)
                                         )
@@ -2368,7 +2449,7 @@ fun CaptainDashboardScreen(
                                     ) {
                                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                             Text(
-                                                text = "Main Wallet",
+                                                text = capStrings.tr("Main Wallet", "मुख्य वॉलेट"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = if (isNegativeWallet) SawariCoral else TextSecondary,
                                                 fontWeight = FontWeight.Bold,
@@ -2389,7 +2470,7 @@ fun CaptainDashboardScreen(
                                             verticalArrangement = Arrangement.spacedBy(1.dp)
                                         ) {
                                             Text(
-                                                text = "Bonus Wallet",
+                                                text = capStrings.tr("Bonus Wallet", "बोनस वॉलेट"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TextSecondary,
                                                 fontWeight = FontWeight.Bold,
@@ -2424,7 +2505,7 @@ fun CaptainDashboardScreen(
                         badge = {
                             Surface(shape = CircleShape, color = SawariEmeraldSurface) {
                                 Text(
-                                    text = "3D",
+                                    text = capStrings.tr("3D", "3 दिन"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SawariEmerald,
                                     fontWeight = FontWeight.ExtraBold,
@@ -2565,6 +2646,13 @@ fun CaptainDashboardScreen(
                         Sawari.com.model.CaptainKycUiStatus.RE_KYC_REQUESTED,
                         Sawari.com.model.CaptainKycUiStatus.REJECTED -> SawariCoralSurface
                     }
+                    val drawerKycBadge = when (drawerKycSummary.status) {
+                        Sawari.com.model.CaptainKycUiStatus.VERIFIED -> capStrings.tr("Approved", "स्वीकृत")
+                        Sawari.com.model.CaptainKycUiStatus.PENDING -> capStrings.tr("Pending", "लंबित")
+                        Sawari.com.model.CaptainKycUiStatus.RE_KYC_REQUESTED -> capStrings.tr("Re-KYC Required", "Re-KYC आवश्यक")
+                        Sawari.com.model.CaptainKycUiStatus.RE_KYC_SUBMITTED -> capStrings.tr("Pending Review", "समीक्षा बाकी")
+                        Sawari.com.model.CaptainKycUiStatus.REJECTED -> capStrings.tr("Rejected", "अस्वीकृत")
+                    }
                     NavigationDrawerItem(
                         selected = false,
                         onClick = {
@@ -2572,11 +2660,11 @@ fun CaptainDashboardScreen(
                             onOpenKycCenter()
                         },
                         icon = { Icon(Icons.Rounded.VerifiedUser, contentDescription = null, tint = drawerKycAccent) },
-                        label = { Text("KYC & Documents", fontWeight = FontWeight.ExtraBold, color = TextPrimary) },
+                        label = { Text(capStrings.tr("KYC & Documents", "KYC और दस्तावेज़"), fontWeight = FontWeight.ExtraBold, color = TextPrimary) },
                         badge = {
                             Surface(shape = CircleShape, color = drawerKycSurface) {
                                 Text(
-                                    text = drawerKycSummary.badgeLabel,
+                                    text = drawerKycBadge,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = drawerKycAccent,
                                     fontWeight = FontWeight.ExtraBold,
@@ -2840,7 +2928,7 @@ fun CaptainDashboardScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Menu,
-                                        contentDescription = "Open Captain Menu",
+                                        contentDescription = capStrings.tr("Open Captain Menu", "कैप्टन मेनू खोलें"),
                                         tint = TextPrimary,
                                         modifier = Modifier.size(24.dp)
                                     )
@@ -2937,13 +3025,13 @@ fun CaptainDashboardScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Lock,
-                                contentDescription = "Active Order In Progress",
+                                contentDescription = capStrings.tr("Active Order In Progress", "सक्रिय ऑर्डर प्रगति पर"),
                                 tint = SawariAmberDark,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "${activeOrderLock.summaryTitle} • Complete First",
+                                    text = "${activeOrderLock.kind.localizedLabel(capStrings.language)} • ${capStrings.tr("Complete First", "पहले पूरा करें")}",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
@@ -2951,7 +3039,10 @@ fun CaptainDashboardScreen(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "${activeOrderLock.routeSubtitle} (New orders locked until finished)",
+                                    text = capStrings.tr(
+                                        "${activeOrderLock.routeSubtitle} (New orders locked until finished)",
+                                        "${activeOrderLock.routeSubtitle} (पूरा होने तक नए ऑर्डर लॉक)"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -2963,7 +3054,7 @@ fun CaptainDashboardScreen(
                                 color = SawariEmerald
                             ) {
                                 Text(
-                                    text = "Complete",
+                                    text = capStrings.tr("Complete", "पूरा करें"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color.White,
                                     fontWeight = FontWeight.ExtraBold,
@@ -2991,19 +3082,25 @@ fun CaptainDashboardScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.BatteryAlert,
-                                contentDescription = "Low Battery Protection",
+                                contentDescription = capStrings.tr("Low Battery Protection", "कम बैटरी सुरक्षा"),
                                 tint = SawariCoral,
                                 modifier = Modifier.size(20.dp)
                             )
                             Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
                                 Text(
-                                    text = "Low Battery (${batteryState.levelPercent}%) — New Orders Paused",
+                                    text = capStrings.tr(
+                                        "Low Battery (${batteryState.levelPercent}%) — New Orders Paused",
+                                        "कम बैटरी (${batteryState.levelPercent}%) — नए ऑर्डर रुके हुए हैं"
+                                    ),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = SawariCoral,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "Minimum ${Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS}% battery or charger needed to receive new bookings.",
+                                    text = capStrings.tr(
+                                        "Minimum ${Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS}% battery or charger needed to receive new bookings.",
+                                        "नई बुकिंग पाने के लिए कम से कम ${Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS}% बैटरी या चार्जर आवश्यक है।"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -3155,7 +3252,7 @@ fun CaptainDashboardScreen(
                                                         text = when {
                                                             !captain.onlineActive -> capStrings.captainSeekingPausedTitle
                                                             eligibleDispatchQueue.isEmpty() && (stayInLocalOnly || goToDestination != null) ->
-                                                                "No orders matching filter"
+                                                                capStrings.tr("No orders matching filter", "फ़िल्टर से मेल खाते कोई ऑर्डर नहीं")
                                                             else -> capStrings.captainSeekingRidesTitle
                                                         },
                                                         style = MaterialTheme.typography.titleSmall,
@@ -3164,13 +3261,25 @@ fun CaptainDashboardScreen(
                                                     )
                                                     Text(
                                                         text = when {
-                                                            !captain.onlineActive -> "Tap ON above to receive ride orders"
+                                                            !captain.onlineActive -> capStrings.tr(
+                                                                "Tap ON above to receive ride orders",
+                                                                "राइड ऑर्डर पाने के लिए ऊपर ON दबाएँ"
+                                                            )
                                                             stayInLocalOnly || goToDestination != null ->
-                                                                "Adjust or clear Go To / Stay In filters to see all nearby orders"
+                                                                capStrings.tr(
+                                                                    "Adjust or clear Go To / Stay In filters to see all nearby orders",
+                                                                    "आस-पास के सभी ऑर्डर देखने के लिए Go To / Stay In फ़िल्टर बदलें या हटाएँ"
+                                                                )
                                                             else -> if (featureConfig.parcelDeliveryEnabled) {
-                                                                "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km • ${matchingOpenParcels.size} parcel open"
+                                                                capStrings.tr(
+                                                                    "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km • ${matchingOpenParcels.size} parcel open",
+                                                                    "दायरा: ${operationsSettings.effectiveDispatchRadiusKm} किमी • ${matchingOpenParcels.size} पार्सल उपलब्ध"
+                                                                )
                                                             } else {
-                                                                "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km"
+                                                                capStrings.tr(
+                                                                    "Radius: ${operationsSettings.effectiveDispatchRadiusKm} km",
+                                                                    "दायरा: ${operationsSettings.effectiveDispatchRadiusKm} किमी"
+                                                                )
                                                             }
                                                         },
                                                         style = MaterialTheme.typography.labelSmall,
@@ -3185,7 +3294,7 @@ fun CaptainDashboardScreen(
                                                             goToDestination = null
                                                         }
                                                     ) {
-                                                        Text("Clear", color = SawariAmberBright, fontWeight = FontWeight.Bold)
+                                                        Text(capStrings.tr("Clear", "हटाएँ"), color = SawariAmberBright, fontWeight = FontWeight.Bold)
                                                     }
                                                 } else if (!captain.onlineActive) {
                                                     Spacer(Modifier.width(8.dp))
@@ -3220,7 +3329,7 @@ fun CaptainDashboardScreen(
                                                             .height(44.dp)
                                                             .testTag("captain_active_parcel_shortcut_button")
                                                     ) {
-                                                        Text("Active Parcel", fontWeight = FontWeight.ExtraBold)
+                                                        Text(capStrings.tr("Active Parcel", "सक्रिय पार्सल"), fontWeight = FontWeight.ExtraBold)
                                                     }
                                                 }
                                             }
@@ -3243,7 +3352,8 @@ fun CaptainDashboardScreen(
                                 onRequestPayout = onRequestPayout,
                                 onShowMessage = onShowMessage,
                                 onBack = { onSelectTab(CaptainMainTab.HOME) },
-                                embedded = true
+                                embedded = true,
+                                adMobSettings = adMobSettings
                             )
                         }
 
@@ -3259,6 +3369,7 @@ fun CaptainDashboardScreen(
                                 onOpenParcelOrders = onOpenParcelOrders,
                                 nativeAd = historyNativeAd,
                                 nativeAdEnabled = adMobSettings?.canShowHistoryNativeAd == true,
+                                adMobSettings = adMobSettings,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -3574,7 +3685,7 @@ fun CaptainDashboardScreen(
                                     } else {
                                         otpErrorMessage = result.exceptionOrNull()?.localizedMessage
                                             ?.takeIf { it.isNotBlank() }
-                                            ?: "Invalid OTP"
+                                            ?: capStrings.tr("Invalid OTP", "अमान्य OTP")
                                     }
                                 }
                             },
@@ -3651,8 +3762,11 @@ fun CaptainDashboardScreen(
                             onCloseNavigation = { isInAppDropNavigation = false },
                             destinationPointOverride = GeoPoint(activeRide.dropLat, activeRide.dropLng),
                             destinationLabelOverride = cleanDropLabel,
-                            voiceDestinationWord = "drop",
-                            arrivalBannerText = "You have reached the drop location \uD83D\uDE4C"
+                            voiceDestinationWord = if (capStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "ड्रॉप" else "drop",
+                            arrivalBannerText = capStrings.tr(
+                                "You have reached the drop location \uD83D\uDE4C",
+                                "आप ड्रॉप लोकेशन पर पहुँच गए हैं \uD83D\uDE4C"
+                            )
                         )
                     }
                 }
@@ -3726,7 +3840,7 @@ fun CaptainDashboardScreen(
                             .onFailure {
                                 Toast.makeText(
                                     context,
-                                    "Phone dialer app not found on this device.",
+                                    capStrings.tr("Phone dialer app not found on this device.", "इस डिवाइस पर फ़ोन डायलर ऐप नहीं मिला।"),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -3752,7 +3866,11 @@ fun CaptainDashboardScreen(
                             context = context,
                             rawPhone = activeRide.passengerPhone,
                             fallbackUid = activeRide.passengerUid,
-                            unavailableMessage = capStrings.passengerPhoneUnavailable
+                            unavailableMessage = capStrings.passengerPhoneUnavailable,
+                            dialerNotFoundMessage = capStrings.tr(
+                                "Phone dialer app not found on this device.",
+                                "इस डिवाइस पर फ़ोन डायलर ऐप नहीं मिला।"
+                            )
                         )
                     },
                     onSendMessage = { txt -> onSendChatMessage(activeRide.id, txt) }
@@ -3790,8 +3908,11 @@ fun CaptainDashboardScreen(
                 }
             },
             onOpenSupport = { onOpenSupport(null) },
-            subtitle = "Your latest Captain updates",
-            emptyBody = "You're all caught up! Admin updates, bonus alerts, and ride notices will appear here.",
+            subtitle = capStrings.tr("Your latest Captain updates", "आपके नवीनतम कैप्टन अपडेट्स"),
+            emptyBody = capStrings.tr(
+                "You're all caught up! Admin updates, bonus alerts, and ride notices will appear here.",
+                "सभी अपडेट पढ़े जा चुके हैं! एडमिन अपडेट, बोनस अलर्ट और राइड सूचनाएँ यहाँ दिखेंगी।"
+            ),
             sidebarTestTag = "captain_notification_sidebar",
             unseenChallengesCount = unseenChallengesCount,
             onOpenChallenges = onOpenAllChallenges
@@ -3905,7 +4026,7 @@ fun CaptainDashboardScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Incoming Parcel Request",
+                        text = capStrings.tr("Incoming Parcel Request", "नया पार्सल अनुरोध"),
                         color = SawariAmberBright,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold,
@@ -3918,7 +4039,7 @@ fun CaptainDashboardScreen(
                         border = BorderStroke(1.dp, SawariCoral.copy(alpha = 0.45f))
                     ) {
                         Text(
-                            text = "${incomingParcelCountdown}s",
+                            text = "${incomingParcelCountdown}${capStrings.tr("s", "से")}",
                             color = SawariCoral,
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold,
@@ -3941,7 +4062,7 @@ fun CaptainDashboardScreen(
                             border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.5f))
                         ) {
                             Text(
-                                text = "${incomingParcel.effectiveVehicleDisplayName} • ${incomingParcel.itemCategory}",
+                                text = "${VehicleType.fromRaw(incomingParcel.vehicleType).localizedName(capStrings.language)} • ${incomingParcel.itemCategory}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariAmberBright,
                                 fontWeight = FontWeight.Bold,
@@ -3954,7 +4075,7 @@ fun CaptainDashboardScreen(
                             border = BorderStroke(1.dp, SawariEmerald)
                         ) {
                             Text(
-                                text = "${String.format(Locale.US, "%.1f", incomingParcel.distanceKm)} km",
+                                text = "${String.format(Locale.US, "%.1f", incomingParcel.distanceKm)} ${capStrings.tr("km", "किमी")}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariEmerald,
                                 fontWeight = FontWeight.ExtraBold,
@@ -3964,9 +4085,9 @@ fun CaptainDashboardScreen(
                     }
                     Text(
                         text = buildString {
-                            append("Weight: ${incomingParcel.effectiveWeightLabel}")
+                            append(capStrings.tr("Weight: ${incomingParcel.effectiveWeightLabel}", "वज़न: ${incomingParcel.effectiveWeightLabel}"))
                             if (incomingParcel.dimensionsLabel.isNotBlank()) {
-                                append(" • Size: ${incomingParcel.dimensionsLabel}")
+                                append(capStrings.tr(" • Size: ${incomingParcel.dimensionsLabel}", " • आकार: ${incomingParcel.dimensionsLabel}"))
                             }
                         },
                         style = MaterialTheme.typography.labelMedium,
@@ -3976,13 +4097,16 @@ fun CaptainDashboardScreen(
                     Text("${capStrings.pickupPoint}: ${incomingParcel.pickupAddress}", color = TextPrimary, fontWeight = FontWeight.Medium)
                     Text("${capStrings.dropDestination}: ${incomingParcel.dropAddress}", color = TextSecondary)
                     Text(
-                        text = "Sender: ${incomingParcel.senderName} • Receiver: ${incomingParcel.receiverName}",
+                        text = capStrings.tr(
+                            "Sender: ${incomingParcel.senderName} • Receiver: ${incomingParcel.receiverName}",
+                            "भेजने वाला: ${incomingParcel.senderName} • प्राप्तकर्ता: ${incomingParcel.receiverName}"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
                     if (incomingParcel.instructions.isNotBlank()) {
                         Text(
-                            text = "Note: ${incomingParcel.instructions}",
+                            text = capStrings.tr("Note: ${incomingParcel.instructions}", "नोट: ${incomingParcel.instructions}"),
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariAmberBright
                         )
@@ -4007,7 +4131,7 @@ fun CaptainDashboardScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Your Earning (Per-km)",
+                                    text = capStrings.tr("Your Earning (Per-km)", "आपकी कमाई (प्रति किमी)"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
@@ -4020,7 +4144,10 @@ fun CaptainDashboardScreen(
                                 )
                             }
                             Text(
-                                text = "Collect Cash: ₹${incomingParcel.fareInr} • Base Fare (-₹$popupBaseFare) deducts from wallet on delivery",
+                                text = capStrings.tr(
+                                    "Collect Cash: ₹${incomingParcel.fareInr} • Base Fare (-₹$popupBaseFare) deducts from wallet on delivery",
+                                    "नकद लें: ₹${incomingParcel.fareInr} • डिलीवरी पर बेस किराया (-₹$popupBaseFare) वॉलेट से कटेगा"
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
@@ -4041,7 +4168,7 @@ fun CaptainDashboardScreen(
                     ),
                     modifier = Modifier.testTag("accept_parcel_popup_button")
                 ) {
-                    Text("Accept Parcel", fontWeight = FontWeight.Bold)
+                    Text(capStrings.tr("Accept Parcel", "पार्सल स्वीकार करें"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -4071,12 +4198,15 @@ fun CaptainDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = SawariCoral)
-                    Text("Duty Pass Required", color = TextPrimary, fontWeight = FontWeight.Bold)
+                    Text(capStrings.tr("Duty Pass Required", "ड्यूटी पास आवश्यक"), color = TextPrimary, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
                 Text(
-                    text = "Please buy a Duty Pass first to go On Duty.",
+                    text = capStrings.tr(
+                        "Please buy a Duty Pass first to go On Duty.",
+                        "ऑन-ड्यूटी जाने के लिए कृपया पहले ड्यूटी पास खरीदें।"
+                    ),
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
                 )
@@ -4090,7 +4220,7 @@ fun CaptainDashboardScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
                     modifier = Modifier.testTag("duty_pass_gate_buy_button")
                 ) {
-                    Text("Buy Duty Pass", fontWeight = FontWeight.Bold)
+                    Text(capStrings.tr("Buy Duty Pass", "ड्यूटी पास खरीदें"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -4098,7 +4228,7 @@ fun CaptainDashboardScreen(
                     onClick = { showDutyPassRequiredDialog = false },
                     modifier = Modifier.testTag("duty_pass_gate_cancel_button")
                 ) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(capStrings.cancel, color = TextSecondary)
                 }
             }
         )
@@ -4115,19 +4245,25 @@ fun CaptainDashboardScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Icon(Icons.Rounded.Lock, contentDescription = null, tint = SawariCoral)
-                    Text("Duty Pass Paused", color = SawariCoral, fontWeight = FontWeight.Bold)
+                    Text(capStrings.tr("Duty Pass Paused", "ड्यूटी पास रोका गया"), color = SawariCoral, fontWeight = FontWeight.Bold)
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Your Duty Pass has been paused by Admin. Please contact Support.",
+                        text = capStrings.tr(
+                            "Your Duty Pass has been paused by Admin. Please contact Support.",
+                            "आपका ड्यूटी पास एडमिन द्वारा रोक दिया गया है। कृपया सहायता से संपर्क करें।"
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary
                     )
                     if (captain.dutyPassRemainingMs > 0L) {
                         Text(
-                            text = "Unused pass balance preserved: $passRemainingText",
+                            text = capStrings.tr(
+                                "Unused pass balance preserved: $passRemainingText",
+                                "बचा हुआ पास समय सुरक्षित: $passRemainingText"
+                            ),
                             style = MaterialTheme.typography.labelMedium,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.SemiBold
@@ -4144,7 +4280,7 @@ fun CaptainDashboardScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
                     modifier = Modifier.testTag("duty_pass_paused_support_button")
                 ) {
-                    Text("Contact Support", fontWeight = FontWeight.Bold)
+                    Text(capStrings.tr("Contact Support", "सहायता से संपर्क करें"), fontWeight = FontWeight.Bold)
                 }
             },
             dismissButton = {
@@ -4152,7 +4288,7 @@ fun CaptainDashboardScreen(
                     onClick = { showDutyPassPausedDialog = false },
                     modifier = Modifier.testTag("duty_pass_paused_close_button")
                 ) {
-                    Text("Close", color = TextSecondary)
+                    Text(capStrings.close, color = TextSecondary)
                 }
             }
         )
@@ -4307,7 +4443,7 @@ fun CaptainDashboardScreen(
                                         )
                                     }
                                     Text(
-                                        text = pastRide.passengerName.ifBlank { "Rider" },
+                                        text = pastRide.passengerName.ifBlank { capStrings.tr("Rider", "यात्री") },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.SemiBold
@@ -4437,15 +4573,17 @@ private fun EmergencyEndTripDialog(
     onDismiss: () -> Unit,
     onConfirmEnd: (String) -> Unit
 ) {
+    val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
     val presets = listOf(
-        "Vehicle breakdown",
-        "Passenger requested early stop",
-        "Route blocked / unsafe",
-        "Medical / Personal emergency"
+        strings.tr("Vehicle breakdown", "वाहन खराब हो गया"),
+        strings.tr("Passenger requested early stop", "यात्री ने पहले रुकने को कहा"),
+        strings.tr("Route blocked / unsafe", "रास्ता बंद / असुरक्षित"),
+        strings.tr("Medical / Personal emergency", "चिकित्सा / व्यक्तिगत आपातकाल")
     )
-    var selectedReason by remember { mutableStateOf(presets.first()) }
+    var selectedReasonIndex by remember { mutableIntStateOf(0) }
     var customReason by remember { mutableStateOf("") }
-    val finalReason = customReason.trim().ifBlank { selectedReason }
+    val selectedPreset = presets.getOrElse(selectedReasonIndex) { presets.first() }
+    val finalReason = customReason.trim().ifBlank { selectedPreset }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -4453,21 +4591,24 @@ private fun EmergencyEndTripDialog(
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Icon(Icons.Rounded.Warning, contentDescription = null, tint = SawariCoral)
-                Text("Emergency End Trip", color = SawariCoral, fontWeight = FontWeight.Bold)
+                Text(strings.tr("Emergency End Trip", "आपातकालीन ट्रिप समाप्ति"), color = SawariCoral, fontWeight = FontWeight.Bold)
             }
         },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
-                    text = "Select a mandatory reason. This ride will be completed immediately, wallet fare settled, and flagged for Admin review.",
+                    text = strings.tr(
+                        "Select a mandatory reason. This ride will be completed immediately, wallet fare settled, and flagged for Admin review.",
+                        "एक अनिवार्य कारण चुनें। यह राइड तुरंत पूरी हो जाएगी, वॉलेट किराया सेटल होगा, और एडमिन समीक्षा के लिए चिह्नित किया जाएगा।"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
-                presets.forEach { preset ->
-                    val isSel = selectedReason == preset && customReason.isBlank()
+                presets.forEachIndexed { idx, preset ->
+                    val isSel = selectedReasonIndex == idx && customReason.isBlank()
                     Surface(
                         onClick = {
-                            selectedReason = preset
+                            selectedReasonIndex = idx
                             customReason = ""
                         },
                         shape = RoundedCornerShape(10.dp),
@@ -4487,7 +4628,7 @@ private fun EmergencyEndTripDialog(
                 OutlinedTextField(
                     value = customReason,
                     onValueChange = { customReason = it.take(120) },
-                    label = { Text("Or enter specific reason") },
+                    label = { Text(strings.tr("Or enter specific reason", "या कोई अन्य कारण लिखें")) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = sawariTextFieldColors(focusedBorderColor = SawariCoral),
@@ -4504,12 +4645,12 @@ private fun EmergencyEndTripDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = SawariCoral, contentColor = Color.White),
                 modifier = Modifier.testTag("confirm_emergency_end_button")
             ) {
-                Text("End Trip Now", fontWeight = FontWeight.Bold)
+                Text(strings.tr("End Trip Now", "अभी ट्रिप समाप्त करें"), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             OutlinedButton(onClick = onDismiss) {
-                Text("Back", color = TextSecondary)
+                Text(strings.back, color = TextSecondary)
             }
         }
     )
@@ -4543,7 +4684,7 @@ private fun CaptainFareBreakdownCard(
         ) {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text(
-                    text = "${strings.yourEarningLabel} ($distanceKm km)",
+                    text = "${strings.yourEarningLabel} ($distanceKm ${strings.tr("km", "किमी")})",
                     style = MaterialTheme.typography.bodySmall,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
@@ -4558,13 +4699,13 @@ private fun CaptainFareBreakdownCard(
             if (extraTipInr > 0L) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text(
-                        text = "Extra Added by User",
+                        text = strings.tr("Extra Added by User", "यात्री द्वारा अतिरिक्त राशि"),
                         style = MaterialTheme.typography.labelSmall,
                         color = SawariEmeraldBright,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "incl. +₹$extraTipInr",
+                        text = strings.tr("incl. +₹$extraTipInr", "शामिल +₹$extraTipInr"),
                         style = MaterialTheme.typography.bodySmall,
                         color = SawariEmeraldBright,
                         fontWeight = FontWeight.ExtraBold
@@ -4678,7 +4819,8 @@ private fun dialPassengerNumber(
     context: Context,
     rawPhone: String,
     fallbackUid: String,
-    unavailableMessage: String
+    unavailableMessage: String,
+    dialerNotFoundMessage: String = "Phone dialer app not found on this device."
 ) {
     val candidate = rawPhone.ifBlank { fallbackUid }.trim()
     val cleanPhone = Sawari.com.model.formatIndianDialNumber(candidate)
@@ -4694,7 +4836,7 @@ private fun dialPassengerNumber(
     try {
         context.startActivity(dialIntent)
     } catch (_: ActivityNotFoundException) {
-        Toast.makeText(context, "Phone dialer app not found on this device.", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, dialerNotFoundMessage, Toast.LENGTH_SHORT).show()
     }
 }
 

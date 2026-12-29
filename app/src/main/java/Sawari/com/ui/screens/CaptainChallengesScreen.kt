@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import Sawari.com.model.CaptainChallengeProgress
 import Sawari.com.model.RideChallenge
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -432,7 +433,7 @@ private fun AllChallengeCard(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = challenge.title.ifBlank { "Captain Ride Challenge" },
+                            text = challenge.title.ifBlank { strings.tr("Captain Ride Challenge", "कैप्टन राइड चैलेंज") },
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
@@ -556,6 +557,7 @@ private fun MyChallengeProgressCard(
     progress: CaptainChallengeProgress,
     nowMillis: Long
 ) {
+    val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
     val isCompleted = progress.isCompleted
     val isExpired = progress.isExpired(nowMillis)
     val remaining = progress.remainingMs(nowMillis)
@@ -570,9 +572,9 @@ private fun MyChallengeProgressCard(
         else -> SawariAmberSurface
     }
     val statusLabel = when {
-        isCompleted -> "REWARD UNLOCKED"
-        isExpired -> "EXPIRED"
-        else -> "IN PROGRESS"
+        isCompleted -> strings.tr("REWARD UNLOCKED", "रिवॉर्ड अनलॉक")
+        isExpired -> strings.tr("EXPIRED", "समाप्त")
+        else -> strings.tr("IN PROGRESS", "प्रगति पर")
     }
     val statusTextColor = when {
         isCompleted -> SawariEmeraldBright
@@ -594,7 +596,7 @@ private fun MyChallengeProgressCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = progress.title.ifBlank { "Captain Ride Challenge" },
+                        text = progress.title.ifBlank { strings.tr("Captain Ride Challenge", "कैप्टन राइड चैलेंज") },
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
@@ -631,7 +633,10 @@ private fun MyChallengeProgressCard(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "${progress.completedRides} / ${progress.targetRides} Rides Completed",
+                        text = strings.tr(
+                            "${progress.completedRides} / ${progress.targetRides} Rides Completed",
+                            "${progress.completedRides} / ${progress.targetRides} राइड्स पूरी हुईं"
+                        ),
                         style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
@@ -680,9 +685,15 @@ private fun MyChallengeProgressCard(
                         )
                         Text(
                             text = when {
-                                isCompleted -> "+${progress.rewardHours}h Free Duty Pass Credited!"
-                                isExpired -> "Deadline Ended"
-                                else -> "Time Left: ${formatChallengeCountdown(remaining)}"
+                                isCompleted -> strings.tr(
+                                    "+${progress.rewardHours}h Free Duty Pass Credited!",
+                                    "+${progress.rewardHours} घंटे का मुफ़्त ड्यूटी पास क्रेडिट हो गया!"
+                                )
+                                isExpired -> strings.tr("Deadline Ended", "समय-सीमा समाप्त")
+                                else -> strings.tr(
+                                    "Time Left: ${formatChallengeCountdown(remaining)}",
+                                    "शेष समय: ${formatChallengeCountdown(remaining)}"
+                                )
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = statusTextColor,
@@ -701,7 +712,7 @@ private fun MyChallengeProgressCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = "Win +${progress.rewardHours}h",
+                                text = strings.tr("Win +${progress.rewardHours}h", "+${progress.rewardHours} घंटे जीतें"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariEmeraldBright,
                                 fontWeight = FontWeight.ExtraBold

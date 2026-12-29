@@ -11,6 +11,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -20,11 +21,14 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -40,8 +44,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
 import androidx.compose.material.icons.automirrored.rounded.Logout
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.AccountBalanceWallet
 import androidx.compose.material.icons.rounded.AccountCircle
+import androidx.compose.material.icons.rounded.AddCircle
 import androidx.compose.material.icons.rounded.Block
 import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.Call
@@ -53,6 +59,7 @@ import androidx.compose.material.icons.rounded.DeleteForever
 import androidx.compose.material.icons.rounded.DirectionsCar
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.Fullscreen
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Home
 import androidx.compose.material.icons.rounded.LocalOffer
@@ -61,7 +68,6 @@ import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Policy
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.ReportProblem
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
@@ -102,6 +108,7 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -127,6 +134,7 @@ import androidx.core.content.ContextCompat
 import Sawari.com.geo.BijnorGeoFence
 import Sawari.com.geo.BijnorRoutingService
 import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.geo.GeoPoint
 import Sawari.com.geo.OsrmRouteResult
 import com.google.android.gms.ads.nativead.NativeAd
@@ -145,6 +153,7 @@ import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariFeatureConfig
 import Sawari.com.model.SawariRide
 import Sawari.com.model.SawariUser
+import Sawari.com.util.AuthOtpQueueHelper
 import Sawari.com.util.generateAndShareRideReceiptPdf
 import Sawari.com.util.shareLiveRideLocation
 import Sawari.com.model.UiState
@@ -623,28 +632,51 @@ fun UserAuthScreen(
                         }
 
                         val resendWait = phoneAuthState.resendSecondsRemaining
-                        val resendLabel = if (resendWait > 0) "${strings.resendAction} (${resendWait}s)" else strings.resendAction
+                        val isResendEnabled = !isBusy && resendWait == 0
+                        val resendLabel = if (resendWait > 0) {
+                            "${strings.resendAction} (${AuthOtpQueueHelper.formatOtpResendCountdown(resendWait)})"
+                        } else {
+                            strings.resendAction
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     otpInput = ""
                                     onRequestOtp(activity, "", phone.ifBlank { phoneAuthState.phoneNumber }, AuthMode.LOGIN, true, "")
                                 },
-                                enabled = !isBusy && resendWait == 0,
+                                enabled = isResendEnabled,
                                 shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isResendEnabled) GlassBorder else GlassBorder.copy(alpha = 0.45f)
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = TextPrimary,
+                                    disabledContentColor = TextSecondary.copy(alpha = 0.75f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1.15f)
                                     .height(50.dp)
                                     .testTag("user_login_resend_otp_button")
                             ) {
-                                Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = resendLabel,
+                                    color = if (isResendEnabled) TextPrimary else TextSecondary.copy(alpha = 0.75f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isResendEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Button(
                                 onClick = { onVerifyOtp(otpInput, AuthMode.LOGIN) },
                                 enabled = otpInput.length == 6 && !isBusy,
                                 shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
-                                    .weight(1.6f)
+                                    .weight(1.35f)
                                     .height(50.dp)
                                     .testTag("user_login_verify_otp_button"),
                                 colors = ButtonDefaults.buttonColors(
@@ -662,7 +694,8 @@ fun UserAuthScreen(
                                         text = strings.loginAndContinue,
                                         fontWeight = FontWeight.Bold,
                                         maxLines = 1,
-                                        softWrap = false
+                                        softWrap = false,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -772,26 +805,51 @@ fun UserAuthScreen(
                         }
 
                         val resendWait = phoneAuthState.resendSecondsRemaining
-                        val resendLabel = if (resendWait > 0) "${strings.resendAction} (${resendWait}s)" else strings.resendAction
+                        val isResendEnabled = !isBusy && resendWait == 0
+                        val resendLabel = if (resendWait > 0) {
+                            "${strings.resendAction} (${AuthOtpQueueHelper.formatOtpResendCountdown(resendWait)})"
+                        } else {
+                            strings.resendAction
+                        }
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
                                 onClick = {
                                     otpInput = ""
                                     onRequestOtp(activity, name, phone.ifBlank { phoneAuthState.phoneNumber }, authMode, true, referralCode)
                                 },
-                                enabled = !isBusy && resendWait == 0,
+                                enabled = isResendEnabled,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isResendEnabled) GlassBorder else GlassBorder.copy(alpha = 0.45f)
+                                ),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    contentColor = TextPrimary,
+                                    disabledContentColor = TextSecondary.copy(alpha = 0.75f)
+                                ),
+                                contentPadding = PaddingValues(horizontal = 8.dp),
                                 modifier = Modifier
-                                    .weight(1f)
+                                    .weight(1.15f)
                                     .height(50.dp)
                                     .testTag("user_signup_resend_otp_button")
                             ) {
-                                Text(resendLabel, color = TextPrimary, maxLines = 1, softWrap = false)
+                                Text(
+                                    text = resendLabel,
+                                    color = if (isResendEnabled) TextPrimary else TextSecondary.copy(alpha = 0.75f),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = if (isResendEnabled) FontWeight.SemiBold else FontWeight.Medium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                             Button(
                                 onClick = { onVerifyOtp(otpInput, authMode) },
                                 enabled = otpInput.length == 6 && !isBusy,
+                                shape = RoundedCornerShape(14.dp),
+                                contentPadding = PaddingValues(horizontal = 10.dp),
                                 modifier = Modifier
-                                    .weight(1.6f)
+                                    .weight(1.35f)
                                     .height(50.dp)
                                     .testTag("user_verify_otp_button"),
                                 colors = ButtonDefaults.buttonColors(
@@ -806,7 +864,10 @@ fun UserAuthScreen(
                                     )
                                 } else Text(
                                     text = strings.verifyAndContinue,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                    overflow = TextOverflow.Ellipsis
                                 )
                             }
                         }
@@ -821,7 +882,9 @@ fun UserAuthScreen(
 fun UserHomeScreen(
     user: SawariUser,
     pickupLocation: BijnorLocation,
+    stopLocation: BijnorLocation? = null,
     dropLocation: BijnorLocation?,
+    onSelectStopPlace: (BijnorLocation?) -> Unit = {},
     bookingRoute: OsrmRouteResult?,
     activeRideRoutePoints: List<GeoPoint>,
     pinMode: PinSelectionMode,
@@ -861,6 +924,7 @@ fun UserHomeScreen(
     onToggleSatellite: () -> Unit,
     onPinModeChange: (PinSelectionMode) -> Unit,
     onMapPinMoved: (GeoPoint, PinSelectionMode) -> Unit,
+    onConfirmCenterPin: (GeoPoint, PinSelectionMode) -> Unit = onMapPinMoved,
     onSearchQuery: (String) -> Unit,
     onSelectSearchPlace: (BijnorLocation) -> Unit,
     onClearSearch: () -> Unit,
@@ -922,10 +986,24 @@ fun UserHomeScreen(
     var showDeleteAccountDialog by remember { mutableStateOf(false) }
     var showAppVersionDialog by remember { mutableStateOf(false) }
 
-    var hasUserTappedVehicle by remember { mutableStateOf(false) }
+    var hasUserTappedVehicle by remember { mutableStateOf(true) }
     var showRidePaymentPage by remember { mutableStateOf(false) }
     var showNotificationSidebar by remember { mutableStateOf(false) }
     var locallyReadNotifIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var lastNonBookingTab by rememberSaveable { mutableStateOf(UserMainTab.HOME) }
+    var rideBookingStage by rememberSaveable { mutableStateOf(RideBookingStage.LOCATION_ENTRY) }
+    var entryField by rememberSaveable { mutableStateOf(RapidoEntryField.DROP) }
+    var cameFromMapEdit by rememberSaveable { mutableStateOf(false) }
+    var pinOnMapTarget by rememberSaveable { mutableStateOf(RapidoEntryField.DROP) }
+    var overviewPinTarget by rememberSaveable { mutableStateOf(PinSelectionMode.DROP) }
+    var isOverviewPinpointActive by rememberSaveable { mutableStateOf(false) }
+    var riderForLabel by rememberSaveable { mutableStateOf("") }
+
+    LaunchedEffect(activeTab) {
+        if (activeTab != UserMainTab.RIDE_BOOKING) {
+            lastNonBookingTab = activeTab
+        }
+    }
 
     val unreadNotificationCount = remember(userNotifications, locallyReadNotifIds) {
         userNotifications.count { !it.isRead && it.id !in locallyReadNotifIds }
@@ -941,19 +1019,6 @@ fun UserHomeScreen(
         }
     }
 
-    BackHandler {
-        if (showNotificationSidebar) {
-            showNotificationSidebar = false
-        } else if (drawerState.isOpen) {
-            drawerScope.launch { drawerState.close() }
-        } else if (showRidePaymentPage) {
-            showRidePaymentPage = false
-        } else if (activeTab != UserMainTab.HOME) {
-            onSelectTab(UserMainTab.HOME)
-        } else {
-            onBack()
-        }
-    }
     SupportUnreadChimeEffect(unreadCount = unreadSupportCount)
 
     val context = LocalContext.current
@@ -966,10 +1031,67 @@ fun UserHomeScreen(
     var hasAutoPromptedLocation by rememberSaveable { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
     var previousPinMode by remember { mutableStateOf(pinMode) }
+    val uiDensity = androidx.compose.ui.platform.LocalDensity.current
+    val imeBottomPx = WindowInsets.ime.getBottom(uiDensity)
+    val navBottomPx = WindowInsets.navigationBars.getBottom(uiDensity)
+    val isKeyboardOpen = imeBottomPx > navBottomPx
+    val bookingKeyboardActive = activeTab == UserMainTab.RIDE_BOOKING && !showRidePaymentPage && isKeyboardOpen
+    val bookingSheetScrollState = rememberScrollState()
 
     val activeRide = remember(userRides) {
         userRides.firstOrNull { ride ->
             ride.isRideInProgress() || ride.needsUserRating()
+        }
+    }
+
+    val openRideBookingEntry: (Boolean) -> Unit = { preferLiveIfReady ->
+        cameFromMapEdit = false
+        showRidePaymentPage = false
+        isFullMapMode = false
+        isOverviewPinpointActive = false
+        if (activeRide != null || activeDispatch != null || (preferLiveIfReady && dropLocation != null)) {
+            overviewPinTarget = PinSelectionMode.DROP
+            rideBookingStage = RideBookingStage.MAP_AND_VEHICLES
+        } else {
+            entryField = RapidoEntryField.DROP
+            overviewPinTarget = PinSelectionMode.DROP
+            rideBookingStage = RideBookingStage.LOCATION_ENTRY
+            onPinModeChange(PinSelectionMode.DROP)
+        }
+        onSelectTab(UserMainTab.RIDE_BOOKING)
+    }
+
+    BackHandler {
+        if (showNotificationSidebar) {
+            showNotificationSidebar = false
+        } else if (drawerState.isOpen) {
+            drawerScope.launch { drawerState.close() }
+        } else if (showRidePaymentPage) {
+            showRidePaymentPage = false
+        } else if (activeTab == UserMainTab.RIDE_BOOKING && activeRide == null && activeDispatch == null) {
+            when (rideBookingStage) {
+                RideBookingStage.PIN_ON_MAP -> {
+                    rideBookingStage = RideBookingStage.LOCATION_ENTRY
+                }
+                RideBookingStage.MAP_AND_VEHICLES -> {
+                    if (isFullMapMode) {
+                        isFullMapMode = false
+                    } else if (isOverviewPinpointActive) {
+                        isOverviewPinpointActive = false
+                    } else {
+                        entryField = RapidoEntryField.DROP
+                        cameFromMapEdit = false
+                        rideBookingStage = RideBookingStage.LOCATION_ENTRY
+                    }
+                }
+                RideBookingStage.LOCATION_ENTRY -> {
+                    onSelectTab(lastNonBookingTab)
+                }
+            }
+        } else if (activeTab != UserMainTab.HOME) {
+            onSelectTab(UserMainTab.HOME)
+        } else {
+            onBack()
         }
     }
 
@@ -981,17 +1103,15 @@ fun UserHomeScreen(
         if (movedFromPickupToDrop && activeRide == null && activeDispatch == null) {
             searchQuery = ""
             onClearSearch()
-            if (!isFullMapMode) {
-                kotlinx.coroutines.delay(90L)
-                runCatching { searchFocusRequester.requestFocus() }
-            }
         }
     }
 
     LaunchedEffect(dropLocation, activeRide, activeDispatch, activeTab) {
-        if (dropLocation == null || activeRide != null || activeDispatch != null || activeTab != UserMainTab.BOOK_RIDE) {
-            hasUserTappedVehicle = false
+        if (dropLocation == null || activeRide != null || activeDispatch != null || activeTab != UserMainTab.RIDE_BOOKING) {
             showRidePaymentPage = false
+        }
+        if (dropLocation != null && activeRide == null && activeDispatch == null) {
+            hasUserTappedVehicle = true
         }
     }
 
@@ -1039,7 +1159,7 @@ fun UserHomeScreen(
     }
 
     LaunchedEffect(activeTab) {
-        if (activeTab == UserMainTab.BOOK_RIDE && activeRide == null && activeDispatch == null) {
+        if (activeTab == UserMainTab.RIDE_BOOKING && activeRide == null && activeDispatch == null) {
             if (Sawari.com.geo.hasLocationPermission(context)) {
                 val isStillDefaultCenter =
                     pickupLocation.lat == BijnorGeoFence.DISTRICT_CENTER.latitude &&
@@ -1436,13 +1556,14 @@ fun UserHomeScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Pinned Top Header Bar (Active Ride SOS Bar OR Clean Rider Header)
-            if (showUserActiveTopSosBar && activeRide != null) {
-                val isOngoingTrip = activeRide.status != RideStatus.ACCEPTED.wireValue
-                val topStatusLabel = when (RideStatus.fromRaw(activeRide.status)) {
+            val sosRide = activeRide
+            if (showUserActiveTopSosBar && sosRide != null) {
+                val isOngoingTrip = sosRide.status != RideStatus.ACCEPTED.wireValue
+                val topStatusLabel = when (RideStatus.fromRaw(sosRide.status)) {
                     RideStatus.AWAITING_PAYMENT -> userStrings.paymentSummaryTitle.uppercase()
                     RideStatus.REACHED_DROP -> userStrings.reachedDropLocation
                     RideStatus.ONGOING -> userStrings.rideInProgress
-                    else -> if (activeRide.arrivedAtPickupAt > 0L) userStrings.captainAtPickup else userStrings.captainArriving
+                    else -> if (sosRide.arrivedAtPickupAt > 0L) userStrings.captainAtPickup else userStrings.captainArriving
                 }
                 Surface(
                     color = CharcoalSurface,
@@ -1460,16 +1581,16 @@ fun UserHomeScreen(
                     ) {
                         Surface(
                             shape = CircleShape,
-                            color = if (isOngoingTrip || activeRide.arrivedAtPickupAt > 0L) SawariEmerald.copy(alpha = 0.14f) else SawariAmber.copy(alpha = 0.18f),
+                            color = if (isOngoingTrip || sosRide.arrivedAtPickupAt > 0L) SawariEmerald.copy(alpha = 0.14f) else SawariAmber.copy(alpha = 0.18f),
                             border = BorderStroke(
                                 1.dp,
-                                if (isOngoingTrip || activeRide.arrivedAtPickupAt > 0L) SawariEmerald.copy(alpha = 0.45f) else SawariAmber.copy(alpha = 0.55f)
+                                if (isOngoingTrip || sosRide.arrivedAtPickupAt > 0L) SawariEmerald.copy(alpha = 0.45f) else SawariAmber.copy(alpha = 0.55f)
                             )
                         ) {
                             Text(
                                 text = topStatusLabel,
                                 style = MaterialTheme.typography.labelMedium,
-                                color = if (isOngoingTrip || activeRide.arrivedAtPickupAt > 0L) SawariEmerald else SawariAmberBright,
+                                color = if (isOngoingTrip || sosRide.arrivedAtPickupAt > 0L) SawariEmerald else SawariAmberBright,
                                 fontWeight = FontWeight.ExtraBold,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
                             )
@@ -1486,13 +1607,13 @@ fun UserHomeScreen(
                                 .height(48.dp)
                                 .testTag("sos_emergency_button")
                         ) {
-                            Icon(Icons.Rounded.Shield, contentDescription = "Safety Shield / SOS", modifier = Modifier.size(16.dp))
+                            Icon(Icons.Rounded.Shield, contentDescription = userStrings.tr("Safety Shield / SOS", "सुरक्षा कवच / SOS"), modifier = Modifier.size(16.dp))
                             Spacer(Modifier.width(5.dp))
-                            Text("Safety Shield / SOS", style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
+                            Text(userStrings.tr("Safety Shield / SOS", "सुरक्षा कवच / SOS"), style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
-            } else {
+            } else if (activeTab != UserMainTab.RIDE_BOOKING || isRideActivelyInProgress) {
                 Surface(
                     color = CharcoalSurface,
                     border = BorderStroke(1.dp, SubtleDivider),
@@ -1551,7 +1672,7 @@ fun UserHomeScreen(
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "${userStrings.riderGreetingPrefix} ${user.name.ifBlank { "Rider" }}",
+                                    text = "${userStrings.riderGreetingPrefix} ${user.name.ifBlank { userStrings.tr("Rider", "यात्री") }}",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
@@ -1617,7 +1738,7 @@ fun UserHomeScreen(
                 }
             }
 
-            // 2. Active 4-Tab Content Area (Home | Book Ride | Wallet | Ride History)
+            // 2. Active 4-Tab Content Area (Home | All Service | Wallet | History) + Full-Screen Ride Booking Flow
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1639,7 +1760,7 @@ fun UserHomeScreen(
                             freeSpinsRemaining = userSpinState.effectiveFreeSpinsRemaining(),
                             adMobSettings = adMobSettings,
                             onRefreshGps = ::requestGpsOrCenter,
-                            onOpenBookRide = { onSelectTab(UserMainTab.BOOK_RIDE) },
+                            onOpenBookRide = { openRideBookingEntry(activeRide != null || activeDispatch != null) },
                             onOpenWallet = { onSelectTab(UserMainTab.WALLET) },
                             onOpenHistory = { onSelectTab(UserMainTab.RIDE_HISTORY) },
                             onOpenSpinAndWin = onOpenSpinAndWin,
@@ -1647,12 +1768,21 @@ fun UserHomeScreen(
                             onWelcomeBonusExpired = onWelcomeBonusExpired,
                             onMarkNotificationRead = onMarkNotificationRead,
                             onDismissNotification = onDismissNotification,
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
+                    UserMainTab.ALL_SERVICES -> {
+                        UserAllServicesTabScreen(
                             featureConfig = featureConfig,
+                            activeRide = activeRide,
+                            activeDispatch = activeDispatch,
                             activeScheduledCount = activeScheduledCount,
                             activeParcelCount = activeParcelCount,
                             activeRentalCount = activeRentalCount,
-                            onOpenScheduledRides = onOpenScheduledRides,
+                            onOpenRideBooking = { openRideBookingEntry(activeRide != null || activeDispatch != null) },
                             onOpenParcelDelivery = onOpenParcelDelivery,
+                            onOpenScheduledRides = onOpenScheduledRides,
                             onOpenRentalOutstation = onOpenRentalOutstation,
                             modifier = Modifier.fillMaxSize()
                         )
@@ -1664,6 +1794,7 @@ fun UserHomeScreen(
                             transactions = walletTransactions,
                             topUpRequests = walletTopUpRequests,
                             referralSettings = referralSettings,
+                            adMobSettings = adMobSettings,
                             isBusy = isBusy,
                             onWelcomeBonusExpired = onWelcomeBonusExpired,
                             onPayAddMoneyWithRazorpay = onPayWalletTopUpWithRazorpay,
@@ -1677,8 +1808,9 @@ fun UserHomeScreen(
                             userRides = userRides,
                             userParcels = userParcels,
                             onOpenSupport = { ride -> onOpenSupport(ride) },
-                            onBookNewRide = { onSelectTab(UserMainTab.BOOK_RIDE) },
+                            onBookNewRide = { openRideBookingEntry(false) },
                             onBookParcel = onOpenParcelDelivery,
+                            adMobSettings = adMobSettings,
                             nativeAd = historyNativeAd,
                             nativeAdEnabled = adMobSettings?.canShowHistoryNativeAd == true,
                             rideReceiptsEnabled = featureConfig.rideReceiptsEnabled,
@@ -1688,7 +1820,7 @@ fun UserHomeScreen(
                         )
                     }
 
-                    UserMainTab.BOOK_RIDE -> {
+                    UserMainTab.RIDE_BOOKING -> {
                         val activeDrop = dropLocation
                         val activeDistanceKm = activeDrop?.let {
                             bookingRoute?.distanceKm
@@ -1720,13 +1852,252 @@ fun UserHomeScreen(
                                 onBack = { showRidePaymentPage = false },
                                 modifier = Modifier.fillMaxSize()
                             )
+                        } else if (activeRide == null && activeDispatch == null && rideBookingStage == RideBookingStage.LOCATION_ENTRY) {
+                            RapidoRideEntryScreen(
+                                pickupLocation = pickupLocation,
+                                stopLocation = stopLocation,
+                                dropLocation = dropLocation,
+                                initialField = entryField,
+                                searchResults = searchResults,
+                                isSearchingPlaces = isSearchingPlaces,
+                                userFavorites = userFavorites,
+                                userRides = userRides,
+                                riderLabel = riderForLabel.ifBlank { userStrings.tr("For me", "मेरे लिए") },
+                                onRiderLabelChange = { riderForLabel = it },
+                                onSearchQuery = onSearchQuery,
+                                onClearSearch = onClearSearch,
+                                onSelectPickupPlace = { loc ->
+                                    onPinModeChange(PinSelectionMode.PICKUP)
+                                    onSelectSearchPlace(loc)
+                                    if (cameFromMapEdit && dropLocation != null) {
+                                        cameFromMapEdit = false
+                                        isOverviewPinpointActive = false
+                                        overviewPinTarget = PinSelectionMode.PICKUP
+                                        rideBookingStage = RideBookingStage.MAP_AND_VEHICLES
+                                    }
+                                },
+                                onSelectStopPlace = { stopLoc ->
+                                    onSelectStopPlace(stopLoc)
+                                    if (stopLoc != null && (cameFromMapEdit || dropLocation != null)) {
+                                        cameFromMapEdit = false
+                                        if (dropLocation != null) {
+                                            isOverviewPinpointActive = false
+                                            rideBookingStage = RideBookingStage.MAP_AND_VEHICLES
+                                        }
+                                    }
+                                },
+                                onSelectDropPlace = { loc ->
+                                    onPinModeChange(PinSelectionMode.DROP)
+                                    onSelectSearchPlace(loc)
+                                    cameFromMapEdit = false
+                                    isOverviewPinpointActive = false
+                                    hasUserTappedVehicle = true
+                                    overviewPinTarget = PinSelectionMode.DROP
+                                    rideBookingStage = RideBookingStage.MAP_AND_VEHICLES
+                                },
+                                onUseCurrentGpsPickup = {
+                                    onPinModeChange(PinSelectionMode.PICKUP)
+                                    requestGpsOrCenter()
+                                    if (cameFromMapEdit && dropLocation != null) {
+                                        cameFromMapEdit = false
+                                        isOverviewPinpointActive = false
+                                        rideBookingStage = RideBookingStage.MAP_AND_VEHICLES
+                                    }
+                                },
+                                onSelectOnMap = { targetField ->
+                                    pinOnMapTarget = targetField
+                                    onPinModeChange(
+                                        if (targetField == RapidoEntryField.PICKUP) PinSelectionMode.PICKUP
+                                        else PinSelectionMode.DROP
+                                    )
+                                    rideBookingStage = RideBookingStage.PIN_ON_MAP
+                                },
+                                onSaveFavorite = onSaveFavorite,
+                                onDeleteFavorite = onDeleteFavorite,
+                                onBack = {
+                                    if (cameFromMapEdit && dropLocation != null) {
+                                        cameFromMapEdit = false
+                                        rideBookingStage = RideBookingStage.MAP_AND_VEHICLES
+                                    } else {
+                                        onSelectTab(lastNonBookingTab)
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize()
+                            )
+                        } else if (activeRide == null && activeDispatch == null && rideBookingStage == RideBookingStage.PIN_ON_MAP) {
+                            val mapTargetPinMode = if (pinOnMapTarget == RapidoEntryField.PICKUP) {
+                                PinSelectionMode.PICKUP
+                            } else {
+                                PinSelectionMode.DROP
+                            }
+                            var pendingStopPoint by remember {
+                                mutableStateOf(
+                                    stopLocation?.let { GeoPoint(it.lat, it.lng) }
+                                        ?: GeoPoint(pickupLocation.lat, pickupLocation.lng)
+                                )
+                            }
+                            val pinTooltip = when (pinOnMapTarget) {
+                                RapidoEntryField.PICKUP -> userStrings.tr("Pick up here", "यहाँ से पिकअप")
+                                RapidoEntryField.STOP -> userStrings.tr("Stop here", "यहाँ स्टॉप करें")
+                                RapidoEntryField.DROP -> userStrings.tr("Drop here", "यहाँ ड्रॉप करें")
+                            }
+                            val pinConfirmBtn = when (pinOnMapTarget) {
+                                RapidoEntryField.PICKUP -> userStrings.tr("Confirm Pickup", "पिकअप कन्फर्म")
+                                RapidoEntryField.STOP -> userStrings.tr("Confirm Stop", "स्टॉप कन्फर्म")
+                                RapidoEntryField.DROP -> userStrings.tr("Confirm Drop", "ड्रॉप कन्फर्म")
+                            }
+                            Box(modifier = Modifier.fillMaxSize()) {
+                                BijnorDistrictMapView(
+                                    pickupLatLng = GeoPoint(pickupLocation.lat, pickupLocation.lng),
+                                    dropLatLng = dropLocation?.let { GeoPoint(it.lat, it.lng) },
+                                    stopLatLng = stopLocation?.let { GeoPoint(it.lat, it.lng) },
+                                    routePoints = bookingRoute?.points.orEmpty(),
+                                    onlineCaptains = onlineCaptains,
+                                    isSatellite = isSatellite,
+                                    pinMode = mapTargetPinMode,
+                                    interactivePins = true,
+                                    onToggleSatellite = onToggleSatellite,
+                                    onPinMoved = { pt, mode ->
+                                        if (pinOnMapTarget == RapidoEntryField.STOP) {
+                                            pendingStopPoint = pt
+                                        } else {
+                                            onMapPinMoved(pt, mode)
+                                        }
+                                    },
+                                    onRequestGpsCenter = { requestGpsOrCenter() },
+                                    controlsTopPadding = 34.dp,
+                                    cameraFocusTarget = mapFocusEvent?.target,
+                                    cameraFocusZoom = mapFocusEvent?.zoom ?: Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM,
+                                    cameraFocusSeq = mapFocusEvent?.seq ?: 0,
+                                    showDistrictBanner = false,
+                                    showDefaultMapControls = true,
+                                    showTileAttribution = false,
+                                    onCenterPinConfirmed = { pt, mode ->
+                                        when (pinOnMapTarget) {
+                                            RapidoEntryField.STOP -> {
+                                                val label = BijnorGeoFence.resolveNearestProminentLocality(
+                                                    pt.latitude,
+                                                    pt.longitude,
+                                                    isPickup = false
+                                                )
+                                                onSelectStopPlace(BijnorLocation(label, pt.latitude, pt.longitude))
+                                                cameFromMapEdit = false
+                                                isOverviewPinpointActive = false
+                                                rideBookingStage = if (dropLocation != null) {
+                                                    RideBookingStage.MAP_AND_VEHICLES
+                                                } else {
+                                                    entryField = RapidoEntryField.DROP
+                                                    RideBookingStage.LOCATION_ENTRY
+                                                }
+                                            }
+                                            RapidoEntryField.PICKUP -> {
+                                                onConfirmCenterPin(pt, PinSelectionMode.PICKUP)
+                                                if (cameFromMapEdit && dropLocation != null) {
+                                                    cameFromMapEdit = false
+                                                    isOverviewPinpointActive = false
+                                                    overviewPinTarget = PinSelectionMode.PICKUP
+                                                    rideBookingStage = RideBookingStage.MAP_AND_VEHICLES
+                                                } else {
+                                                    entryField = RapidoEntryField.DROP
+                                                    rideBookingStage = RideBookingStage.LOCATION_ENTRY
+                                                }
+                                            }
+                                            RapidoEntryField.DROP -> {
+                                                onConfirmCenterPin(pt, mode)
+                                                cameFromMapEdit = false
+                                                isOverviewPinpointActive = false
+                                                hasUserTappedVehicle = true
+                                                overviewPinTarget = PinSelectionMode.DROP
+                                                rideBookingStage = RideBookingStage.MAP_AND_VEHICLES
+                                            }
+                                        }
+                                    },
+                                    centerPinTooltipText = pinTooltip,
+                                    centerPinConfirmLabel = pinConfirmBtn,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+
+                                // Floating circular Back button (top-left)
+                                Surface(
+                                    onClick = { rideBookingStage = RideBookingStage.LOCATION_ENTRY },
+                                    shape = CircleShape,
+                                    color = CharcoalSurface.copy(alpha = 0.96f),
+                                    border = BorderStroke(1.dp, GlassBorder),
+                                    shadowElevation = 6.dp,
+                                    modifier = Modifier
+                                        .statusBarsPadding()
+                                        .align(Alignment.TopStart)
+                                        .padding(top = 12.dp, start = 14.dp)
+                                        .size(48.dp)
+                                        .testTag("pin_on_map_back_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                            contentDescription = userStrings.back,
+                                            tint = TextPrimary
+                                        )
+                                    }
+                                }
+
+                                // Bottom Instruction Hint Pill above navigation bar
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = CharcoalSurface.copy(alpha = 0.96f),
+                                    border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.65f)),
+                                    shadowElevation = 8.dp,
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .navigationBarsPadding()
+                                        .padding(horizontal = 16.dp, vertical = 56.dp)
+                                ) {
+                                    Text(
+                                        text = when (pinOnMapTarget) {
+                                            RapidoEntryField.PICKUP -> userStrings.tr(
+                                                "Drag map under pin, then tap Confirm Pickup",
+                                                "नक्शा खिसकाकर 'पिकअप कन्फर्म' दबाएँ"
+                                            )
+                                            RapidoEntryField.STOP -> userStrings.tr(
+                                                "Drag map under pin, then tap Confirm Stop",
+                                                "नक्शा खिसकाकर 'स्टॉप कन्फर्म' दबाएँ"
+                                            )
+                                            RapidoEntryField.DROP -> userStrings.tr(
+                                                "Drag map under pin, then tap Confirm Drop",
+                                                "नक्शा खिसकाकर 'ड्रॉप कन्फर्म' दबाएँ"
+                                            )
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+                                    )
+                                }
+                            }
                         } else {
-                        Column(modifier = Modifier.fillMaxSize()) {
-            // Live Interactive Map View (Top 44% right below Header, or 100% in Full Map Mode)
+                        LaunchedEffect(bookingKeyboardActive, searchResults.size) {
+                            if (bookingKeyboardActive || searchResults.isNotEmpty()) {
+                                bookingSheetScrollState.animateScrollTo(0)
+                            }
+                        }
+                        val mapWeight by animateFloatAsState(
+                            targetValue = when {
+                                isFullMapMode -> 1f
+                                isKeyboardOpen -> 0.20f
+                                else -> 0.45f
+                            },
+                            label = "booking_map_weight"
+                        )
+                        val sheetWeight = (1f - mapWeight).coerceAtLeast(0.1f)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .then(if (bookingKeyboardActive) Modifier.imePadding() else Modifier)
+                        ) {
+            // Live Interactive Map View (Top 45% or 20% while typing, or 100% in Full Map Mode)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .weight(if (isFullMapMode) 1f else 0.44f)
+                    .weight(mapWeight)
             ) {
                 val liveAssignedCaptain = remember(activeRide, onlineCaptains) {
                     if (activeRide != null && activeRide.captainUid.isNotBlank()) {
@@ -1819,6 +2190,66 @@ fun UserHomeScreen(
                     }
                 }
 
+                val isPreBookingOverview = activeRide == null && activeDispatch == null
+                val effectivePinMode = if (isPreBookingOverview) overviewPinTarget else pinMode
+
+                var overviewFocusTarget by remember { mutableStateOf<GeoPoint?>(null) }
+                var overviewFocusZoom by remember {
+                    mutableDoubleStateOf(Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
+                }
+                var overviewFocusSeq by remember { mutableIntStateOf(0) }
+                var handledVmFocusSeq by remember { mutableIntStateOf(mapFocusEvent?.seq ?: 0) }
+                LaunchedEffect(mapFocusEvent?.seq) {
+                    val evt = mapFocusEvent
+                    if (evt != null && evt.seq > handledVmFocusSeq) {
+                        handledVmFocusSeq = evt.seq
+                        overviewFocusTarget = evt.target
+                        overviewFocusZoom = evt.zoom
+                        overviewFocusSeq += 1
+                    }
+                }
+
+                val activeCenterTooltip = remember(effectivePinMode, pickupLocation, dropLocation, userStrings.language) {
+                    val isPickup = effectivePinMode == PinSelectionMode.PICKUP
+                    val raw = if (isPickup) pickupLocation.displayName else dropLocation?.displayName
+                    val cleaned = raw?.takeIf { it.isNotBlank() }?.let {
+                        BijnorGeoFence.formatProminentLocalLabel(
+                            candidates = listOf(it),
+                            lat = if (isPickup) pickupLocation.lat else dropLocation?.lat,
+                            lng = if (isPickup) pickupLocation.lng else dropLocation?.lng,
+                            isPickup = isPickup
+                        )
+                    }
+                    cleaned ?: if (isPickup) {
+                        if (userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "यहाँ से पिकअप" else "Pick up here"
+                    } else {
+                        if (userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "यहाँ ड्रॉप करें" else "Drop here"
+                    }
+                }
+                val activeConfirmLabel = if (effectivePinMode == PinSelectionMode.PICKUP) {
+                    if (userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "पिकअप कन्फर्म" else "Confirm Pickup"
+                } else {
+                    if (userStrings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "ड्रॉप कन्फर्म" else "Confirm Drop"
+                }
+
+                val pickupPillDisplay = remember(pickupLocation) {
+                    BijnorGeoFence.sanitizeLocationLabel(
+                        rawLabel = pickupLocation.displayName,
+                        lat = pickupLocation.lat,
+                        lng = pickupLocation.lng,
+                        isPickup = true
+                    )
+                }
+                val dropPillDisplay = remember(dropLocation) {
+                    dropLocation?.let {
+                        BijnorGeoFence.sanitizeLocationLabel(
+                            rawLabel = it.displayName,
+                            lat = it.lat,
+                            lng = it.lng,
+                            isPickup = false
+                        )
+                    }
+                }
                 BijnorDistrictMapView(
                     pickupLatLng = activeRide?.let { GeoPoint(it.pickupLat, it.pickupLng) }
                         ?: activeDispatch?.let { GeoPoint(it.pickupLat, it.pickupLng) }
@@ -1826,28 +2257,55 @@ fun UserHomeScreen(
                     dropLatLng = activeRide?.let { GeoPoint(it.dropLat, it.dropLng) }
                         ?: activeDispatch?.let { GeoPoint(it.dropLat, it.dropLng) }
                         ?: dropLocation?.let { GeoPoint(it.lat, it.lng) },
+                    stopLatLng = if (isPreBookingOverview) stopLocation?.let { GeoPoint(it.lat, it.lng) } else null,
                     routePoints = liveMapRoutePoints,
                     onlineCaptains = onlineCaptains,
                     isSatellite = isSatellite,
-                    pinMode = pinMode,
-                    interactivePins = activeRide == null && activeDispatch == null,
+                    pinMode = effectivePinMode,
+                    interactivePins = isPreBookingOverview && isOverviewPinpointActive,
                     onToggleSatellite = onToggleSatellite,
                     onPinMoved = onMapPinMoved,
                     onRequestGpsCenter = {
-                        if (activeRide == null && activeDispatch == null) {
+                        if (isPreBookingOverview) {
                             requestGpsOrCenter()
                         }
                     },
-                    controlsTopPadding = 6.dp,
+                    controlsTopPadding = if (isPreBookingOverview) 58.dp else 6.dp,
                     activeCaptainId = activeRide?.captainUid?.takeIf { it.isNotBlank() },
                     activeCaptainLocation = resolvedCaptainPoint,
                     activeCaptainVehicleType = liveAssignedCaptain?.vehicleType ?: activeRide?.vehicleType,
                     activeCaptainLabel = activeRide?.captainName?.take(12).orEmpty(),
                     activeCaptainBearingDeg = resolvedCaptainBearing,
                     approachingRoutePoints = approachingPolyline,
-                    cameraFocusTarget = if (activeRide == null && activeDispatch == null) mapFocusEvent?.target else null,
-                    cameraFocusZoom = mapFocusEvent?.zoom ?: Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM,
-                    cameraFocusSeq = if (activeRide == null && activeDispatch == null) (mapFocusEvent?.seq ?: 0) else 0,
+                    cameraFocusTarget = if (isPreBookingOverview) overviewFocusTarget else null,
+                    cameraFocusZoom = overviewFocusZoom,
+                    cameraFocusSeq = if (isPreBookingOverview) overviewFocusSeq else 0,
+                    showDistrictBanner = !isPreBookingOverview,
+                    showDefaultMapControls = !isPreBookingOverview || isFullMapMode,
+                    showTileAttribution = !isPreBookingOverview || isFullMapMode,
+                    useRedDestinationPinForDrop = isPreBookingOverview,
+                    tapToPinEnabled = isPreBookingOverview,
+                    showCompactZoomControls = isPreBookingOverview && !isFullMapMode,
+                    showCenterPinConfirmBar = !isPreBookingOverview,
+                    onCenterPinConfirmed = onConfirmCenterPin,
+                    centerPinTooltipText = activeCenterTooltip,
+                    centerPinConfirmLabel = activeConfirmLabel,
+                    pickupPillText = if (isPreBookingOverview) pickupPillDisplay else null,
+                    dropPillText = if (isPreBookingOverview) dropPillDisplay else null,
+                    onEditPickupPillClick = if (isPreBookingOverview) {
+                        {
+                            entryField = RapidoEntryField.PICKUP
+                            cameFromMapEdit = true
+                            rideBookingStage = RideBookingStage.LOCATION_ENTRY
+                        }
+                    } else null,
+                    onEditDropPillClick = if (isPreBookingOverview) {
+                        {
+                            entryField = RapidoEntryField.DROP
+                            cameFromMapEdit = true
+                            rideBookingStage = RideBookingStage.LOCATION_ENTRY
+                        }
+                    } else null,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -1917,66 +2375,287 @@ fun UserHomeScreen(
                     }
                 }
 
-                // Interactive Pin-Placement Hint Chip in Full Map Mode
-                if (isFullMapMode && activeRide == null && activeDispatch == null) {
-                    Surface(
-                        color = CharcoalSurface.copy(alpha = 0.95f),
-                        shape = RoundedCornerShape(20.dp),
-                        border = BorderStroke(1.dp, SawariAmber),
-                        shadowElevation = 6.dp,
+                if (isPreBookingOverview) {
+                    // Transparent Top-Left Drop & Pickup Buttons: tapping zooms to street level at that location so user drags map under fixed center pin
+                    val isDropPin = overviewPinTarget == PinSelectionMode.DROP
+                    val dropSelected = isOverviewPinpointActive && isDropPin
+                    val pickupSelected = isOverviewPinpointActive && !isDropPin
+                    val unselectedBorder = if (isSatellite) Color.White.copy(alpha = 0.6f) else Color(0xFF334155).copy(alpha = 0.72f)
+                    val unselectedText = if (isSatellite) Color.White else Color(0xFF0F172A)
+                    val dropAccent = if (isSatellite) Color(0xFFF87171) else Color(0xFFDC2626)
+                    val dropText = if (isSatellite) Color(0xFFFEE2E2) else Color(0xFF991B1B)
+                    val pickupAccent = if (isSatellite) Color(0xFF34D399) else Color(0xFF059669)
+                    val pickupText = if (isSatellite) Color(0xFFD1FAE5) else Color(0xFF065F46)
+
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .statusBarsPadding()
+                            .padding(top = 8.dp, start = 12.dp)
+                            .testTag("map_overview_pin_target_toggle"),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = {
+                                overviewPinTarget = PinSelectionMode.DROP
+                                isOverviewPinpointActive = true
+                                onPinModeChange(PinSelectionMode.DROP)
+                                val targetPt = dropLocation?.let { GeoPoint(it.lat, it.lng) }
+                                    ?: GeoPoint(pickupLocation.lat, pickupLocation.lng)
+                                overviewFocusTarget = targetPt
+                                overviewFocusZoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM
+                                overviewFocusSeq += 1
+                            },
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            border = BorderStroke(
+                                width = if (dropSelected) 1.8.dp else 1.1.dp,
+                                color = if (dropSelected) dropAccent else unselectedBorder
+                            ),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("map_pin_target_drop")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (dropSelected) dropAccent else dropAccent.copy(alpha = 0.72f))
+                                )
+                                Text(
+                                    text = userStrings.tr("Drop", "ड्रॉप"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (dropSelected) dropText else unselectedText,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                overviewPinTarget = PinSelectionMode.PICKUP
+                                isOverviewPinpointActive = true
+                                onPinModeChange(PinSelectionMode.PICKUP)
+                                overviewFocusTarget = GeoPoint(pickupLocation.lat, pickupLocation.lng)
+                                overviewFocusZoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM
+                                overviewFocusSeq += 1
+                            },
+                            shape = CircleShape,
+                            color = Color.Transparent,
+                            border = BorderStroke(
+                                width = if (pickupSelected) 1.8.dp else 1.1.dp,
+                                color = if (pickupSelected) pickupAccent else unselectedBorder
+                            ),
+                            shadowElevation = 0.dp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("map_pin_target_pickup")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(8.dp)
+                                        .clip(CircleShape)
+                                        .background(if (pickupSelected) pickupAccent else pickupAccent.copy(alpha = 0.72f))
+                                )
+                                Text(
+                                    text = userStrings.tr("Pickup", "पिकअप"),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = if (pickupSelected) pickupText else unselectedText,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+                    }
+
+                    // Bottom-Left Circular Back Button + "View Route" exit pill when zoomed into pinpoint mode
+                    Row(
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(start = 12.dp, bottom = 14.dp)
-                    ) {
-                        Text(
-                            text = if (pinMode == PinSelectionMode.DROP) "Tap map to set Drop pin" else "Tap map to set Pickup pin",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)
-                        )
-                    }
-                }
-
-                // Floating "Full Map" / "Show Booking" Toggle Pill
-                Surface(
-                    onClick = { isFullMapMode = !isFullMapMode },
-                    shape = CircleShape,
-                    color = CharcoalSurface.copy(alpha = 0.96f),
-                    border = BorderStroke(1.2.dp, SawariAmber),
-                    shadowElevation = 6.dp,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(end = 12.dp, bottom = 12.dp)
-                        .testTag("user_toggle_full_map_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            .padding(start = 12.dp, bottom = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = if (isFullMapMode) Icons.Rounded.ExpandLess else Icons.Rounded.Fullscreen,
-                            contentDescription = if (isFullMapMode) "Show Booking Panel" else "Expand Full Map",
-                            tint = SawariAmberBright,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = if (isFullMapMode) userStrings.showBooking else userStrings.fullMap,
-                            style = MaterialTheme.typography.labelMedium,
-                            color = TextPrimary,
-                            fontWeight = FontWeight.Bold
-                        )
+                        Surface(
+                            onClick = {
+                                if (isFullMapMode) {
+                                    isFullMapMode = false
+                                } else if (isOverviewPinpointActive) {
+                                    isOverviewPinpointActive = false
+                                } else {
+                                    entryField = RapidoEntryField.DROP
+                                    cameFromMapEdit = false
+                                    rideBookingStage = RideBookingStage.LOCATION_ENTRY
+                                }
+                            },
+                            shape = CircleShape,
+                            color = CharcoalSurface.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, GlassBorder),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("map_vehicles_back_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                                    contentDescription = userStrings.back,
+                                    tint = TextPrimary
+                                )
+                            }
+                        }
+
+                        if (isOverviewPinpointActive) {
+                            Surface(
+                                onClick = { isOverviewPinpointActive = false },
+                                shape = CircleShape,
+                                color = CharcoalSurface.copy(alpha = 0.96f),
+                                border = BorderStroke(1.2.dp, SawariEmerald.copy(alpha = 0.85f)),
+                                shadowElevation = 6.dp,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("map_view_route_pill")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.CheckCircle,
+                                        contentDescription = userStrings.tr("Done Pinning", "पिन पक्का करें"),
+                                        tint = SawariEmerald,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Text(
+                                        text = userStrings.tr("View Route", "रूट देखें"),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // Screenshot 3 & 4 Bottom-Right GPS Recenter + "Add stop" Pill
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 12.dp),
+                        horizontalAlignment = Alignment.End,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Surface(
+                            onClick = { requestGpsOrCenter() },
+                            shape = CircleShape,
+                            color = CharcoalSurface.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, GlassBorder),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("map_overview_gps_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Rounded.MyLocation,
+                                    contentDescription = userStrings.refreshLocationAction,
+                                    tint = SawariBlue,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = {
+                                entryField = RapidoEntryField.STOP
+                                cameFromMapEdit = true
+                                rideBookingStage = RideBookingStage.LOCATION_ENTRY
+                            },
+                            shape = CircleShape,
+                            color = CharcoalSurface.copy(alpha = 0.96f),
+                            border = BorderStroke(1.dp, if (stopLocation != null) SawariAmber else GlassBorder),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("map_overview_add_stop_button")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AddCircle,
+                                    contentDescription = null,
+                                    tint = if (stopLocation != null) SawariAmberBright else TextPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = if (stopLocation != null) {
+                                        userStrings.tr("Edit stop", "स्टॉप बदलें")
+                                    } else {
+                                        userStrings.tr("Add stop", "स्टॉप जोड़ें")
+                                    },
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = if (stopLocation != null) SawariAmberBright else TextPrimary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+                } else {
+                    // Floating "Full Map" / "Show Booking" Toggle Pill during live ride / dispatch search
+                    Surface(
+                        onClick = { isFullMapMode = !isFullMapMode },
+                        shape = CircleShape,
+                        color = CharcoalSurface.copy(alpha = 0.96f),
+                        border = BorderStroke(1.2.dp, SawariAmber),
+                        shadowElevation = 6.dp,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 12.dp, bottom = 12.dp)
+                            .testTag("user_toggle_full_map_button")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = if (isFullMapMode) Icons.Rounded.ExpandLess else Icons.Rounded.Fullscreen,
+                                contentDescription = if (isFullMapMode) "Show Booking Panel" else "Expand Full Map",
+                                tint = SawariAmberBright,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Text(
+                                text = if (isFullMapMode) userStrings.showBooking else userStrings.fullMap,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
                     }
                 }
             }
 
-            // 3. Scrollable Bottom Booking Sheet (Lower 56% of Screen — never hides the Map)
+            // 3. Scrollable Bottom Booking Sheet (dynamically expands above soft keyboard)
             if (!isFullMapMode) {
                 Surface(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(0.56f),
+                        .weight(sheetWeight),
                     shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
                     color = CharcoalSurface,
                     border = BorderStroke(1.dp, GlassBorder),
@@ -2006,8 +2685,7 @@ fun UserHomeScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                                .imePadding()
-                                .verticalScroll(rememberScrollState())
+                                .verticalScroll(bookingSheetScrollState)
                                 .padding(horizontal = 18.dp, vertical = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
@@ -2026,19 +2704,16 @@ fun UserHomeScreen(
                             ) {
                                 Icon(Icons.Rounded.Warning, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(18.dp))
                                 Text(
-                                    text = "Account Suspended — You may finish this active ride safely. Your account will lock immediately afterward.",
+                                    text = userStrings.tr(
+                                        "Account Suspended — You may finish this active ride safely. Your account will lock immediately afterward.",
+                                        "खाता निलंबित — आप इस सक्रिय राइड को सुरक्षित रूप से पूरा कर सकते हैं। इसके तुरंत बाद आपका खाता लॉक हो जाएगा।"
+                                    ),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = SawariCoral
                                 )
                             }
                         }
                     }
-
-                    // Time-Limited Locked Welcome Bonus live countdown (auto-hides once expired/unlocked)
-                    LockedWelcomeBonusBannerCard(
-                        user = user,
-                        onExpired = onWelcomeBonusExpired
-                    )
 
                     if (!operationsSettings.acceptingNewRideBookings && activeRide == null && activeDispatch == null) {
                         Surface(
@@ -2090,13 +2765,19 @@ fun UserHomeScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "PARCEL PICKUP OTP (${parcel.itemCategory})",
+                                        text = userStrings.tr(
+                                            "PARCEL PICKUP OTP (${parcel.itemCategory})",
+                                            "पार्सल पिकअप OTP (${parcel.itemCategory})"
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SawariAmberBright,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = "Captain ${parcel.captainName.ifBlank { "on the way" }} ko pickup par batayein",
+                                        text = userStrings.tr(
+                                            "Share with Captain ${parcel.captainName.ifBlank { "on the way" }} at pickup",
+                                            "पिकअप पर कैप्टन ${parcel.captainName.ifBlank { "जो रास्ते में हैं" }} को यह OTP बताएं"
+                                        ),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -2112,323 +2793,133 @@ fun UserHomeScreen(
                     }
 
                     if (activeRide == null && activeDispatch == null) {
-                        // Admin-Controlled Local Banner Ad (strictly 0dp / hidden when none active)
-                        SawariBannerAdSlot(
-                            bannerAds = bannerAds,
-                            screenTarget = BANNER_TARGET_USER
-                        )
-
-                        // Pickup & Drop Pin Mode Switcher + Bijnor Search
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Surface(
-                                onClick = {
-                                    searchQuery = ""
-                                    onClearSearch()
-                                    onPinModeChange(PinSelectionMode.PICKUP)
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (pinMode == PinSelectionMode.PICKUP) SawariEmeraldSurface else ElevatedCard,
-                                border = BorderStroke(1.3.dp, if (pinMode == PinSelectionMode.PICKUP) SawariEmerald else GlassBorder),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("ride_pickup_mode_card")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Column(
-                                        modifier = Modifier.weight(1f),
-                                        verticalArrangement = Arrangement.spacedBy(3.dp)
-                                    ) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(8.dp)
-                                                    .clip(CircleShape)
-                                                    .background(SawariEmerald)
-                                            )
-                                            Text(
-                                                userStrings.pickupPinLabel,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SawariEmeraldBright,
-                                                fontWeight = FontWeight.Bold
-                                            )
-                                        }
-                                        Text(
-                                            text = BijnorGeoFence.sanitizeLocationLabel(
-                                                rawLabel = pickupLocation.displayName,
-                                                lat = pickupLocation.lat,
-                                                lng = pickupLocation.lng,
-                                                isPickup = true
-                                            ),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.SemiBold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    IconButton(
-                                        onClick = {
-                                            onPinModeChange(PinSelectionMode.PICKUP)
-                                            requestGpsOrCenter()
-                                        },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .testTag("ride_use_gps_pickup_button")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.MyLocation,
-                                            contentDescription = "Pin My Current GPS Location",
-                                            tint = SawariEmeraldBright,
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
-                                }
-                            }
-                            Surface(
-                                onClick = {
-                                    searchQuery = ""
-                                    onClearSearch()
-                                    onPinModeChange(PinSelectionMode.DROP)
-                                    runCatching { searchFocusRequester.requestFocus() }
-                                },
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (pinMode == PinSelectionMode.DROP) SawariAmberSurface else ElevatedCard,
-                                border = BorderStroke(1.3.dp, if (pinMode == PinSelectionMode.DROP) SawariAmber else GlassBorder),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .testTag("ride_drop_mode_card")
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(SawariAmber)
-                                        )
-                                        Text(
-                                            userStrings.dropPinLabel,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = SawariAmberBright,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Text(
-                                        text = dropLocation?.let {
-                                            BijnorGeoFence.sanitizeLocationLabel(it.displayName, it.lat, it.lng, isPickup = false)
-                                        } ?: userStrings.tapMapOrSearch,
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = if (dropLocation != null) TextPrimary else TextSecondary,
-                                        fontWeight = if (dropLocation != null) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-
-                        // Bijnor District Search Box (auto-focuses Drop after Pickup pin/select + zooms to village/house)
-                        val isPickupMode = pinMode == PinSelectionMode.PICKUP
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = {
-                                searchQuery = it
-                                onSearchQuery(it)
-                            },
-                            label = {
-                                Text(
-                                    text = if (isPickupMode) userStrings.pickupPinLabel else userStrings.dropPinLabel,
-                                    fontWeight = FontWeight.Bold,
-                                    color = if (isPickupMode) SawariEmeraldBright else SawariAmberBright
-                                )
-                            },
-                            placeholder = {
-                                Text(
-                                    if (isPickupMode) userStrings.searchPickupPlaceholder
-                                    else userStrings.searchDropPlaceholder
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.Search,
-                                    contentDescription = null,
-                                    tint = if (isPickupMode) SawariEmeraldBright else SawariAmberBright
-                                )
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(onClick = {
-                                        searchQuery = ""
-                                        onClearSearch()
-                                    }) {
-                                        Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = TextSecondary)
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = RoundedCornerShape(16.dp),
-                            colors = sawariTextFieldColors(
-                                focusedBorderColor = if (isPickupMode) SawariEmerald else SawariAmberDark
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(searchFocusRequester)
-                                .testTag("bijnor_location_search")
-                        )
-
-                        Text(
-                            text = if (isPickupMode) {
-                                "Pickup search ya map par pin karein — set hote hi Drop box apne aap select hoga"
-                            } else {
-                                "Drop village/area likhein ya map ko idhar-udhar karke exact ghar par pin karein"
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = TextSecondary
-                        )
-
-                        // Quick-Pick Favorite Locations Bar (Home, Work, Custom Saved Places)
-                        Sawari.com.ui.components.FavoriteLocationsBar(
-                            favorites = userFavorites,
-                            onSelectFavorite = { fav ->
-                                searchQuery = ""
-                                onClearSearch()
-                                onSelectFavorite(fav)
-                            },
-                            onOpenSaveDialog = { showSaveFavoriteDialog = true }
-                        )
-
-                        if (isSearchingPlaces) {
-                            LinearProgressIndicator(
-                                modifier = Modifier.fillMaxWidth(),
-                                color = SawariAmber
-                            )
-                        }
-
-                        if (searchResults.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = ElevatedCard,
-                                border = BorderStroke(1.dp, GlassBorder)
-                            ) {
-                                Column {
-                                    searchResults.take(5).forEachIndexed { idx, place ->
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .clickable {
-                                                    onSelectSearchPlace(place)
-                                                    searchQuery = ""
-                                                }
-                                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(10.dp))
-                                            Text(
-                                                text = place.displayName,
-                                                style = MaterialTheme.typography.bodyMedium,
-                                                color = TextPrimary,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        if (idx < searchResults.take(5).lastIndex) {
-                                            HorizontalDivider(color = SubtleDivider)
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        // Distance & Vehicle 3D Selector
                         val distanceKm = dropLocation?.let {
                             bookingRoute?.distanceKm
                                 ?: BijnorGeoFence.calculateRoadDistanceKm(pickupLocation.lat, pickupLocation.lng, it.lat, it.lng)
                         }
-                        if (distanceKm != null) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (bookingRoute?.isOsrmRoute == true) {
-                                        "${userStrings.osrmRoutePrefix}: $distanceKm km"
-                                    } else {
-                                        "${userStrings.routeDistancePrefix}: $distanceKm km"
-                                    },
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = SawariEmerald
+                        val livePlatformFeeInr = operationsSettings.effectivePlatformFeeInr
+                        val selectedBaseFareForPreview = distanceKm?.let {
+                            BijnorGeoFence.calculateSlabFareInr(
+                                category = selectedBookingCategory,
+                                distanceKm = it,
+                                seatsCount = if (selectedBookingCategory.isSharing) selectedSeatsCount else 1,
+                                fareSettings = fareSettings
+                            ) + livePlatformFeeInr
+                        }
+                        val activeApplicablePromo = remember(selectedPromo, userPromos, selectedBaseFareForPreview) {
+                            val chosen = selectedPromo?.takeIf { it.isActive }
+                            if (chosen != null) chosen
+                            else userPromos.firstOrNull { p ->
+                                p.isActive && (selectedBaseFareForPreview == null || selectedBaseFareForPreview >= p.minRideFare)
+                            }
+                        }
+                        val previewDiscountInr = remember(activeApplicablePromo, selectedBaseFareForPreview) {
+                            if (activeApplicablePromo != null && selectedBaseFareForPreview != null) {
+                                activeApplicablePromo.calculateDiscount(
+                                    (selectedBaseFareForPreview - livePlatformFeeInr).coerceAtLeast(0L)
                                 )
+                            } else 0L
+                        }
+
+                        // Screenshot 4 Top Promo / Route Savings Banner inside rounded bottom sheet
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (previewDiscountInr > 0L) SawariEmeraldSurface else ElevatedCard,
+                            border = BorderStroke(
+                                1.dp,
+                                if (previewDiscountInr > 0L) SawariEmerald.copy(alpha = 0.55f) else GlassBorder
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("rapido_savings_strip")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.weight(1f)
                                 ) {
-                                    if (fareSettings.surgeEnabled && fareSettings.surgePercent > 0L) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = SawariAmber.copy(alpha = 0.2f),
-                                            border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.6f))
-                                        ) {
-                                            Text(
-                                                text = "Surge +${fareSettings.surgePercent}%",
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = SawariAmberBright,
-                                                fontWeight = FontWeight.Bold,
-                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-                                    Text(
-                                        text = "${onlineCaptains.size} ${userStrings.captainsOnlineSuffix}",
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = TextSecondary
+                                    Icon(
+                                        imageVector = Icons.Rounded.LocalOffer,
+                                        contentDescription = null,
+                                        tint = if (previewDiscountInr > 0L) SawariEmeraldBright else SawariAmberBright,
+                                        modifier = Modifier.size(16.dp)
                                     )
+                                    Text(
+                                        text = if (previewDiscountInr > 0L) {
+                                            userStrings.tr(
+                                                "You've saved ₹$previewDiscountInr on your ${selectedBookingCategory.localizedName(userStrings.language)} ride!",
+                                                "आपने ${selectedBookingCategory.localizedName(userStrings.language)} राइड पर ₹$previewDiscountInr बचाए!"
+                                            )
+                                        } else if (distanceKm != null) {
+                                            userStrings.tr(
+                                                "Route: $distanceKm km • ${onlineCaptains.size} Captains online",
+                                                "दूरी: $distanceKm किमी • ${onlineCaptains.size} कैप्टन ऑनलाइन"
+                                            )
+                                        } else {
+                                            userStrings.tr("Select your ride category", "अपनी सवारी श्रेणी चुनें")
+                                        },
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (previewDiscountInr > 0L) SawariEmeraldBright else TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (fareSettings.surgeEnabled && fareSettings.surgePercent > 0L) {
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = SawariAmberSurface
+                                    ) {
+                                        Text(
+                                            text = "+${fareSettings.surgePercent}%",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SawariAmberBright,
+                                            fontWeight = FontWeight.Bold,
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
 
-                        val livePlatformFeeInr = operationsSettings.effectivePlatformFeeInr
                         BookingCategory.entries.forEach { category ->
                             val isSelected = selectedBookingCategory == category
                             val seatsForCard = if (isSelected && category.isSharing) selectedSeatsCount else 1
-                            val fare = distanceKm?.let {
+                            val slabFare = distanceKm?.let {
                                 BijnorGeoFence.calculateSlabFareInr(
                                     category = category,
                                     distanceKm = it,
                                     seatsCount = seatsForCard,
                                     fareSettings = fareSettings
-                                ) + livePlatformFeeInr
+                                )
                             }
+                            val originalFare = slabFare?.let { it + livePlatformFeeInr }
+                            val promoCut = if (slabFare != null && activeApplicablePromo != null && originalFare != null && originalFare >= activeApplicablePromo.minRideFare) {
+                                activeApplicablePromo.calculateDiscount(slabFare)
+                            } else 0L
+                            val finalCardFare = originalFare?.let { (it - promoCut).coerceAtLeast(1L) }
                             val eta = distanceKm?.let { BijnorGeoFence.calculateEtaMinutes(category.captainVehicleType, it) }
                             BookingCategoryFareCard(
                                 category = category,
-                                fareInr = fare,
+                                fareInr = finalCardFare,
                                 etaMinutes = eta,
                                 selected = isSelected,
                                 seatsCount = seatsForCard,
+                                originalFareInr = if (promoCut > 0L) originalFare else null,
                                 onClick = {
                                     onSelectBookingCategory(category)
                                     if (dropLocation != null) {
                                         hasUserTappedVehicle = true
                                     } else {
-                                        onPinModeChange(PinSelectionMode.DROP)
-                                        onShowMessage("Please select your drop location first.")
+                                        entryField = RapidoEntryField.DROP
+                                        rideBookingStage = RideBookingStage.LOCATION_ENTRY
                                     }
                                 }
                             )
@@ -2608,10 +3099,15 @@ fun UserHomeScreen(
                                             text = if (!operationsSettings.acceptingNewRideBookings) {
                                                 userStrings.bookingsPausedButton
                                             } else {
-                                                "Book Now"
+                                                userStrings.tr(
+                                                    "Book ${selectedBookingCategory.localizedName(userStrings.language)}",
+                                                    "${selectedBookingCategory.localizedName(userStrings.language)} बुक करें"
+                                                )
                                             },
                                             style = MaterialTheme.typography.titleSmall,
-                                            fontWeight = FontWeight.ExtraBold
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
                                         if (operationsSettings.acceptingNewRideBookings) {
                                             Spacer(Modifier.width(6.dp))
@@ -2628,142 +3124,144 @@ fun UserHomeScreen(
                     }
                 }
             }
-                        } // End BOOK_RIDE Column
-                        } // End showRidePaymentPage else
-                    } // End BOOK_RIDE branch
+                        } // End RIDE_BOOKING Column
+                        } // End showRidePaymentPage/LocationEntry/PinOnMap else
+                    } // End RIDE_BOOKING branch
                 } // End when(activeTab)
             } // End weight(1f) content Box
 
-            // 3. Persistent 4-Tab Material 3 Bottom Navigation Bar (Home, Book Ride, Wallet, Ride History)
-            HorizontalDivider(color = SubtleDivider)
-            NavigationBar(
-                containerColor = CharcoalSurface,
-                contentColor = TextPrimary,
-                tonalElevation = 0.dp,
-                windowInsets = NavigationBarDefaults.windowInsets,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("sawari_bottom_nav_bar")
-            ) {
-                NavigationBarItem(
-                    selected = activeTab == UserMainTab.HOME,
-                    onClick = { onSelectTab(UserMainTab.HOME) },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.Home,
-                            contentDescription = userStrings.navHomeTab
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = userStrings.navHomeTab,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (activeTab == UserMainTab.HOME) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SawariAmberBright,
-                        selectedTextColor = SawariAmberBright,
-                        indicatorColor = SawariAmberSurface,
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
-                    ),
-                    modifier = Modifier.testTag("nav_tab_home")
-                )
-
-                NavigationBarItem(
-                    selected = activeTab == UserMainTab.BOOK_RIDE,
-                    onClick = { onSelectTab(UserMainTab.BOOK_RIDE) },
-                    icon = {
-                        BadgedBox(
-                            badge = {
-                                if (isRideActivelyInProgress) {
-                                    Badge(containerColor = SawariEmerald)
-                                }
-                            }
-                        ) {
+            // 3. Persistent 4-Tab Material 3 Bottom Navigation Bar (Home | All Service | Wallet | History)
+            if (!bookingKeyboardActive && activeTab != UserMainTab.RIDE_BOOKING) {
+                HorizontalDivider(color = SubtleDivider)
+                NavigationBar(
+                    containerColor = CharcoalSurface,
+                    contentColor = TextPrimary,
+                    tonalElevation = 0.dp,
+                    windowInsets = NavigationBarDefaults.windowInsets,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("sawari_bottom_nav_bar")
+                ) {
+                    NavigationBarItem(
+                        selected = activeTab == UserMainTab.HOME,
+                        onClick = { onSelectTab(UserMainTab.HOME) },
+                        icon = {
                             Icon(
-                                imageVector = Icons.Rounded.DirectionsCar,
-                                contentDescription = userStrings.navBookRideTab
+                                imageVector = Icons.Rounded.Home,
+                                contentDescription = userStrings.navHomeTab
                             )
-                        }
-                    },
-                    label = {
-                        Text(
-                            text = userStrings.navBookRideTab,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (activeTab == UserMainTab.BOOK_RIDE) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SawariAmberBright,
-                        selectedTextColor = SawariAmberBright,
-                        indicatorColor = SawariAmberSurface,
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
-                    ),
-                    modifier = Modifier.testTag("nav_tab_book_ride")
-                )
+                        },
+                        label = {
+                            Text(
+                                text = userStrings.navHomeTab,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (activeTab == UserMainTab.HOME) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SawariAmberBright,
+                            selectedTextColor = SawariAmberBright,
+                            indicatorColor = SawariAmberSurface,
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
+                        ),
+                        modifier = Modifier.testTag("nav_tab_home")
+                    )
 
-                NavigationBarItem(
-                    selected = activeTab == UserMainTab.WALLET,
-                    onClick = { onSelectTab(UserMainTab.WALLET) },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.AccountBalanceWallet,
-                            contentDescription = userStrings.navWalletTab
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = userStrings.navWalletTab,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (activeTab == UserMainTab.WALLET) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SawariEmeraldBright,
-                        selectedTextColor = SawariEmeraldBright,
-                        indicatorColor = SawariEmeraldSurface,
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
-                    ),
-                    modifier = Modifier.testTag("nav_tab_wallet")
-                )
+                    NavigationBarItem(
+                        selected = activeTab == UserMainTab.ALL_SERVICES,
+                        onClick = { onSelectTab(UserMainTab.ALL_SERVICES) },
+                        icon = {
+                            BadgedBox(
+                                badge = {
+                                    if (isRideActivelyInProgress) {
+                                        Badge(containerColor = SawariEmerald)
+                                    }
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.GridView,
+                                    contentDescription = userStrings.navBookRideTab
+                                )
+                            }
+                        },
+                        label = {
+                            Text(
+                                text = userStrings.navBookRideTab,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (activeTab == UserMainTab.ALL_SERVICES) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SawariAmberBright,
+                            selectedTextColor = SawariAmberBright,
+                            indicatorColor = SawariAmberSurface,
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
+                        ),
+                        modifier = Modifier.testTag("nav_tab_all_services")
+                    )
 
-                NavigationBarItem(
-                    selected = activeTab == UserMainTab.RIDE_HISTORY,
-                    onClick = { onSelectTab(UserMainTab.RIDE_HISTORY) },
-                    icon = {
-                        Icon(
-                            imageVector = Icons.Rounded.History,
-                            contentDescription = userStrings.navRideHistoryTab
-                        )
-                    },
-                    label = {
-                        Text(
-                            text = userStrings.navRideHistoryTab,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            fontWeight = if (activeTab == UserMainTab.RIDE_HISTORY) FontWeight.Bold else FontWeight.Medium
-                        )
-                    },
-                    colors = NavigationBarItemDefaults.colors(
-                        selectedIconColor = SawariAmberBright,
-                        selectedTextColor = SawariAmberBright,
-                        indicatorColor = SawariAmberSurface,
-                        unselectedIconColor = TextSecondary,
-                        unselectedTextColor = TextSecondary
-                    ),
-                    modifier = Modifier.testTag("nav_tab_ride_history")
-                )
+                    NavigationBarItem(
+                        selected = activeTab == UserMainTab.WALLET,
+                        onClick = { onSelectTab(UserMainTab.WALLET) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.AccountBalanceWallet,
+                                contentDescription = userStrings.navWalletTab
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = userStrings.navWalletTab,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (activeTab == UserMainTab.WALLET) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SawariEmeraldBright,
+                            selectedTextColor = SawariEmeraldBright,
+                            indicatorColor = SawariEmeraldSurface,
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
+                        ),
+                        modifier = Modifier.testTag("nav_tab_wallet")
+                    )
+
+                    NavigationBarItem(
+                        selected = activeTab == UserMainTab.RIDE_HISTORY,
+                        onClick = { onSelectTab(UserMainTab.RIDE_HISTORY) },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Rounded.History,
+                                contentDescription = userStrings.navRideHistoryTab
+                            )
+                        },
+                        label = {
+                            Text(
+                                text = userStrings.navRideHistoryTab,
+                                style = MaterialTheme.typography.labelSmall,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                fontWeight = if (activeTab == UserMainTab.RIDE_HISTORY) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = NavigationBarItemDefaults.colors(
+                            selectedIconColor = SawariAmberBright,
+                            selectedTextColor = SawariAmberBright,
+                            indicatorColor = SawariAmberSurface,
+                            unselectedIconColor = TextSecondary,
+                            unselectedTextColor = TextSecondary
+                        ),
+                        modifier = Modifier.testTag("nav_tab_ride_history")
+                    )
+                }
             }
         }
 
@@ -2783,7 +3281,7 @@ fun UserHomeScreen(
                 when {
                     notif.type.contains("referral", ignoreCase = true) ||
                         notif.type.contains("spin", ignoreCase = true) -> onSelectTab(UserMainTab.WALLET)
-                    notif.rideId.isNotBlank() && (activeRide?.id == notif.rideId) -> onSelectTab(UserMainTab.BOOK_RIDE)
+                    notif.rideId.isNotBlank() && (activeRide?.id == notif.rideId) -> openRideBookingEntry(true)
                 }
             },
             onOpenSupport = { onOpenSupport(null) }
@@ -2973,16 +3471,25 @@ private fun SearchingDispatchSheet(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Add Extra Money for Faster Pickup",
+                            text = strings.tr(
+                                "Add Extra Money for Faster Pickup",
+                                "तेज़ पिकअप के लिए अतिरिक्त राशि जोड़ें"
+                            ),
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
                             text = if (dispatch.extraTipInr > 0L) {
-                                "Boost active: Captains see +₹${dispatch.extraTipInr} Extra"
+                                strings.tr(
+                                    "Boost active: Captains see +₹${dispatch.extraTipInr} Extra",
+                                    "बूस्ट सक्रिय: कैप्टन को +₹${dispatch.extraTipInr} अतिरिक्त दिखेंगे"
+                                )
                             } else {
-                                "Tap to add extra money so Captains accept faster"
+                                strings.tr(
+                                    "Tap to add extra money so Captains accept faster",
+                                    "कैप्टन जल्दी स्वीकार करें इसके लिए अतिरिक्त राशि जोड़ें"
+                                )
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = if (dispatch.extraTipInr > 0L) SawariEmeraldBright else TextSecondary
@@ -2997,7 +3504,7 @@ private fun SearchingDispatchSheet(
                             modifier = Modifier.testTag("searching_extra_reset_button")
                         ) {
                             Text(
-                                text = "Clear ₹${dispatch.extraTipInr}",
+                                text = strings.tr("Clear ₹${dispatch.extraTipInr}", "हटाएं ₹${dispatch.extraTipInr}"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariCoral,
                                 fontWeight = FontWeight.Bold,
@@ -3052,7 +3559,7 @@ private fun SearchingDispatchSheet(
                         text = if (dispatch.walletDeducted) {
                             "${strings.paidViaWalletLabel}: ₹${dispatch.walletPaidAmount} • ${strings.cashToPayLabel}: ₹${dispatch.effectiveCashToPayInr}"
                         } else {
-                            "Wallet on OTP: ₹${dispatch.walletPaidAmount} • ${strings.cashToPayLabel}: ₹${dispatch.effectiveCashToPayInr}"
+                            "${strings.tr("Wallet on OTP", "OTP पर वॉलेट से")}: ₹${dispatch.walletPaidAmount} • ${strings.cashToPayLabel}: ₹${dispatch.effectiveCashToPayInr}"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = SawariEmerald,
@@ -3195,13 +3702,13 @@ private fun ActiveUserRideSheet(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Share,
-                                    contentDescription = "Share Live Ride on WhatsApp",
+                                    contentDescription = strings.tr("Share Live Ride on WhatsApp", "WhatsApp पर लाइव राइड शेयर करें"),
                                     tint = SawariEmerald,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = "Share",
+                                    text = strings.tr("Share", "शेयर करें"),
                                     color = SawariEmerald,
                                     style = MaterialTheme.typography.labelMedium,
                                     fontWeight = FontWeight.Bold,
@@ -3263,7 +3770,9 @@ private fun ActiveUserRideSheet(
                             onClick = {
                                 val dialNum = Sawari.com.model.formatIndianDialNumber(ride.captainPhone)
                                 if (dialNum.isNotBlank()) {
-                                    context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNum")))
+                                    runCatching {
+                                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$dialNum")))
+                                    }
                                 }
                             },
                             modifier = Modifier
@@ -3294,7 +3803,7 @@ private fun ActiveUserRideSheet(
                                 text = if (ride.walletDeducted || isOngoing) {
                                     "${strings.paidViaWalletLabel}: ₹${ride.walletPaidAmount}"
                                 } else {
-                                    "Wallet on OTP: ₹${ride.walletPaidAmount}"
+                                    "${strings.tr("Wallet on OTP", "OTP पर वॉलेट से")}: ₹${ride.walletPaidAmount}"
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariAmberBright,
@@ -3435,16 +3944,23 @@ private fun ActiveUserRideSheet(
                         }
                         if (ride.onlinePaidAmount > 0L) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Paid Online (Razorpay)", style = MaterialTheme.typography.bodySmall, color = SawariEmeraldBright)
+                                Text(strings.tr("Paid Online (Razorpay)", "ऑनलाइन भुगतान (Razorpay)"), style = MaterialTheme.typography.bodySmall, color = SawariEmeraldBright)
                                 Text("-₹${ride.onlinePaidAmount}", style = MaterialTheme.typography.bodySmall, color = SawariEmeraldBright, fontWeight = FontWeight.Bold)
                             }
                         }
                         HorizontalDivider(color = SubtleDivider)
                         Text(
                             text = if (paidFullOnlineOrWallet) {
-                                if (ride.onlinePaidAmount > 0L) "₹${ride.onlinePaidAmount} Paid Online via Razorpay" else strings.paidFullViaWallet
+                                if (ride.onlinePaidAmount > 0L) {
+                                    strings.tr("₹${ride.onlinePaidAmount} Paid Online via Razorpay", "Razorpay से ₹${ride.onlinePaidAmount} ऑनलाइन भुगतान पूर्ण")
+                                } else {
+                                    strings.paidFullViaWallet
+                                }
                             } else {
-                                "₹$cashDue Due • Pay Online (Razorpay) or Cash"
+                                strings.tr(
+                                    "₹$cashDue Due • Pay Online (Razorpay) or Cash",
+                                    "₹$cashDue बकाया • ऑनलाइन (Razorpay) या नकद दें"
+                                )
                             },
                             style = MaterialTheme.typography.titleMedium,
                             color = SawariEmerald,
@@ -3462,7 +3978,10 @@ private fun ActiveUserRideSheet(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Text(
-                                text = "Captain is waiting for Online Payment — tap below to pay via Razorpay",
+                                text = strings.tr(
+                                    "Captain is waiting for Online Payment — tap below to pay via Razorpay",
+                                    "कैप्टन ऑनलाइन भुगतान का इंतजार कर रहे हैं — Razorpay से देने के लिए नीचे टैप करें"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariEmeraldBright,
                                 fontWeight = FontWeight.Bold,
@@ -3499,7 +4018,7 @@ private fun ActiveUserRideSheet(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Pay ₹$cashDue Online (Razorpay)",
+                                text = strings.tr("Pay ₹$cashDue Online (Razorpay)", "₹$cashDue ऑनलाइन दें (Razorpay)"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold
                             )
@@ -3507,7 +4026,10 @@ private fun ActiveUserRideSheet(
                     }
 
                     Text(
-                        text = "Pay online via UPI / Card / NetBanking directly to Sawari, or hand ₹$cashDue Cash to your Captain.",
+                        text = strings.tr(
+                            "Pay online via UPI / Card / NetBanking directly to Sawari, or hand ₹$cashDue Cash to your Captain.",
+                            "UPI / कार्ड / नेटबैंकिंग से सीधे सवारी को ऑनलाइन भुगतान करें, या कैप्टन को ₹$cashDue नकद दें।"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                         textAlign = TextAlign.Center,
@@ -3533,7 +4055,11 @@ private fun ActiveUserRideSheet(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = if (cashDue > 0L) "Or pay ₹$cashDue Cash • ${strings.waitingForCaptainConfirm}" else strings.waitingForCaptainConfirm,
+                            text = if (cashDue > 0L) {
+                                "${strings.tr("Or pay ₹$cashDue Cash", "या ₹$cashDue नकद दें")} • ${strings.waitingForCaptainConfirm}"
+                            } else {
+                                strings.waitingForCaptainConfirm
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.SemiBold
@@ -3615,14 +4141,14 @@ private fun ActiveUserRideSheet(
                             .testTag("user_completed_share_receipt_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.ReceiptLong,
-                            contentDescription = "Share Ride Receipt PDF",
+                            imageVector = Icons.AutoMirrored.Rounded.ReceiptLong,
+                            contentDescription = strings.tr("Share Ride Receipt PDF", "राइड रसीद PDF शेयर करें"),
                             tint = SawariBlue,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Share Ride Receipt (PDF)",
+                            text = strings.tr("Share Ride Receipt (PDF)", "राइड रसीद (PDF) शेयर करें"),
                             color = SawariBlue,
                             fontWeight = FontWeight.Bold
                         )

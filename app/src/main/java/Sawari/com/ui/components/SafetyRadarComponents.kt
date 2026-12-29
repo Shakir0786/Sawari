@@ -45,6 +45,7 @@ import Sawari.com.geo.BijnorGeoFence
 import Sawari.com.model.SawariRide
 import Sawari.com.safety.SafetyRadarEngine
 import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.GlassBorder
 import Sawari.com.ui.theme.SawariAmber
@@ -96,7 +97,7 @@ fun SafetyShieldSosMenuDialog(
         },
         title = {
             Text(
-                text = "Safety Shield / SOS",
+                text = strings.tr("Safety Shield / SOS", "सुरक्षा कवच / SOS"),
                 style = MaterialTheme.typography.titleLarge,
                 color = SafetyCrimson,
                 fontWeight = FontWeight.ExtraBold,
@@ -106,7 +107,10 @@ fun SafetyShieldSosMenuDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
-                    text = "Live GPS active near $areaName • Ride ${ride.id.takeLast(8).uppercase()}",
+                    text = strings.tr(
+                        "Live GPS active near $areaName • Ride ${ride.id.takeLast(8).uppercase()}",
+                        "$areaName के पास लाइव GPS सक्रिय • राइड ${ride.id.takeLast(8).uppercase()}"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary,
                     textAlign = TextAlign.Center,
@@ -133,7 +137,7 @@ fun SafetyShieldSosMenuDialog(
                     Icon(Icons.Rounded.Warning, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Trigger Emergency SOS to Admin",
+                        text = strings.tr("Trigger Emergency SOS to Admin", "एडमिन को आपातकालीन SOS भेजें"),
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -165,7 +169,7 @@ fun SafetyShieldSosMenuDialog(
                     Icon(Icons.Rounded.Share, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Share Live Ride via WhatsApp",
+                        text = strings.tr("Share Live Ride via WhatsApp", "WhatsApp पर लाइव राइड शेयर करें"),
                         fontWeight = FontWeight.ExtraBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -208,7 +212,7 @@ fun SafetyShieldSosMenuDialog(
                         ) {
                             Icon(Icons.Rounded.Call, contentDescription = null, modifier = Modifier.size(16.dp), tint = SawariAmber)
                             Spacer(Modifier.width(4.dp))
-                            Text("Helpline", fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                            Text(strings.tr("Helpline", "हेल्पलाइन"), fontWeight = FontWeight.ExtraBold, maxLines = 1)
                         }
                     }
                 }

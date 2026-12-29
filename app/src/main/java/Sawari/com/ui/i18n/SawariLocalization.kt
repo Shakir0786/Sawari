@@ -538,7 +538,7 @@ object EnglishSawariStrings : SawariStrings {
     override val otpSentPrefix = "6-digit SMS OTP sent to +91"
     override val changeAction = "Change"
     override val enter6DigitOtp = "Enter 6-Digit OTP"
-    override val resendAction = "Resend"
+    override val resendAction = "Resend OTP"
     override val loginAndContinue = "Login & Continue"
     override val verifyAndContinue = "Verify & Continue"
     override val submitLogin = "Submit"
@@ -603,7 +603,7 @@ object EnglishSawariStrings : SawariStrings {
     override val dropDestination = "Drop Destination"
     override val pickupPinLabel = "PICKUP PIN"
     override val dropPinLabel = "DROP PIN"
-    override val tapMapOrSearch = "Tap map or search below"
+    override val tapMapOrSearch = "Drag map or search below"
     override val searchPickupPlaceholder = "Search Pickup inside Bijnor District..."
     override val searchDropPlaceholder = "Search Drop-off inside Bijnor District..."
     override val routeDistancePrefix = "Route Distance"
@@ -828,7 +828,7 @@ object EnglishSawariStrings : SawariStrings {
     override val referralEmptyCaptainBody = "Invite fellow Bijnor drivers. When they complete their 1st ride within 15 days, referral bonus credits to your Bonus Wallet."
     override val freePassHoursSuffix = "h Pass"
     override val navHomeTab = "Home"
-    override val navBookRideTab = "Book Ride"
+    override val navBookRideTab = "All Service"
     override val navWalletTab = "Wallet"
     override val navRideHistoryTab = "History"
     override val liveLocationTitle = "Your Live Location"
@@ -911,7 +911,7 @@ object HindiSawariStrings : SawariStrings {
     override val otpSentPrefix = "6-अंकों का SMS OTP भेजा गया +91"
     override val changeAction = "बदलें"
     override val enter6DigitOtp = "6-अंकों का OTP डालें"
-    override val resendAction = "फिर भेजें"
+    override val resendAction = "OTP फिर भेजें"
     override val loginAndContinue = "लॉगिन करें"
     override val verifyAndContinue = "सत्यापित करें"
     override val submitLogin = "सबमिट करें"
@@ -976,7 +976,7 @@ object HindiSawariStrings : SawariStrings {
     override val dropDestination = "ड्रॉप स्थान"
     override val pickupPinLabel = "पिकअप पिन"
     override val dropPinLabel = "ड्रॉप पिन"
-    override val tapMapOrSearch = "नक्शे पर टैप करें या नीचे खोजें"
+    override val tapMapOrSearch = "नक्शा खिसकाएँ या नीचे खोजें"
     override val searchPickupPlaceholder = "बिजनौर जिले में पिकअप स्थान खोजें..."
     override val searchDropPlaceholder = "बिजनौर जिले में ड्रॉप स्थान खोजें..."
     override val routeDistancePrefix = "सफर की दूरी"
@@ -1201,7 +1201,7 @@ object HindiSawariStrings : SawariStrings {
     override val referralEmptyCaptainBody = "साथी ड्राइवरों को जोड़ें। 15 दिन में उनकी पहली सवारी पूरी होते ही रेफरल बोनस वॉलेट में जुड़ जाएगा।"
     override val freePassHoursSuffix = "घं. पास"
     override val navHomeTab = "होम"
-    override val navBookRideTab = "बुक राइड"
+    override val navBookRideTab = "सभी सेवाएँ"
     override val navWalletTab = "वॉलेट"
     override val navRideHistoryTab = "हिस्ट्री"
     override val liveLocationTitle = "आपकी लाइव लोकेशन"
@@ -1224,6 +1224,13 @@ fun stringsFor(language: SawariLanguage): SawariStrings = when (language) {
 }
 
 val LocalSawariStrings = staticCompositionLocalOf<SawariStrings> { EnglishSawariStrings }
+
+fun SawariStrings.tr(en: String, hi: String): String =
+    if (language == SawariLanguage.HINDI) hi else en
+
+@Composable
+fun sawariText(en: String, hi: String): String =
+    if (LocalSawariStrings.current.language == SawariLanguage.HINDI) hi else en
 
 @Composable
 fun SawariLanguageTogglePill(

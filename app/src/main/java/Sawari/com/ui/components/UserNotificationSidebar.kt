@@ -59,6 +59,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import Sawari.com.model.UserNotificationItem
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -93,6 +95,7 @@ fun NotificationBellTopButton(
     buttonTestTag: String = "user_top_notification_button",
     badgeTestTag: String = "user_notification_unread_badge"
 ) {
+    val strings = LocalSawariStrings.current
     Box(
         modifier = modifier
             .size(48.dp)
@@ -114,9 +117,9 @@ fun NotificationBellTopButton(
                 Icon(
                     imageVector = if (unreadCount > 0) Icons.Rounded.Notifications else Icons.Rounded.NotificationsNone,
                     contentDescription = if (unreadCount > 0) {
-                        "Notifications, $unreadCount unread"
+                        strings.tr("Notifications, $unreadCount unread", "सूचनाएं, $unreadCount अपठित")
                     } else {
-                        "Notifications"
+                        strings.tr("Notifications", "सूचनाएं")
                     },
                     tint = TextPrimary,
                     modifier = Modifier.size(22.dp)
@@ -174,6 +177,20 @@ fun UserNotificationSidebarOverlay(
     unseenChallengesCount: Int = 0,
     onOpenChallenges: (() -> Unit)? = null
 ) {
+    val strings = LocalSawariStrings.current
+    val resolvedSubtitle = if (subtitle == "Your latest Sawari updates") {
+        strings.tr("Your latest Sawari updates", "सवारी के ताज़ा अपडेट्स")
+    } else {
+        subtitle
+    }
+    val resolvedEmptyBody = if (emptyBody == "You're all caught up! New ride alerts, offers, and updates will appear here.") {
+        strings.tr(
+            "You're all caught up! New ride alerts, offers, and updates will appear here.",
+            "सब पढ़ लिया! नई राइड सूचनाएं, ऑफ़र और अपडेट्स यहाँ दिखेंगे।"
+        )
+    } else {
+        emptyBody
+    }
     val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     Box(modifier = modifier.fillMaxSize()) {
@@ -254,7 +271,7 @@ fun UserNotificationSidebarOverlay(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "Notifications",
+                                        text = strings.tr("Notifications", "सूचनाएं"),
                                         style = MaterialTheme.typography.titleLarge,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.ExtraBold
@@ -275,7 +292,7 @@ fun UserNotificationSidebarOverlay(
                                     }
                                 }
                                 Text(
-                                    text = subtitle,
+                                    text = resolvedSubtitle,
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -290,7 +307,7 @@ fun UserNotificationSidebarOverlay(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close Notifications",
+                                contentDescription = strings.tr("Close Notifications", "सूचनाएं बंद करें"),
                                 tint = TextPrimary
                             )
                         }
@@ -327,13 +344,13 @@ fun UserNotificationSidebarOverlay(
                                     )
                                 }
                                 Text(
-                                    text = "No Notifications",
+                                    text = strings.tr("No Notifications", "कोई सूचना नहीं"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = emptyBody,
+                                    text = resolvedEmptyBody,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                     textAlign = TextAlign.Center
@@ -375,20 +392,23 @@ fun UserNotificationSidebarOverlay(
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "Support Reply ($unreadSupportCount)",
+                                                    text = strings.tr("Support Reply ($unreadSupportCount)", "सपोर्ट उत्तर ($unreadSupportCount)"),
                                                     style = MaterialTheme.typography.titleSmall,
                                                     color = SawariCoral,
                                                     fontWeight = FontWeight.ExtraBold
                                                 )
                                                 Text(
-                                                    text = "Tap to view your support ticket messages.",
+                                                    text = strings.tr(
+                                                        "Tap to view your support ticket messages.",
+                                                        "अपने सपोर्ट टिकट संदेश देखने के लिए टैप करें।"
+                                                    ),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = TextSecondary
                                                 )
                                             }
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                                contentDescription = "Open Support",
+                                                contentDescription = strings.tr("Open Support", "सपोर्ट खोलें"),
                                                 tint = SawariCoral,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -424,20 +444,23 @@ fun UserNotificationSidebarOverlay(
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "New Captain Challenges ($unseenChallengesCount)",
+                                                    text = strings.tr("New Captain Challenges ($unseenChallengesCount)", "नए कैप्टन चैलेंज ($unseenChallengesCount)"),
                                                     style = MaterialTheme.typography.titleSmall,
                                                     color = SawariAmberBright,
                                                     fontWeight = FontWeight.ExtraBold
                                                 )
                                                 Text(
-                                                    text = "Tap to view active incentive targets and earn bonus rewards.",
+                                                    text = strings.tr(
+                                                        "Tap to view active incentive targets and earn bonus rewards.",
+                                                        "सक्रिय लक्ष्य देखने और बोनस इनाम कमाने के लिए टैप करें।"
+                                                    ),
                                                     style = MaterialTheme.typography.bodySmall,
                                                     color = TextSecondary
                                                 )
                                             }
                                             Icon(
                                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                                contentDescription = "Open Challenges",
+                                                contentDescription = strings.tr("Open Challenges", "चैलेंज खोलें"),
                                                 tint = SawariAmberBright,
                                                 modifier = Modifier.size(18.dp)
                                             )
@@ -505,7 +528,7 @@ fun UserNotificationSidebarOverlay(
                                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                                             ) {
                                                 Text(
-                                                    text = notif.title.ifBlank { "Sawari Notification" },
+                                                    text = notif.title.ifBlank { strings.tr("Sawari Notification", "सवारी सूचना") },
                                                     style = MaterialTheme.typography.titleSmall,
                                                     color = TextPrimary,
                                                     fontWeight = FontWeight.Bold,
@@ -534,7 +557,7 @@ fun UserNotificationSidebarOverlay(
                                                 text = if (notif.createdAt > 0L) {
                                                     dateFmt.format(Date(notif.createdAt))
                                                 } else {
-                                                    "Just now"
+                                                    strings.tr("Just now", "अभी")
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TextSecondary,
@@ -559,12 +582,12 @@ fun UserNotificationSidebarOverlay(
                                                 ) {
                                                     Icon(
                                                         imageVector = Icons.Rounded.DeleteOutline,
-                                                        contentDescription = "Remove notification",
+                                                        contentDescription = strings.tr("Remove notification", "सूचना हटाएं"),
                                                         tint = SawariCoral,
                                                         modifier = Modifier.size(15.dp)
                                                     )
                                                     Text(
-                                                        text = "Remove",
+                                                        text = strings.tr("Remove", "हटाएं"),
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = SawariCoral,
                                                         fontWeight = FontWeight.Bold

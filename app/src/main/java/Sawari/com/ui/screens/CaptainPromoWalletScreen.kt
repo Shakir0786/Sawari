@@ -56,6 +56,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import Sawari.com.model.AdMobInterfaceSettings
 import Sawari.com.model.DutyPassPlan
 import Sawari.com.model.OperationsSettings
 import Sawari.com.model.PromoTransaction
@@ -63,6 +64,9 @@ import Sawari.com.model.SawariCaptain
 import Sawari.com.model.WalletTopUpRequest
 import Sawari.com.model.formatWalletInr
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.components.SawariAdMobBannerCard
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -111,7 +115,8 @@ fun CaptainPromoWalletScreen(
     onRequestPayout: (String, Long, () -> Unit) -> Unit,
     onShowMessage: (String) -> Unit,
     onBack: () -> Unit,
-    embedded: Boolean = false
+    embedded: Boolean = false,
+    adMobSettings: AdMobInterfaceSettings? = null
 ) {
     if (!embedded) {
         BackHandler(onBack = onBack)
@@ -124,6 +129,7 @@ fun CaptainPromoWalletScreen(
     @Suppress("UNUSED_EXPRESSION")
     onShowMessage
 
+    val strings = LocalSawariStrings.current
     val fmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     // Selected history card state (Add Money History vs Withdrawal History)
@@ -142,18 +148,18 @@ fun CaptainPromoWalletScreen(
     val minWithdrawal = operationsSettings.minCaptainWithdrawalInr.coerceAtLeast(1L)
 
     // Deduplicated Add Money History (Razorpay instant credits + legacy records, no screenshots)
-    val addMoneyEntries = remember(topUpRequests, transactions) {
+    val addMoneyEntries = remember(topUpRequests, transactions, strings.language) {
         val reqIds = topUpRequests.map { it.id }.toSet()
         val reqUtrs = topUpRequests.mapNotNull { it.utrNumber.takeIf { s -> s.isNotBlank() } }.toSet()
         val fromRequests = topUpRequests.map { req ->
             val refLabel = when {
-                req.utrNumber.startsWith("pay_", ignoreCase = true) -> "Razorpay ID: ${req.utrNumber}"
-                req.utrNumber.isNotBlank() -> "Ref: ${req.utrNumber}"
-                else -> "Razorpay Deposit"
+                req.utrNumber.startsWith("pay_", ignoreCase = true) -> "${strings.tr("Razorpay ID", "रेज़रपे आईडी")}: ${req.utrNumber}"
+                req.utrNumber.isNotBlank() -> "${strings.tr("Ref", "संदर्भ")}: ${req.utrNumber}"
+                else -> strings.tr("Razorpay Deposit", "रेज़रपे जमा")
             }
             AddMoneyHistoryEntry(
                 id = "req_${req.id}",
-                title = "Wallet Add Money",
+                title = strings.tr("Wallet Add Money", "वॉलेट में पैसे जोड़ें"),
                 subtitle = refLabel,
                 amountDisplay = "+₹${req.amount}",
                 status = req.status,
@@ -175,8 +181,8 @@ fun CaptainPromoWalletScreen(
         }.map { tx ->
             AddMoneyHistoryEntry(
                 id = "tx_${tx.id}",
-                title = tx.description.ifBlank { "Wallet Add Money" },
-                subtitle = if (tx.referenceId.isNotBlank()) "ID: ${tx.referenceId}" else "Razorpay Credit",
+                title = tx.description.ifBlank { strings.tr("Wallet Add Money", "वॉलेट में पैसे जोड़ें") },
+                subtitle = if (tx.referenceId.isNotBlank()) "ID: ${tx.referenceId}" else strings.tr("Razorpay Credit", "रेज़रपे क्रेडिट"),
                 amountDisplay = "+${formatWalletInr(tx.exactAmount)}",
                 status = tx.status,
                 createdAt = tx.createdAt
@@ -224,17 +230,17 @@ fun CaptainPromoWalletScreen(
                     onClick = onBack,
                     modifier = Modifier.testTag("promo_wallet_back_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
                 }
                 Column {
                     Text(
-                        text = "Captain Wallet",
+                        text = strings.tr("Captain Wallet", "कैप्टन वॉलेट"),
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Instant Razorpay top-up & UPI withdrawals",
+                        text = strings.tr("Instant Razorpay top-up & UPI withdrawals", "तुरंत रेज़रपे टॉप-अप और UPI निकासी"),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -281,7 +287,7 @@ fun CaptainPromoWalletScreen(
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
-                                text = "Main Wallet",
+                                text = strings.tr("Main Wallet", "मुख्य वॉलेट"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary,
                                 fontWeight = FontWeight.Bold
@@ -302,7 +308,7 @@ fun CaptainPromoWalletScreen(
                         border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f))
                     ) {
                         Text(
-                            text = "Razorpay Instant",
+                            text = strings.tr("Razorpay Instant", "रेज़रपे तुरंत"),
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariEmeraldBright,
                             fontWeight = FontWeight.Bold,
@@ -323,7 +329,10 @@ fun CaptainPromoWalletScreen(
                             .testTag("captain_negative_wallet_warning")
                     ) {
                         Text(
-                            text = "Negative Balance Due: Add Money via Razorpay to clear balance before going On-Duty.",
+                            text = strings.tr(
+                                "Negative Balance Due: Add Money via Razorpay to clear balance before going On-Duty.",
+                                "बकाया माइनस बैलेंस: ऑन-ड्यूटी जाने से पहले रेज़रपे से पैसे जोड़कर बैलेंस साफ़ करें।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariCoral,
                             fontWeight = FontWeight.Bold,
@@ -351,12 +360,12 @@ fun CaptainPromoWalletScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AddCircle,
-                            contentDescription = "Add Money",
+                            contentDescription = strings.tr("Add Money", "पैसे जोड़ें"),
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Add Money",
+                            text = strings.tr("Add Money", "पैसे जोड़ें"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
@@ -381,12 +390,12 @@ fun CaptainPromoWalletScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AccountBalance,
-                            contentDescription = "Withdrawal",
+                            contentDescription = strings.tr("Withdrawal", "निकासी"),
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Withdrawal",
+                            text = strings.tr("Withdrawal", "निकासी"),
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold,
                             maxLines = 1,
@@ -427,20 +436,20 @@ fun CaptainPromoWalletScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CardGiftcard,
-                            contentDescription = "Bonus Wallet",
+                            contentDescription = strings.tr("Bonus Wallet", "बोनस वॉलेट"),
                             tint = SawariAmberBright,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Bonus Wallet",
+                            text = strings.tr("Bonus Wallet", "बोनस वॉलेट"),
                             style = MaterialTheme.typography.titleSmall,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Duty Pass only • Non-withdrawable",
+                            text = strings.tr("Duty Pass only • Non-withdrawable", "केवल ड्यूटी पास • निकासी नहीं"),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -479,7 +488,7 @@ fun CaptainPromoWalletScreen(
                                 modifier = Modifier.size(10.dp)
                             )
                             Text(
-                                text = "No Withdraw",
+                                text = strings.tr("No Withdraw", "निकासी बंद"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberBright,
                                 fontWeight = FontWeight.Bold,
@@ -492,6 +501,16 @@ fun CaptainPromoWalletScreen(
             }
         }
 
+        // Firebase-Gated Wallet Banner Ad below Bonus Wallet card
+        if (adMobSettings?.canShowWalletBanner == true) {
+            SawariAdMobBannerCard(
+                settings = adMobSettings,
+                isEnabled = true,
+                adUnitIdOverride = adMobSettings.effectiveWalletBannerAdUnitId,
+                testTagPrefix = "captain_wallet_admob_banner"
+            )
+        }
+
         // 2. COMPACT SELECTABLE HISTORY TABS: Add Money, Withdrawal & Bonus Log
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -499,7 +518,7 @@ fun CaptainPromoWalletScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             WalletHistorySelectorCard(
-                title = "Add Money",
+                title = strings.tr("Add Money", "पैसे जोड़ें"),
                 count = addMoneyEntries.size,
                 icon = Icons.Rounded.ArrowDownward,
                 accentColor = SawariEmeraldBright,
@@ -510,7 +529,7 @@ fun CaptainPromoWalletScreen(
             )
 
             WalletHistorySelectorCard(
-                title = "Withdrawal",
+                title = strings.tr("Withdrawal", "निकासी"),
                 count = withdrawalTransactions.size,
                 icon = Icons.Rounded.ArrowUpward,
                 accentColor = SawariAmberBright,
@@ -521,7 +540,7 @@ fun CaptainPromoWalletScreen(
             )
 
             WalletHistorySelectorCard(
-                title = "Bonus Log",
+                title = strings.tr("Bonus Log", "बोनस लॉग"),
                 count = bonusWalletTransactions.size,
                 icon = Icons.Rounded.CardGiftcard,
                 accentColor = SawariAmber,
@@ -534,9 +553,9 @@ fun CaptainPromoWalletScreen(
 
         // 3. FILTERED TRANSACTION HISTORY FOR THE CURRENTLY SELECTED CARD ONLY
         val sectionTitle = when (selectedHistory) {
-            CaptainWalletHistorySection.ADD_MONEY -> "Add Money History (${addMoneyEntries.size})"
-            CaptainWalletHistorySection.WITHDRAWAL -> "Withdrawal History (${withdrawalTransactions.size})"
-            CaptainWalletHistorySection.BONUS_WALLET -> "Bonus Wallet History (${bonusWalletTransactions.size})"
+            CaptainWalletHistorySection.ADD_MONEY -> strings.tr("Add Money History (${addMoneyEntries.size})", "पैसे जोड़ने का इतिहास (${addMoneyEntries.size})")
+            CaptainWalletHistorySection.WITHDRAWAL -> strings.tr("Withdrawal History (${withdrawalTransactions.size})", "निकासी इतिहास (${withdrawalTransactions.size})")
+            CaptainWalletHistorySection.BONUS_WALLET -> strings.tr("Bonus Wallet History (${bonusWalletTransactions.size})", "बोनस वॉलेट इतिहास (${bonusWalletTransactions.size})")
         }
         val sectionAccent = when (selectedHistory) {
             CaptainWalletHistorySection.ADD_MONEY -> SawariEmeraldBright
@@ -567,8 +586,11 @@ fun CaptainPromoWalletScreen(
         if (selectedHistory == CaptainWalletHistorySection.ADD_MONEY) {
             if (addMoneyEntries.isEmpty()) {
                 WalletHistoryEmptyCard(
-                    title = "No Add Money History Yet",
-                    subtitle = "Tap Add Money above to deposit funds instantly into your Captain Wallet via Razorpay.",
+                    title = strings.tr("No Add Money History Yet", "अभी पैसे जोड़ने का कोई इतिहास नहीं"),
+                    subtitle = strings.tr(
+                        "Tap Add Money above to deposit funds instantly into your Captain Wallet via Razorpay.",
+                        "रेज़रपे के ज़रिए अपने कैप्टन वॉलेट में तुरंत पैसे जोड़ने के लिए ऊपर 'पैसे जोड़ें' दबाएँ।"
+                    ),
                     testTag = "captain_add_money_history_empty"
                 )
             } else {
@@ -658,8 +680,9 @@ fun CaptainPromoWalletScreen(
                                     color = statusColor.copy(alpha = 0.16f),
                                     border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
                                 ) {
+                                    val rawStatus = if (entry.isFakeProof) "REJECTED" else entry.status.ifBlank { "COMPLETED" }.uppercase()
                                     Text(
-                                        text = if (entry.isFakeProof) "REJECTED" else entry.status.ifBlank { "COMPLETED" }.uppercase(),
+                                        text = localizeWalletStatus(rawStatus, strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = statusColor,
                                         fontWeight = FontWeight.Bold,
@@ -677,7 +700,7 @@ fun CaptainPromoWalletScreen(
 
                             if (entry.status.equals("rejected", ignoreCase = true) && entry.rejectionReason.isNotBlank()) {
                                 Text(
-                                    text = "Reason: ${entry.rejectionReason}",
+                                    text = "${strings.tr("Reason", "कारण")}: ${entry.rejectionReason}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SawariCoral,
                                     fontWeight = FontWeight.SemiBold
@@ -690,8 +713,11 @@ fun CaptainPromoWalletScreen(
         } else if (selectedHistory == CaptainWalletHistorySection.WITHDRAWAL) {
             if (withdrawalTransactions.isEmpty()) {
                 WalletHistoryEmptyCard(
-                    title = "No Withdrawal History Yet",
-                    subtitle = "Tap Withdrawal above to transfer your Captain Wallet balance to your UPI ID.",
+                    title = strings.tr("No Withdrawal History Yet", "अभी कोई निकासी इतिहास नहीं"),
+                    subtitle = strings.tr(
+                        "Tap Withdrawal above to transfer your Captain Wallet balance to your UPI ID.",
+                        "अपनी UPI आईडी में कैप्टन वॉलेट बैलेंस भेजने के लिए ऊपर 'निकासी' दबाएँ।"
+                    ),
                     testTag = "captain_withdrawal_history_empty"
                 )
             } else {
@@ -702,8 +728,8 @@ fun CaptainPromoWalletScreen(
                         else -> SawariAmberBright
                     }
                     val cleanDescription = tx.description
-                        .replace("Weekly Payout Request", "Wallet Withdrawal", ignoreCase = true)
-                        .ifBlank { "Wallet Withdrawal" }
+                        .replace("Weekly Payout Request", strings.tr("Wallet Withdrawal", "वॉलेट निकासी"), ignoreCase = true)
+                        .ifBlank { strings.tr("Wallet Withdrawal", "वॉलेट निकासी") }
                     Surface(
                         shape = RoundedCornerShape(16.dp),
                         color = CharcoalSurface,
@@ -771,8 +797,9 @@ fun CaptainPromoWalletScreen(
                                     color = statusColor.copy(alpha = 0.16f),
                                     border = BorderStroke(1.dp, statusColor.copy(alpha = 0.45f))
                                 ) {
+                                    val rawStatus = tx.status.ifBlank { "PENDING" }.uppercase()
                                     Text(
-                                        text = tx.status.ifBlank { "PENDING" }.uppercase(),
+                                        text = localizeWalletStatus(rawStatus, strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = statusColor,
                                         fontWeight = FontWeight.Bold,
@@ -794,8 +821,11 @@ fun CaptainPromoWalletScreen(
         } else {
             if (bonusWalletTransactions.isEmpty()) {
                 WalletHistoryEmptyCard(
-                    title = "No Bonus Wallet Activity Yet",
-                    subtitle = "Referral rewards credit here after your referred Captain completes their 1st ride within 15 days. Use Bonus Wallet to buy Duty Passes.",
+                    title = strings.tr("No Bonus Wallet Activity Yet", "अभी कोई बोनस वॉलेट गतिविधि नहीं"),
+                    subtitle = strings.tr(
+                        "Referral rewards credit here after your referred Captain completes their 1st ride within 15 days. Use Bonus Wallet to buy Duty Passes.",
+                        "रेफ़र किए गए कैप्टन की 15 दिनों में पहली राइड पूरी होने पर इनाम यहाँ जुड़ता है। ड्यूटी पास खरीदने के लिए बोनस वॉलेट उपयोग करें।"
+                    ),
                     testTag = "captain_bonus_history_empty"
                 )
             } else {
@@ -842,7 +872,7 @@ fun CaptainPromoWalletScreen(
                                         )
                                     }
                                     Text(
-                                        text = tx.description.ifBlank { "Bonus Wallet Activity" },
+                                        text = tx.description.ifBlank { strings.tr("Bonus Wallet Activity", "बोनस वॉलेट गतिविधि") },
                                         style = MaterialTheme.typography.titleSmall,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold,
@@ -870,7 +900,11 @@ fun CaptainPromoWalletScreen(
                                     border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.45f))
                                 ) {
                                     Text(
-                                        text = if (isCredit) "BONUS CREDIT" else "DUTY PASS USED",
+                                        text = if (isCredit) {
+                                            strings.tr("BONUS CREDIT", "बोनस क्रेडिट")
+                                        } else {
+                                            strings.tr("DUTY PASS USED", "ड्यूटी पास उपयोग")
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SawariAmberBright,
                                         fontWeight = FontWeight.Bold,
@@ -1049,5 +1083,18 @@ private fun WalletHistoryEmptyCard(
                 textAlign = TextAlign.Center
             )
         }
+    }
+}
+
+private fun localizeWalletStatus(rawUpper: String, isHindi: Boolean): String {
+    if (!isHindi) return rawUpper
+    return when (rawUpper.trim().uppercase(Locale.ROOT)) {
+        "COMPLETED" -> "पूर्ण"
+        "APPROVED" -> "स्वीकृत"
+        "PAID" -> "भुगतान पूर्ण"
+        "PENDING" -> "लंबित"
+        "REJECTED" -> "अस्वीकृत"
+        "FAILED" -> "विफल"
+        else -> rawUpper
     }
 }

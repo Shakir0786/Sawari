@@ -75,6 +75,7 @@ import Sawari.com.model.VehicleType
 import Sawari.com.model.splitLocationTitleAndAddress
 import Sawari.com.ui.i18n.LocalSawariStrings
 import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -111,6 +112,7 @@ fun CaptainOrderQueueHeaderBar(
     onToggleMapView: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalSawariStrings.current
     Surface(
         color = CharcoalSurface,
         border = BorderStroke(1.dp, GlassBorder),
@@ -130,7 +132,7 @@ fun CaptainOrderQueueHeaderBar(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
-                    text = if (orderCount == 1) "1 Order" else "$orderCount Orders",
+                    text = if (orderCount == 1) strings.tr("1 Order", "1 ऑर्डर") else strings.tr("$orderCount Orders", "$orderCount ऑर्डर"),
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold,
@@ -161,12 +163,12 @@ fun CaptainOrderQueueHeaderBar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Map,
-                                    contentDescription = "Toggle Map",
+                                    contentDescription = strings.tr("Toggle Map", "मैप बदलें"),
                                     tint = if (isMapViewVisible) SawariAmberBright else TextSecondary,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Text(
-                                    text = if (isMapViewVisible) "Orders" else "Map",
+                                    text = if (isMapViewVisible) strings.tr("Orders", "ऑर्डर") else strings.tr("Map", "मैप"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = if (isMapViewVisible) SawariAmberBright else TextPrimary,
                                     fontWeight = FontWeight.Bold
@@ -194,7 +196,7 @@ fun CaptainOrderQueueHeaderBar(
                             horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Text(
-                                text = if (isOnline) "ON" else "OFF",
+                                text = if (isOnline) strings.dutyOnShort else strings.dutyOffShort,
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (isOnline) Color.White else SawariCoral,
                                 fontWeight = FontWeight.ExtraBold,
@@ -203,7 +205,7 @@ fun CaptainOrderQueueHeaderBar(
                             )
                             Icon(
                                 imageVector = if (isOnline) Icons.AutoMirrored.Rounded.VolumeUp else Icons.AutoMirrored.Rounded.VolumeOff,
-                                contentDescription = if (isOnline) "Duty On Sound Active" else "Duty Off",
+                                contentDescription = if (isOnline) strings.tr("Duty On Sound Active", "ड्यूटी चालू आवाज़ सक्रिय") else strings.tr("Duty Off", "ड्यूटी बंद"),
                                 tint = if (isOnline) Color.White else SawariCoral,
                                 modifier = Modifier.size(18.dp)
                             )
@@ -239,15 +241,15 @@ fun CaptainOrderQueueHeaderBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.LocationOn,
-                            contentDescription = "Go To filter",
+                            contentDescription = strings.tr("Go To filter", "गो टू फ़िल्टर"),
                             tint = if (goToActive) SawariAmberBright else TextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = if (goToDestination != null) {
-                                "Go To: ${goToDestination.displayName.substringBefore(",").trim()}"
+                                "${strings.tr("Go To", "गंतव्य")}: ${goToDestination.displayName.substringBefore(",").trim()}"
                             } else {
-                                "Go To"
+                                strings.tr("Go To", "गंतव्य चुनें")
                             },
                             style = MaterialTheme.typography.labelLarge,
                             color = if (goToActive) SawariAmberBright else TextPrimary,
@@ -262,7 +264,7 @@ fun CaptainOrderQueueHeaderBar(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear Go To",
+                                    contentDescription = strings.tr("Clear Go To", "गंतव्य हटाएं"),
                                     tint = SawariCoral,
                                     modifier = Modifier.size(14.dp)
                                 )
@@ -290,12 +292,12 @@ fun CaptainOrderQueueHeaderBar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = "Stay In local radius",
+                            contentDescription = strings.tr("Stay In local radius", "पास के क्षेत्र में रहें"),
                             tint = if (stayInLocalOnly) SawariEmeraldBright else TextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = if (stayInLocalOnly) "Stay In (≤3km)" else "Stay In",
+                            text = if (stayInLocalOnly) strings.tr("Stay In (≤3km)", "नज़दीक (≤3km)") else strings.tr("Stay In", "नज़दीकी क्षेत्र"),
                             style = MaterialTheme.typography.labelLarge,
                             color = if (stayInLocalOnly) SawariEmeraldBright else TextPrimary,
                             fontWeight = FontWeight.Bold,
@@ -504,13 +506,13 @@ private fun IncomingOrderDetailCard(
                     ) {
                         Icon(
                             imageVector = vehicleIconFor(vehicleType),
-                            contentDescription = category.displayName,
+                            contentDescription = category.localizedName(strings.language),
                             tint = TextPrimary,
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
                             text = if (category.isSharing) {
-                                "${category.localizedName(strings.language)} • ${request.seatsCount}S"
+                                "${category.localizedName(strings.language)} • ${request.seatsCount}${strings.tr("S", " सीट")}"
                             } else {
                                 category.localizedName(strings.language)
                             },
@@ -529,7 +531,7 @@ private fun IncomingOrderDetailCard(
                     border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.5f))
                 ) {
                     Text(
-                        text = "Earn ₹${request.effectiveCaptainEarningInr}",
+                        text = strings.tr("Earn ₹${request.effectiveCaptainEarningInr}", "कमाई ₹${request.effectiveCaptainEarningInr}"),
                         style = MaterialTheme.typography.labelMedium,
                         color = SawariEmeraldBright,
                         fontWeight = FontWeight.ExtraBold,
@@ -545,7 +547,7 @@ private fun IncomingOrderDetailCard(
                 Text(
                     text = buildAnnotatedString {
                         withStyle(SpanStyle(color = TextPrimary)) {
-                            append("Extra ")
+                            append(strings.tr("Extra ", "एक्स्ट्रा "))
                         }
                         withStyle(SpanStyle(color = SawariEmeraldBright)) {
                             append("₹${request.extraTipInr}")
@@ -658,16 +660,16 @@ private fun IncomingOrderDetailCard(
                 ) {
                     Text(
                         text = if (request.effectiveCashToPayInr == 0L && request.walletPaidAmount > 0L) {
-                            "Wallet Paid • ₹0 Cash"
+                            strings.tr("Wallet Paid • ₹0 Cash", "वॉलेट से भुगतान • ₹0 नकद")
                         } else {
-                            "Collect ₹${request.effectiveCashToPayInr} Cash"
+                            strings.tr("Collect ₹${request.effectiveCashToPayInr} Cash", "₹${request.effectiveCashToPayInr} नकद लें")
                         },
                         style = MaterialTheme.typography.labelMedium,
                         color = SawariAmberBright,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "${remainingSeconds}s",
+                        text = "${remainingSeconds}${strings.tr("s", "से")}",
                         style = MaterialTheme.typography.labelSmall,
                         color = SawariCoral,
                         fontWeight = FontWeight.Bold
@@ -703,7 +705,7 @@ private fun IncomingOrderDetailCard(
                     )
                     Icon(
                         imageVector = Icons.Rounded.Remove,
-                        contentDescription = "Decline order",
+                        contentDescription = strings.tr("Decline order", "ऑर्डर अस्वीकार करें"),
                         tint = TextPrimary,
                         modifier = Modifier.size(22.dp)
                     )
@@ -723,7 +725,7 @@ private fun IncomingOrderDetailCard(
                         .testTag("accept_ride_button")
                 ) {
                     Text(
-                        text = "Accept",
+                        text = strings.acceptRide,
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -763,13 +765,14 @@ fun GoToDestinationPickerDialog(
     onSelectTarget: (BijnorLocation?) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     val hubs = remember { BijnorGeoFence.GO_TO_HUB_LOCATIONS }
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = CharcoalSurface,
         title = {
             Text(
-                text = "Go To Destination (Bijnor)",
+                text = strings.tr("Go To Destination (Bijnor)", "गंतव्य चुनें (बिजनौर)"),
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
                 fontWeight = FontWeight.ExtraBold
@@ -783,7 +786,10 @@ fun GoToDestinationPickerDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = "Only show orders headed towards your selected Bijnor destination.",
+                    text = strings.tr(
+                        "Only show orders headed towards your selected Bijnor destination.",
+                        "केवल आपके चुने हुए बिजनौर गंतव्य की ओर जाने वाले ऑर्डर दिखाएं।"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -839,13 +845,13 @@ fun GoToDestinationPickerDialog(
                     },
                     border = BorderStroke(1.dp, SawariCoral)
                 ) {
-                    Text("Clear Filter", color = SawariCoral, fontWeight = FontWeight.Bold)
+                    Text(strings.tr("Clear Filter", "फ़िल्टर हटाएं"), color = SawariCoral, fontWeight = FontWeight.Bold)
                 }
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = TextSecondary)
+                Text(strings.close, color = TextSecondary)
             }
         }
     )

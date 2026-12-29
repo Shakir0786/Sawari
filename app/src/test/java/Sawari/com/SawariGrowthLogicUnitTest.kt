@@ -2406,10 +2406,63 @@ class SawariGrowthLogicUnitTest {
             remoteAppOpenAdUnitId = "ca-app-pub-111~222" // App ID instead of Ad Unit ID
         )
         assertFalse(missingIdCfg.canShowHomeBanner)
+        assertFalse(missingIdCfg.canShowWalletBanner)
+        assertFalse(missingIdCfg.canShowHistoryBanner)
         assertFalse(missingIdCfg.canShowRideCompleteInterstitial)
         assertFalse(missingIdCfg.canShowHistoryNativeAd)
         assertFalse(missingIdCfg.canShowStartupAppOpen)
         assertFalse(missingIdCfg.anyPlacementEnabled)
+
+        // Independent Wallet & History Banner toggles fall back cleanly to shared bannerAdUnitId when placement unit ID omitted
+        val walletHistoryCfg = Sawari.com.model.resolveAdMobInterfaceSettings(
+            audience = Sawari.com.model.AdMobAudience.USER,
+            remoteAppId = "ca-app-pub-1111222233334444~1000000001",
+            bannerEnabled = false,
+            remoteBannerAdUnitId = "ca-app-pub-1111222233334444/1000000011",
+            interstitialEnabled = false,
+            remoteInterstitialAdUnitId = null,
+            nativeEnabled = false,
+            remoteNativeAdUnitId = null,
+            appOpenEnabled = false,
+            remoteAppOpenAdUnitId = null,
+            walletBannerEnabled = true,
+            remoteWalletBannerAdUnitId = "",
+            historyBannerEnabled = true,
+            remoteHistoryBannerAdUnitId = "ca-app-pub-1111222233334444/1000000099"
+        )
+        assertFalse(walletHistoryCfg.canShowHomeBanner)
+        assertTrue(walletHistoryCfg.canShowWalletBanner)
+        assertEquals("ca-app-pub-1111222233334444/1000000011", walletHistoryCfg.effectiveWalletBannerAdUnitId)
+        assertTrue(walletHistoryCfg.canShowHistoryBanner)
+        assertEquals("ca-app-pub-1111222233334444/1000000099", walletHistoryCfg.effectiveHistoryBannerAdUnitId)
+        assertTrue(walletHistoryCfg.anyPlacementEnabled)
+
+        // Captain Wallet & History Banner toggles are completely independent of User flags
+        val captainWalletHistoryCfg = Sawari.com.model.resolveAdMobInterfaceSettings(
+            audience = Sawari.com.model.AdMobAudience.CAPTAIN,
+            remoteAppId = "ca-app-pub-1111222233334444~2000000002",
+            bannerEnabled = false,
+            remoteBannerAdUnitId = "ca-app-pub-1111222233334444/2000000022",
+            interstitialEnabled = false,
+            remoteInterstitialAdUnitId = null,
+            nativeEnabled = false,
+            remoteNativeAdUnitId = null,
+            appOpenEnabled = false,
+            remoteAppOpenAdUnitId = null,
+            walletBannerEnabled = false,
+            remoteWalletBannerAdUnitId = "",
+            historyBannerEnabled = true,
+            remoteHistoryBannerAdUnitId = null
+        )
+        val combinedIndependent = Sawari.com.model.AdMobSettings(
+            user = walletHistoryCfg,
+            captain = captainWalletHistoryCfg
+        )
+        assertTrue(combinedIndependent.user.canShowWalletBanner)
+        assertFalse(combinedIndependent.captain.canShowWalletBanner)
+        assertTrue(combinedIndependent.user.canShowHistoryBanner)
+        assertTrue(combinedIndependent.captain.canShowHistoryBanner)
+        assertEquals("ca-app-pub-1111222233334444/2000000022", combinedIndependent.captain.effectiveHistoryBannerAdUnitId)
     }
 
     @Test

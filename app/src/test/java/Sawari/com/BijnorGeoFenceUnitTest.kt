@@ -28,4 +28,43 @@ class BijnorGeoFenceUnitTest {
         val cabFare = BijnorGeoFence.calculateFareInr(VehicleType.MINI_CAB, 10.0)
         assertEquals(200L, cabFare) // 80 + 10*12
     }
+
+    @Test
+    fun formatProminentLocalLabelStripsAdministrativeAndNoiseNames() {
+        val result = BijnorGeoFence.formatProminentLocalLabel(
+            candidates = listOf(
+                "Unnamed Road",
+                "94CP+XW",
+                "Bijnor Tehsil",
+                "District Bijnor",
+                "Shastri Chowk",
+                "Civil Lines",
+                "Uttar Pradesh",
+                "246701",
+                "India"
+            ),
+            lat = 29.3724,
+            lng = 78.1358,
+            isPickup = true
+        )
+        assertEquals("Shastri Chowk, Civil Lines", result)
+        assertFalse(result.contains("Tehsil", ignoreCase = true))
+        assertFalse(result.contains("District", ignoreCase = true))
+        assertFalse(result.contains("Uttar Pradesh", ignoreCase = true))
+        assertFalse(result.contains("246701"))
+    }
+
+    @Test
+    fun formatProminentLocalLabelFallsBackToNearestProminentLandmarkWhenOnlyAdminTokensProvided() {
+        val fallback = BijnorGeoFence.formatProminentLocalLabel(
+            candidates = listOf("Bijnor Tehsil, District Bijnor, Uttar Pradesh, 246701, India"),
+            lat = 29.3726,
+            lng = 78.1356,
+            isPickup = true
+        )
+        assertTrue(fallback.isNotBlank())
+        assertFalse(fallback.contains("Tehsil", ignoreCase = true))
+        assertFalse(fallback.contains("Uttar Pradesh", ignoreCase = true))
+    }
 }
+

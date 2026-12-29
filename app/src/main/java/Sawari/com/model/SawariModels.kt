@@ -173,9 +173,10 @@ data class UserWalletTransaction(
 
 enum class UserMainTab {
     HOME,
-    BOOK_RIDE,
+    ALL_SERVICES,
     WALLET,
-    RIDE_HISTORY
+    RIDE_HISTORY,
+    RIDE_BOOKING
 }
 
 enum class CaptainMainTab {

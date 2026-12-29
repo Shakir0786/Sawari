@@ -43,6 +43,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -61,7 +62,11 @@ import Sawari.com.MainActivity
 import Sawari.com.model.INCOMING_RIDE_ALERT_TIMEOUT_SECONDS
 import Sawari.com.model.VehicleType
 import Sawari.com.ui.components.NoInternetBlockingOverlay
+import Sawari.com.ui.i18n.LocalSawariStrings
 import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.stringsFor
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -195,40 +200,42 @@ class IncomingRideAlertActivity : ComponentActivity() {
             val effectiveStatus = manualStatus ?: observedStatus
 
             SawariTheme(appTheme = alertTheme) {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    IncomingRideAlertContent(
-                        pickupAddress = pickupAddress,
-                        dropAddress = dropAddress,
-                        vehicleType = VehicleType.fromRaw(vehicleTypeRaw),
-                        distanceKm = distanceKm,
-                        totalFareInr = totalFareInr,
-                        captainEarningInr = captainEarningInr,
-                        platformFeeInr = platformFeeInr,
-                        discountInr = discountInr,
-                        promoCode = promoCode,
-                        walletPaidAmount = walletPaid,
-                        cashToPayInr = cashToPay,
-                        passengerName = passengerName,
-                        extraTipInr = extraTipInr,
-                        onAccept = {
-                            if (SawariNetworkMonitor.isOnline(appCtx)) {
-                                handleAcceptAndFinish()
-                            } else {
-                                manualStatus = SawariNetworkMonitor.currentStatus(appCtx)
-                            }
-                        },
-                        onReject = { handleRejectAndFinish() },
-                        onTimeout = { handleRejectAndFinish() }
-                    )
-
-                    if (!effectiveStatus.isOnline) {
-                        NoInternetBlockingOverlay(
-                            status = effectiveStatus,
-                            language = alertLanguage,
-                            onRetryCheck = {
-                                manualStatus = SawariNetworkMonitor.currentStatus(appCtx)
-                            }
+                CompositionLocalProvider(LocalSawariStrings provides stringsFor(alertLanguage)) {
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        IncomingRideAlertContent(
+                            pickupAddress = pickupAddress,
+                            dropAddress = dropAddress,
+                            vehicleType = VehicleType.fromRaw(vehicleTypeRaw),
+                            distanceKm = distanceKm,
+                            totalFareInr = totalFareInr,
+                            captainEarningInr = captainEarningInr,
+                            platformFeeInr = platformFeeInr,
+                            discountInr = discountInr,
+                            promoCode = promoCode,
+                            walletPaidAmount = walletPaid,
+                            cashToPayInr = cashToPay,
+                            passengerName = passengerName,
+                            extraTipInr = extraTipInr,
+                            onAccept = {
+                                if (SawariNetworkMonitor.isOnline(appCtx)) {
+                                    handleAcceptAndFinish()
+                                } else {
+                                    manualStatus = SawariNetworkMonitor.currentStatus(appCtx)
+                                }
+                            },
+                            onReject = { handleRejectAndFinish() },
+                            onTimeout = { handleRejectAndFinish() }
                         )
+
+                        if (!effectiveStatus.isOnline) {
+                            NoInternetBlockingOverlay(
+                                status = effectiveStatus,
+                                language = alertLanguage,
+                                onRetryCheck = {
+                                    manualStatus = SawariNetworkMonitor.currentStatus(appCtx)
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -277,7 +284,7 @@ class IncomingRideAlertActivity : ComponentActivity() {
             putExtra(SawariNotificationHelper.EXTRA_RIDE_ALERT_ACTION, SawariNotificationHelper.ACTION_ACCEPT_RIDE)
             putExtra(SawariNotificationHelper.EXTRA_DISPATCH_ID, dispatchId)
         }
-        startActivity(launchMain)
+        runCatching { startActivity(launchMain) }
         finish()
     }
 
@@ -374,6 +381,7 @@ private fun IncomingRideAlertContent(
     onReject: () -> Unit,
     onTimeout: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     var secondsLeft by remember { mutableIntStateOf(INCOMING_RIDE_ALERT_TIMEOUT_SECONDS) }
 
     LaunchedEffect(Unit) {
@@ -414,20 +422,20 @@ private fun IncomingRideAlertContent(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = "Incoming Ride Alert",
+                            contentDescription = strings.tr("Incoming Ride Alert", "नई राइड अलर्ट"),
                             tint = SawariAmberBright,
                             modifier = Modifier.padding(10.dp).size(26.dp)
                         )
                     }
                     Column {
                         Text(
-                            text = "INCOMING SAWARI RIDE",
+                            text = strings.tr("INCOMING SAWARI RIDE", "नई सवारी राइड आई है"),
                             style = MaterialTheme.typography.titleMedium,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "${vehicleType.displayName} • $passengerName",
+                            text = "${vehicleType.localizedName(strings.language)} • $passengerName",
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary,
                             maxLines = 1,
@@ -442,7 +450,7 @@ private fun IncomingRideAlertContent(
                     border = BorderStroke(2.dp, SawariCoral)
                 ) {
                     Text(
-                        text = "${secondsLeft}s",
+                        text = "${secondsLeft}${strings.tr("s", "से")}",
                         style = MaterialTheme.typography.titleLarge,
                         color = SawariCoral,
                         fontWeight = FontWeight.ExtraBold,
@@ -472,7 +480,7 @@ private fun IncomingRideAlertContent(
                     ) {
                         Column {
                             Text(
-                                text = "YOUR EARNING",
+                                text = strings.tr("YOUR EARNING", "आपकी कमाई"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary,
                                 fontWeight = FontWeight.Bold
@@ -491,7 +499,7 @@ private fun IncomingRideAlertContent(
                                     modifier = Modifier.padding(top = 4.dp)
                                 ) {
                                     Text(
-                                        text = "Extra +₹$extraTipInr Added",
+                                        text = strings.tr("Extra +₹$extraTipInr Added", "एक्स्ट्रा +₹$extraTipInr जुड़ा"),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = SawariEmeraldBright,
                                         fontWeight = FontWeight.ExtraBold,
@@ -535,13 +543,13 @@ private fun IncomingRideAlertContent(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = "Pickup Location",
+                            contentDescription = strings.pickupPoint,
                             tint = SawariEmerald,
                             modifier = Modifier.padding(top = 2.dp).size(22.dp)
                         )
                         Column {
                             Text(
-                                text = "PICKUP",
+                                text = strings.tr("PICKUP", "पिकअप"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariEmeraldBright,
                                 fontWeight = FontWeight.Bold
@@ -564,13 +572,13 @@ private fun IncomingRideAlertContent(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.LocationOn,
-                            contentDescription = "Drop Location",
+                            contentDescription = strings.dropDestination,
                             tint = SawariCoral,
                             modifier = Modifier.padding(top = 2.dp).size(22.dp)
                         )
                         Column {
                             Text(
-                                text = "DROP-OFF",
+                                text = strings.tr("DROP-OFF", "ड्रॉप-ऑफ़"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariCoral,
                                 fontWeight = FontWeight.Bold
@@ -604,7 +612,7 @@ private fun IncomingRideAlertContent(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Your Earning",
+                                    text = strings.yourEarningLabel,
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.SemiBold
@@ -622,7 +630,7 @@ private fun IncomingRideAlertContent(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Platform Fee (Paid by User)",
+                                        text = strings.platformFeeUserPaid,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
@@ -640,12 +648,12 @@ private fun IncomingRideAlertContent(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Promo (${promoCode.ifBlank { "Sawari" }})",
+                                        text = "${strings.promoDiscountLabel} (${promoCode.ifBlank { "Sawari" }})",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
                                     Text(
-                                        text = "-₹$discountInr (Wallet credit)",
+                                        text = strings.tr("-₹$discountInr (Wallet credit)", "-₹$discountInr (वॉलेट क्रेडिट)"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SawariEmeraldBright,
                                         fontWeight = FontWeight.SemiBold
@@ -658,12 +666,12 @@ private fun IncomingRideAlertContent(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Paid via User Wallet",
+                                        text = strings.paidViaWalletLabel,
                                         style = MaterialTheme.typography.bodySmall,
                                         color = TextSecondary
                                     )
                                     Text(
-                                        text = "₹$walletPaidAmount (Online/Wallet)",
+                                        text = strings.tr("₹$walletPaidAmount (Online/Wallet)", "₹$walletPaidAmount (ऑनलाइन/वॉलेट)"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SawariEmeraldBright,
                                         fontWeight = FontWeight.SemiBold
@@ -676,8 +684,11 @@ private fun IncomingRideAlertContent(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = if (cashToPayInr == 0L && walletPaidAmount > 0L) "Total to Collect (Wallet Paid)"
-                                    else "Total to Collect",
+                                    text = if (cashToPayInr == 0L && walletPaidAmount > 0L) {
+                                        "${strings.totalToCollectLabel} (${strings.walletPaidTag})"
+                                    } else {
+                                        strings.totalToCollectLabel
+                                    },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
@@ -691,7 +702,10 @@ private fun IncomingRideAlertContent(
                             }
                             if (platformFeeInr > 0L && cashToPayInr > 0L) {
                                 Text(
-                                    text = "₹$platformFeeInr Platform Fee is collected from the user and adjusted from your wallet—your full earning stays with you.",
+                                    text = strings.tr(
+                                        "₹$platformFeeInr Platform Fee is collected from the user and adjusted from your wallet—your full earning stays with you.",
+                                        "₹$platformFeeInr प्लेटफ़ॉर्म शुल्क यात्री से लेकर आपके वॉलेट से समायोजित होता है — आपकी पूरी कमाई आपके पास रहती है।"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -722,7 +736,7 @@ private fun IncomingRideAlertContent(
                     )
                     Spacer(Modifier.size(10.dp))
                     Text(
-                        text = "ACCEPT RIDE",
+                        text = strings.acceptRide.uppercase(Locale.getDefault()),
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -745,7 +759,7 @@ private fun IncomingRideAlertContent(
                     )
                     Spacer(Modifier.size(8.dp))
                     Text(
-                        text = "REJECT",
+                        text = strings.rejectRide.uppercase(Locale.getDefault()),
                         style = MaterialTheme.typography.titleSmall,
                         color = SawariCoral,
                         fontWeight = FontWeight.Bold

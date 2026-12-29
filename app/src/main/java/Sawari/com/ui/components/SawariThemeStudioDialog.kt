@@ -480,7 +480,7 @@ private fun ThemeStudioOptionCard(
                             border = BorderStroke(0.8.dp, SawariEmerald.copy(alpha = 0.55f))
                         ) {
                             Text(
-                                text = if (isHindi) "ADMIN DEFAULT" else "ADMIN LIVE",
+                                text = if (isHindi) "एडमिन डिफ़ॉल्ट" else "ADMIN LIVE",
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
                                 color = SawariEmeraldBright,

@@ -52,12 +52,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.google.android.gms.ads.nativead.NativeAd
 import Sawari.com.geo.BijnorGeoFence
+import Sawari.com.model.AdMobInterfaceSettings
 import Sawari.com.model.ParcelDeliveryOrder
 import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariRide
 import Sawari.com.model.ServiceBookingStatus
 import Sawari.com.model.VehicleType
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.components.SawariAdMobBannerCard
 import Sawari.com.ui.components.SawariAdMobNativeAdCard
 import Sawari.com.ui.i18n.LocalSawariStrings
 import Sawari.com.ui.i18n.localizedName
@@ -114,6 +116,7 @@ fun UserRideHistoryTabScreen(
     onOpenSupport: (SawariRide) -> Unit,
     onBookNewRide: () -> Unit,
     onBookParcel: () -> Unit = {},
+    adMobSettings: AdMobInterfaceSettings? = null,
     nativeAd: NativeAd? = null,
     nativeAdEnabled: Boolean = false,
     rideReceiptsEnabled: Boolean = true,
@@ -229,8 +232,9 @@ fun UserRideHistoryTabScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
+                            val isHindi = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                             Text(
-                                text = "Rides (${historyRides.size})",
+                                text = if (isHindi) "राइड्स (${historyRides.size})" else "Rides (${historyRides.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (ridesSelected) OnAmberText else TextSecondary,
                                 fontWeight = FontWeight.ExtraBold
@@ -261,8 +265,9 @@ fun UserRideHistoryTabScreen(
                                 modifier = Modifier.size(18.dp)
                             )
                             Spacer(Modifier.width(6.dp))
+                            val isHindiParcels = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                             Text(
-                                text = "Parcels (${userParcels.size})",
+                                text = if (isHindiParcels) "पार्सल (${userParcels.size})" else "Parcels (${userParcels.size})",
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (parcelsSelected) SawariEmeraldBright else TextSecondary,
                                 fontWeight = FontWeight.ExtraBold
@@ -297,8 +302,9 @@ fun UserRideHistoryTabScreen(
                                 tint = SawariEmerald,
                                 modifier = Modifier.size(20.dp)
                             )
+                            val isHindiParcelSummary = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                             Text(
-                                text = "Parcel Delivery History",
+                                text = if (isHindiParcelSummary) "पार्सल डिलीवरी इतिहास" else "Parcel Delivery History",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold
@@ -308,14 +314,15 @@ fun UserRideHistoryTabScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            val isHindiKpi = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                             RideHistoryKpiTile(
-                                label = "Delivered",
+                                label = if (isHindiKpi) "डिलीवर" else "Delivered",
                                 value = "${deliveredParcels.size}",
                                 accent = SawariEmerald,
                                 modifier = Modifier.weight(1f)
                             )
                             RideHistoryKpiTile(
-                                label = "Active",
+                                label = if (isHindiKpi) "सक्रिय" else "Active",
                                 value = "${activeParcels.size}",
                                 accent = SawariBlue,
                                 modifier = Modifier.weight(1f)
@@ -326,6 +333,7 @@ fun UserRideHistoryTabScreen(
             }
 
             item(key = "user_parcel_history_filters") {
+                val isHindiParcelFilter = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
@@ -333,7 +341,7 @@ fun UserRideHistoryTabScreen(
                     FilterChip(
                         selected = selectedParcelFilter == UserParcelHistoryFilter.ALL,
                         onClick = { selectedParcelFilter = UserParcelHistoryFilter.ALL },
-                        label = { Text("All (${userParcels.size})", fontWeight = FontWeight.Bold) },
+                        label = { Text(if (isHindiParcelFilter) "सभी (${userParcels.size})" else "All (${userParcels.size})", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = SawariAmberSurface,
                             selectedLabelColor = SawariAmberBright
@@ -343,7 +351,7 @@ fun UserRideHistoryTabScreen(
                     FilterChip(
                         selected = selectedParcelFilter == UserParcelHistoryFilter.DELIVERED,
                         onClick = { selectedParcelFilter = UserParcelHistoryFilter.DELIVERED },
-                        label = { Text("Delivered (${deliveredParcels.size})", fontWeight = FontWeight.Bold) },
+                        label = { Text(if (isHindiParcelFilter) "डिलीवर (${deliveredParcels.size})" else "Delivered (${deliveredParcels.size})", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = SawariEmeraldSurface,
                             selectedLabelColor = SawariEmeraldBright
@@ -353,7 +361,7 @@ fun UserRideHistoryTabScreen(
                     FilterChip(
                         selected = selectedParcelFilter == UserParcelHistoryFilter.ACTIVE,
                         onClick = { selectedParcelFilter = UserParcelHistoryFilter.ACTIVE },
-                        label = { Text("Active (${activeParcels.size})", fontWeight = FontWeight.Bold) },
+                        label = { Text(if (isHindiParcelFilter) "सक्रिय (${activeParcels.size})" else "Active (${activeParcels.size})", fontWeight = FontWeight.Bold) },
                         colors = FilterChipDefaults.filterChipColors(
                             selectedContainerColor = SawariBlueSurface,
                             selectedLabelColor = SawariBlue
@@ -365,6 +373,7 @@ fun UserRideHistoryTabScreen(
 
             if (visibleParcels.isEmpty()) {
                 item(key = "user_parcel_history_empty") {
+                    val isHindiParcelEmpty = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                     Surface(
                         shape = RoundedCornerShape(18.dp),
                         color = CharcoalSurface,
@@ -387,13 +396,17 @@ fun UserRideHistoryTabScreen(
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = "No parcel deliveries yet",
+                                text = if (isHindiParcelEmpty) "अभी कोई पार्सल डिलीवरी नहीं" else "No parcel deliveries yet",
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Send documents, medicines, food or packages across Bijnor and track every delivery here.",
+                                text = if (isHindiParcelEmpty) {
+                                    "बिजनौर में दस्तावेज़, दवाइयाँ, खाना या पैकेज भेजें और यहाँ हर डिलीवरी ट्रैक करें।"
+                                } else {
+                                    "Send documents, medicines, food or packages across Bijnor and track every delivery here."
+                                },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -408,7 +421,10 @@ fun UserRideHistoryTabScreen(
                                     .height(48.dp)
                                     .testTag("user_parcel_history_book_button")
                             ) {
-                                Text("Book Parcel Delivery", fontWeight = FontWeight.ExtraBold)
+                                Text(
+                                    if (isHindiParcelEmpty) "पार्सल डिलीवरी बुक करें" else "Book Parcel Delivery",
+                                    fontWeight = FontWeight.ExtraBold
+                                )
                             }
                         }
                     }
@@ -524,9 +540,14 @@ fun UserRideHistoryTabScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
+                                val isHindiParcelItem = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Receiver: ${parcel.receiverName.ifBlank { "Receiver" }} (${parcel.receiverPhone})",
+                                        text = if (isHindiParcelItem) {
+                                            "प्राप्तकर्ता: ${parcel.receiverName.ifBlank { "प्राप्तकर्ता" }} (${parcel.receiverPhone})"
+                                        } else {
+                                            "Receiver: ${parcel.receiverName.ifBlank { "Receiver" }} (${parcel.receiverPhone})"
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.SemiBold,
@@ -535,7 +556,8 @@ fun UserRideHistoryTabScreen(
                                     )
                                     if (parcel.captainName.isNotBlank()) {
                                         Text(
-                                            text = "Captain: ${parcel.captainName}${if (parcel.captainVehicle.isNotBlank()) " • ${parcel.captainVehicle}" else ""}",
+                                            text = (if (isHindiParcelItem) "कैप्टन: " else "Captain: ") +
+                                                "${parcel.captainName}${if (parcel.captainVehicle.isNotBlank()) " • ${parcel.captainVehicle}" else ""}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SawariEmeraldBright
                                         )
@@ -590,14 +612,15 @@ fun UserRideHistoryTabScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
+                        val isHindiHistoryKpi = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                         RideHistoryKpiTile(
-                            label = "Completed",
+                            label = if (isHindiHistoryKpi) "पूरी सवारी" else "Completed",
                             value = "${completedRides.size}",
                             accent = SawariEmeraldBright,
                             modifier = Modifier.weight(1f)
                         )
                         RideHistoryKpiTile(
-                            label = "Promo Saved",
+                            label = if (isHindiHistoryKpi) "प्रोमो बचत" else "Promo Saved",
                             value = "₹$totalSavedInr",
                             accent = SawariBlue,
                             modifier = Modifier.weight(1f)
@@ -607,8 +630,21 @@ fun UserRideHistoryTabScreen(
             }
         }
 
+        // Firebase-Gated Ride History Banner Ad below Past Rides card and above All/Completed/Cancelled tabs
+        if (adMobSettings?.canShowHistoryBanner == true) {
+            item(key = "user_history_admob_banner") {
+                SawariAdMobBannerCard(
+                    settings = adMobSettings,
+                    isEnabled = true,
+                    adUnitIdOverride = adMobSettings.effectiveHistoryBannerAdUnitId,
+                    testTagPrefix = "user_history_admob_banner"
+                )
+            }
+        }
+
         // Filter Chips Row
         item(key = "ride_history_filters") {
+            val isHindiFilter = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -616,7 +652,7 @@ fun UserRideHistoryTabScreen(
                 FilterChip(
                     selected = selectedFilter == RideHistoryFilter.ALL,
                     onClick = { selectedFilter = RideHistoryFilter.ALL },
-                    label = { Text("All (${historyRides.size})", fontWeight = FontWeight.Bold) },
+                    label = { Text(if (isHindiFilter) "सभी (${historyRides.size})" else "All (${historyRides.size})", fontWeight = FontWeight.Bold) },
                     colors = FilterChipDefaults.filterChipColors(
                         selectedContainerColor = SawariAmberSurface,
                         selectedLabelColor = SawariAmberBright
@@ -827,6 +863,7 @@ fun UserRideHistoryTabScreen(
                         }
 
                         // Payment Breakdown Strip (for completed rides)
+                        val isHindiItem = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                         if (!isCancelled) {
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
@@ -835,33 +872,33 @@ fun UserRideHistoryTabScreen(
                             ) {
                                 if (ride.walletPaidAmount > 0L) {
                                     HistoryChipBadge(
-                                        text = "Wallet ₹${ride.walletPaidAmount}",
+                                        text = if (isHindiItem) "वॉलेट ₹${ride.walletPaidAmount}" else "Wallet ₹${ride.walletPaidAmount}",
                                         color = SawariEmerald
                                     )
                                 }
                                 if (ride.discountInr > 0L) {
                                     HistoryChipBadge(
-                                        text = "Promo -₹${ride.discountInr}",
+                                        text = if (isHindiItem) "प्रोमो -₹${ride.discountInr}" else "Promo -₹${ride.discountInr}",
                                         color = SawariAmberDark
                                     )
                                 }
                                 if (ride.tipInr > 0L) {
                                     HistoryChipBadge(
-                                        text = "Tip ₹${ride.tipInr}",
+                                        text = if (isHindiItem) "टिप ₹${ride.tipInr}" else "Tip ₹${ride.tipInr}",
                                         color = SawariBlue
                                     )
                                 }
                                 val cashPaid = ride.effectiveCashToPayInr
                                 if (cashPaid > 0L) {
                                     HistoryChipBadge(
-                                        text = "Cash ₹$cashPaid",
+                                        text = if (isHindiItem) "नकद ₹$cashPaid" else "Cash ₹$cashPaid",
                                         color = TextSecondary
                                     )
                                 }
                             }
                         } else if (ride.cancellationReason.isNotBlank()) {
                             Text(
-                                text = "Reason: ${ride.cancellationReason}",
+                                text = (if (isHindiItem) "कारण: " else "Reason: ") + ride.cancellationReason,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariCoral
                             )
@@ -877,7 +914,11 @@ fun UserRideHistoryTabScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Captain: ${ride.captainName.ifBlank { "Unassigned" }}",
+                                    text = if (isHindiItem) {
+                                        "कैप्टन: ${ride.captainName.ifBlank { "असाइन नहीं" }}"
+                                    } else {
+                                        "Captain: ${ride.captainName.ifBlank { "Unassigned" }}"
+                                    },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.SemiBold,
@@ -942,7 +983,7 @@ fun UserRideHistoryTabScreen(
                                         )
                                         Spacer(Modifier.width(4.dp))
                                         Text(
-                                            text = "Receipt",
+                                            text = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "रसीद" else "Receipt",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = SawariBlue,
                                             fontWeight = FontWeight.Bold

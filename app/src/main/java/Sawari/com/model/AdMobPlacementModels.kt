@@ -25,6 +25,10 @@ data class AdMobInterfaceSettings(
     val appId: String = SAWARI_ADMOB_APP_ID,
     val bannerEnabled: Boolean = false,
     val bannerAdUnitId: String = "",
+    val walletBannerEnabled: Boolean = false,
+    val walletBannerAdUnitId: String = "",
+    val historyBannerEnabled: Boolean = false,
+    val historyBannerAdUnitId: String = "",
     val interstitialEnabled: Boolean = false,
     val interstitialAdUnitId: String = "",
     val nativeEnabled: Boolean = false,
@@ -39,6 +43,12 @@ data class AdMobInterfaceSettings(
     val effectiveBannerAdUnitId: String
         get() = bannerAdUnitId.trim().takeIf { isValidAdMobUnitId(it) }.orEmpty()
 
+    val effectiveWalletBannerAdUnitId: String
+        get() = walletBannerAdUnitId.trim().takeIf { isValidAdMobUnitId(it) } ?: effectiveBannerAdUnitId
+
+    val effectiveHistoryBannerAdUnitId: String
+        get() = historyBannerAdUnitId.trim().takeIf { isValidAdMobUnitId(it) } ?: effectiveBannerAdUnitId
+
     val effectiveInterstitialAdUnitId: String
         get() = interstitialAdUnitId.trim().takeIf { isValidAdMobUnitId(it) }.orEmpty()
 
@@ -51,6 +61,14 @@ data class AdMobInterfaceSettings(
     /** Home screen Banner ad is visible & loaded ONLY when its flag is true and unit ID is valid. */
     val canShowHomeBanner: Boolean
         get() = bannerEnabled && effectiveBannerAdUnitId.isNotBlank()
+
+    /** Wallet screen Banner ad is visible & loaded ONLY when its flag is true and unit ID is valid. */
+    val canShowWalletBanner: Boolean
+        get() = walletBannerEnabled && effectiveWalletBannerAdUnitId.isNotBlank()
+
+    /** Ride History screen Banner ad is visible & loaded ONLY when its flag is true and unit ID is valid. */
+    val canShowHistoryBanner: Boolean
+        get() = historyBannerEnabled && effectiveHistoryBannerAdUnitId.isNotBlank()
 
     /** Ride completion Interstitial ad is loaded & shown ONLY when its flag is true and unit ID is valid. */
     val canShowRideCompleteInterstitial: Boolean
@@ -66,6 +84,8 @@ data class AdMobInterfaceSettings(
 
     val anyPlacementEnabled: Boolean
         get() = canShowHomeBanner ||
+            canShowWalletBanner ||
+            canShowHistoryBanner ||
             canShowRideCompleteInterstitial ||
             canShowHistoryNativeAd ||
             canShowStartupAppOpen
@@ -110,6 +130,10 @@ fun resolveAdMobInterfaceSettings(
     appOpenEnabled: Boolean?,
     remoteAppOpenAdUnitId: String?,
     fallbackAppOpenAdUnitId: String? = null,
+    walletBannerEnabled: Boolean? = null,
+    remoteWalletBannerAdUnitId: String? = null,
+    historyBannerEnabled: Boolean? = null,
+    remoteHistoryBannerAdUnitId: String? = null,
     updatedAt: Long = 0L
 ): AdMobInterfaceSettings {
     fun pickAppId(primary: String?, secondary: String?): String {
@@ -128,11 +152,16 @@ fun resolveAdMobInterfaceSettings(
         return ""
     }
 
+    val resolvedBannerUnit = pickUnitId(remoteBannerAdUnitId, fallbackBannerAdUnitId)
     return AdMobInterfaceSettings(
         audience = audience,
         appId = pickAppId(remoteAppId, fallbackAppId),
         bannerEnabled = bannerEnabled == true,
-        bannerAdUnitId = pickUnitId(remoteBannerAdUnitId, fallbackBannerAdUnitId),
+        bannerAdUnitId = resolvedBannerUnit,
+        walletBannerEnabled = walletBannerEnabled == true,
+        walletBannerAdUnitId = pickUnitId(remoteWalletBannerAdUnitId, resolvedBannerUnit),
+        historyBannerEnabled = historyBannerEnabled == true,
+        historyBannerAdUnitId = pickUnitId(remoteHistoryBannerAdUnitId, resolvedBannerUnit),
         interstitialEnabled = interstitialEnabled == true,
         interstitialAdUnitId = pickUnitId(remoteInterstitialAdUnitId, fallbackInterstitialAdUnitId),
         nativeEnabled = nativeEnabled == true,
@@ -142,3 +171,4 @@ fun resolveAdMobInterfaceSettings(
         updatedAt = updatedAt
     )
 }
+

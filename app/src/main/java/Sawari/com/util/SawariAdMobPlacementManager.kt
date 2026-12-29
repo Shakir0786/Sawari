@@ -23,6 +23,7 @@ import Sawari.com.model.AdMobInterfaceSettings
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.io.File
 import java.util.concurrent.Executors
 
 /**
@@ -85,6 +86,7 @@ object SawariAdMobSdkInitializer {
 
         initExecutor.execute {
             runCatching {
+                purgeStaleWebViewVariationsSeed(appContext)
                 MobileAds.initialize(appContext.applicationContext) {
                     val callbacks: List<() -> Unit>
                     synchronized(lock) {
@@ -111,6 +113,21 @@ object SawariAdMobSdkInitializer {
                 Log.w(TAG, "MobileAds init failed: $msg")
                 mainHandler.post {
                     errorCallbacks.forEach { cb -> runCatching { cb(msg) } }
+                }
+            }
+        }
+    }
+
+    private fun purgeStaleWebViewVariationsSeed(appContext: Context) {
+        runCatching {
+            val dataDirPath = appContext.applicationContext.applicationInfo.dataDir
+            if (dataDirPath.isNullOrBlank()) return@runCatching
+            val webViewDir = File(dataDirPath, "app_webview")
+            if (!webViewDir.isDirectory) return@runCatching
+            listOf("variations_seed", "variations_seed_new", "variations_stamp").forEach { name ->
+                val f = File(webViewDir, name)
+                if (f.exists() && f.isFile) {
+                    f.delete()
                 }
             }
         }

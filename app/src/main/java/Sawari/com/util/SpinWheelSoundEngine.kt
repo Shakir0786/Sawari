@@ -25,7 +25,7 @@ import kotlin.math.tanh
  * Pre-generates 44.1 kHz 16-bit clean WAV files into app cache and loads every effect
  * into Android's native [SoundPool] upon initialization so playback is immediate, clear,
  * polyphonic (rapid spin chimes never clip or drop), and guaranteed ready before the user taps Spin:
- *  - Sparkling crystal/golden bell ticks during spin
+ *  - Crisp mechanical prize-wheel flapper click during spin (warm wood-peg pop, zero bell rattle)
  *  - Warm, shimmering prize bell chord ("Ting-Ting-Tiiiing!") on win
  *  - Celebratory ascending golden bell arpeggio upon reward wallet credit
  *  - Soft, friendly two-note chime on "Better luck next time"
@@ -114,7 +114,7 @@ class SpinWheelSoundEngine(context: Context) {
             loadExecutor.execute {
                 if (isReleased) return@execute
                 try {
-                    val tick = generateCrystalBellTickPcm()
+                    val tick = generatePrizeWheelFlapperTickPcm()
                     val winBell = generateGoldenWinningBellPcm()
                     val claimBell = generateRewardClaimChimePcm()
                     val betterLuck = generateSoftBetterLuckPcm()
@@ -125,8 +125,9 @@ class SpinWheelSoundEngine(context: Context) {
                     betterLuckPcm = betterLuck
 
                     runCatching { File(appContext.cacheDir, "sawari_spin_sfx_v2").deleteRecursively() }
-                    val sfxDir = File(appContext.cacheDir, "sawari_spin_sfx_v3").apply { mkdirs() }
-                    val tickFile = writeWavFile(File(sfxDir, "spin_bell_tick.wav"), tick)
+                    runCatching { File(appContext.cacheDir, "sawari_spin_sfx_v3").deleteRecursively() }
+                    val sfxDir = File(appContext.cacheDir, "sawari_spin_sfx_v4").apply { mkdirs() }
+                    val tickFile = writeWavFile(File(sfxDir, "spin_wheel_flapper_tick.wav"), tick)
                     val winBellFile = writeWavFile(File(sfxDir, "golden_winning_bell.wav"), winBell)
                     val claimFile = writeWavFile(File(sfxDir, "reward_claim_chime.wav"), claimBell)
                     val betterLuckFile = writeWavFile(File(sfxDir, "soft_better_luck.wav"), betterLuck)
@@ -145,21 +146,21 @@ class SpinWheelSoundEngine(context: Context) {
     }
 
     /**
-     * Plays a loud, crisp wheel-peg click as the pointer snaps across each segment divider.
-     * Supports rapid polyphonic ticks during fast spin without audio queue lag.
+     * Plays a crisp, tactile wheel-peg flapper click as the pointer snaps across each segment divider.
+     * Clean short decay avoids harsh overlapping ringing during high-speed rotation.
      */
     fun playSpinTick(rate: Float = 1.0f) {
         if (isMuted || isReleased) return
         val now = System.currentTimeMillis()
-        if (now - lastTickPlayedAtMs < 48L) return
+        if (now - lastTickPlayedAtMs < 44L) return
         lastTickPlayedAtMs = now
 
         val pool = soundPool
         val sid = tickSoundId
         if (pool != null && sid != 0 && loadedSoundIds.contains(sid)) {
-            pool.play(sid, 0.92f, 0.92f, 2, 0, rate.coerceIn(0.88f, 1.30f))
+            pool.play(sid, 0.88f, 0.88f, 2, 0, rate.coerceIn(0.86f, 1.22f))
         } else {
-            playFallbackPcmAsync(tickPcm ?: generateCrystalBellTickPcm())
+            playFallbackPcmAsync(tickPcm ?: generatePrizeWheelFlapperTickPcm())
         }
     }
 
@@ -296,26 +297,30 @@ class SpinWheelSoundEngine(context: Context) {
     }
 
     /**
-     * Clean, sparkling crystal bell tick (110 ms) with subtle dual-oscillator shimmer
-     * and gentle wooden mallet touch — zero harsh clipping or speaker rattle.
+     * Crisp, authentic prize-wheel flapper & wood-peg tick (55 ms):
+     * combines a warm downward-swept peg thump, clean marimba-wood body (F5), and short snap
+     * transient so fast spins sound crisp and pleasant with zero harsh metallic ringing.
      */
-    private fun generateCrystalBellTickPcm(): ShortArray {
-        val durationSec = 0.110
+    private fun generatePrizeWheelFlapperTickPcm(): ShortArray {
+        val durationSec = 0.055
         val count = (sampleRate * durationSec).toInt()
         val raw = DoubleArray(count)
-        val f = 1046.50 // C6 sparkling bell fundamental
+        val bodyFreq = 698.46 // Warm F5 marimba/wood-peg resonance
+        val snapDecay = 210.0
         for (i in 0 until count) {
             val t = i.toDouble() / sampleRate.toDouble()
-            val attack = 1.0 - exp(-t * 1400.0)
-            val fund = 0.58 * (0.55 * sin(2.0 * PI * f * t) + 0.45 * sin(2.0 * PI * (f + 1.5) * t)) * exp(-t * 28.0)
-            val octave = 0.30 * sin(2.0 * PI * (f * 2.0) * t) * exp(-t * 42.0)
-            val fifthSpark = 0.16 * sin(2.0 * PI * (f * 3.0) * t) * exp(-t * 68.0)
-            val glint = 0.06 * sin(2.0 * PI * (f * 4.0) * t) * exp(-t * 110.0)
-            val malletTap = 0.14 * sin(2.0 * PI * 520.0 * t) * exp(-t * 180.0)
-            val fadeOut = smoothTailFade(t, durationSec, fadeSec = 0.012)
-            raw[i] = (fund + octave + fifthSpark + glint + malletTap) * attack * fadeOut
+            val attack = 1.0 - exp(-t * 2200.0)
+            // Exact integrated phase for clean pitch-drop flapper thump (420 Hz -> 165 Hz)
+            val thumpPhase = 2.0 * PI * (165.0 * t + (255.0 / snapDecay) * (1.0 - exp(-snapDecay * t)))
+            val flapperThump = 0.62 * sin(thumpPhase) * exp(-t * 92.0)
+            // Warm wooden peg tap
+            val woodBody = 0.42 * sin(2.0 * PI * bodyFreq * t) * exp(-t * 88.0)
+            // Short crisp plastic/leather tip click
+            val tipSnap = 0.20 * sin(2.0 * PI * (bodyFreq * 2.0) * t) * exp(-t * 195.0)
+            val fadeOut = smoothTailFade(t, durationSec, fadeSec = 0.010)
+            raw[i] = softLimit((flapperThump + woodBody + tipSnap) * attack) * fadeOut
         }
-        return normalizeToPcm(raw, peakFraction = 0.86)
+        return normalizeToPcm(raw, peakFraction = 0.88)
     }
 
     /**

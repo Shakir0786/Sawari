@@ -115,6 +115,10 @@ import Sawari.com.util.SawariPaymentQrGenerator
 import Sawari.com.ui.components.BijnorDistrictMapView
 import Sawari.com.ui.components.OtpInputField
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -156,6 +160,7 @@ fun CaptainDemandAndGoalCard(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
+    val strings = LocalSawariStrings.current
     var showEditGoalDialog by remember { mutableStateOf(false) }
 
     val startOfTodayMillis = remember {
@@ -190,7 +195,7 @@ fun CaptainDemandAndGoalCard(
             containerColor = CharcoalSurface,
             title = {
                 Text(
-                    text = "Set Daily Earnings Goal",
+                    text = strings.tr("Set Daily Earnings Goal", "दैनिक कमाई लक्ष्य सेट करें"),
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -198,14 +203,17 @@ fun CaptainDemandAndGoalCard(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(
-                        text = "Choose how much you want to earn today. Sawari tracks your progress automatically.",
+                        text = strings.tr(
+                            "Choose how much you want to earn today. Sawari tracks your progress automatically.",
+                            "चुनें कि आप आज कितना कमाना चाहते हैं। सवारी आपकी प्रगति अपने आप ट्रैक करता है।"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
                     OutlinedTextField(
                         value = goalInput,
                         onValueChange = { goalInput = it.filter { ch -> ch.isDigit() }.take(5) },
-                        label = { Text("Daily Target (₹)") },
+                        label = { Text(strings.tr("Daily Target (₹)", "दैनिक लक्ष्य (₹)")) },
                         singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                         modifier = Modifier
@@ -238,12 +246,12 @@ fun CaptainDemandAndGoalCard(
                     colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
                     modifier = Modifier.testTag("captain_save_goal_button")
                 ) {
-                    Text("Save Goal", fontWeight = FontWeight.ExtraBold)
+                    Text(strings.tr("Save Goal", "लक्ष्य सहेजें"), fontWeight = FontWeight.ExtraBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showEditGoalDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(strings.cancel, color = TextSecondary)
                 }
             }
         )
@@ -274,12 +282,12 @@ fun CaptainDemandAndGoalCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.TrendingUp,
-                        contentDescription = "Daily Earnings Goal",
+                        contentDescription = strings.tr("Daily Earnings Goal", "दैनिक कमाई लक्ष्य"),
                         tint = if (goalProgress.isGoalReached) SawariEmerald else SawariAmberDark,
                         modifier = Modifier.size(20.dp)
                     )
                     Text(
-                        text = "Today's Earnings Goal",
+                        text = strings.tr("Today's Earnings Goal", "आज की कमाई का लक्ष्य"),
                         style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
@@ -289,9 +297,9 @@ fun CaptainDemandAndGoalCard(
                     onClick = { showEditGoalDialog = true },
                     modifier = Modifier.testTag("captain_edit_goal_button")
                 ) {
-                    Icon(Icons.Rounded.Edit, contentDescription = "Edit Goal", tint = SawariBlue, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Edit, contentDescription = strings.tr("Edit Goal", "लक्ष्य बदलें"), tint = SawariBlue, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(4.dp))
-                    Text("Edit Goal", color = SawariBlue, fontWeight = FontWeight.Bold)
+                    Text(strings.tr("Edit Goal", "लक्ष्य बदलें"), color = SawariBlue, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -311,9 +319,9 @@ fun CaptainDemandAndGoalCard(
                 Spacer(Modifier.width(8.dp))
                 Text(
                     text = if (goalProgress.isGoalReached) {
-                        "Goal Reached! (${goalProgress.todayCompletedRides} rides)"
+                        strings.tr("Goal Reached! (${goalProgress.todayCompletedRides} rides)", "लक्ष्य पूरा! (${goalProgress.todayCompletedRides} सवारी)")
                     } else {
-                        "₹${goalProgress.remainingInr} left • ${goalProgress.todayCompletedRides} rides"
+                        strings.tr("₹${goalProgress.remainingInr} left • ${goalProgress.todayCompletedRides} rides", "₹${goalProgress.remainingInr} बाकी • ${goalProgress.todayCompletedRides} सवारी")
                     },
                     style = MaterialTheme.typography.labelMedium,
                     color = if (goalProgress.isGoalReached) SawariEmeraldBright else TextSecondary,
@@ -344,12 +352,12 @@ fun CaptainDemandAndGoalCard(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.LocalFireDepartment,
-                    contentDescription = "High Demand Areas",
+                    contentDescription = strings.tr("High Demand Areas", "अधिक माँग वाले क्षेत्र"),
                     tint = SawariCoral,
                     modifier = Modifier.size(20.dp)
                 )
                 Text(
-                    text = "High-Demand Hotspots (Live)",
+                    text = strings.tr("High-Demand Hotspots (Live)", "हाई-डिमांड हॉटस्पॉट (लाइव)"),
                     style = MaterialTheme.typography.titleSmall,
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold
@@ -397,11 +405,17 @@ fun CaptainDemandAndGoalCard(
                                         modifier = Modifier.weight(1f, fill = false)
                                     )
                                     Surface(shape = CircleShape, color = badgeColor.copy(alpha = 0.16f)) {
+                                        val localizedBadge = when (spot.demandBadge.uppercase(Locale.ROOT)) {
+                                            "SURGE" -> strings.tr("SURGE", "सर्ज")
+                                            "HIGH" -> strings.tr("HIGH", "अधिक माँग")
+                                            "BUSY" -> strings.tr("BUSY", "व्यस्त")
+                                            else -> strings.tr(spot.demandBadge, "सामान्य")
+                                        }
                                         Text(
                                             text = if (spot.liveOpenRequestsNearby > 0) {
-                                                "${spot.demandBadge} • ${spot.liveOpenRequestsNearby} Live"
+                                                "$localizedBadge • ${spot.liveOpenRequestsNearby} ${strings.tr("Live", "लाइव")}"
                                             } else {
-                                                spot.demandBadge
+                                                localizedBadge
                                             },
                                             style = MaterialTheme.typography.labelSmall,
                                             color = badgeColor,
@@ -411,7 +425,7 @@ fun CaptainDemandAndGoalCard(
                                     }
                                 }
                                 Text(
-                                    text = "${spot.config.areaNote.ifBlank { "High rider demand" }} • ${spot.config.peakHoursHint}",
+                                    text = "${spot.config.areaNote.ifBlank { strings.tr("High rider demand", "यात्रियों की अधिक माँग") }} • ${spot.config.peakHoursHint}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -436,7 +450,7 @@ fun CaptainDemandAndGoalCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Navigation,
-                                    contentDescription = "Navigate to ${spot.config.name}",
+                                    contentDescription = strings.tr("Navigate to ${spot.config.name}", "${spot.config.name} पर नेविगेट करें"),
                                     tint = SawariBlue,
                                     modifier = Modifier.size(20.dp)
                                 )
@@ -463,17 +477,18 @@ fun CaptainServiceOrdersBanner(
     onOpenServiceOrders: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalSawariStrings.current
     val activeLabels = buildList {
-        if (scheduledEnabled) add("Scheduled")
-        if (parcelEnabled) add("Parcel")
-        if (rentalEnabled) add("Rental")
+        if (scheduledEnabled) add(strings.tr("Scheduled", "शेड्यूल्ड"))
+        if (parcelEnabled) add(strings.tr("Parcel", "पार्सल"))
+        if (rentalEnabled) add(strings.tr("Rental", "रेंटल"))
     }
     if (activeLabels.isEmpty()) return
 
     val activeCountLabels = buildList {
-        if (scheduledEnabled) add("$openScheduledCount Scheduled")
-        if (parcelEnabled) add("$openParcelCount Parcel")
-        if (rentalEnabled) add("$openRentalCount Rental")
+        if (scheduledEnabled) add(strings.tr("$openScheduledCount Scheduled", "$openScheduledCount शेड्यूल्ड"))
+        if (parcelEnabled) add(strings.tr("$openParcelCount Parcel", "$openParcelCount पार्सल"))
+        if (rentalEnabled) add(strings.tr("$openRentalCount Rental", "$openRentalCount रेंटल"))
     }
     val totalOpen = (if (scheduledEnabled) openScheduledCount else 0) +
         (if (parcelEnabled) openParcelCount else 0) +
@@ -507,7 +522,7 @@ fun CaptainServiceOrdersBanner(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.LocalShipping,
-                    contentDescription = "Extra Earning Orders",
+                    contentDescription = strings.tr("Extra Earning Orders", "अतिरिक्त कमाई ऑर्डर"),
                     tint = if (totalOpen > 0) SawariEmerald else SawariBlue,
                     modifier = Modifier.size(21.dp)
                 )
@@ -528,7 +543,10 @@ fun CaptainServiceOrdersBanner(
                     text = if (totalOpen > 0) {
                         activeCountLabels.joinToString(" • ")
                     } else {
-                        "View & accept ${activeLabels.joinToString(", ").lowercase()} orders"
+                        strings.tr(
+                            "View & accept ${activeLabels.joinToString(", ").lowercase()} orders",
+                            "${activeLabels.joinToString(", ")} ऑर्डर देखें और स्वीकार करें"
+                        )
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = if (totalOpen > 0) SawariEmeraldBright else TextSecondary,
@@ -542,7 +560,7 @@ fun CaptainServiceOrdersBanner(
             ) {
                 Icon(
                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = "Open Extra Orders",
+                    contentDescription = strings.tr("Open Extra Orders", "अतिरिक्त ऑर्डर खोलें"),
                     tint = Color.White,
                     modifier = Modifier
                         .padding(7.dp)
@@ -593,12 +611,18 @@ fun CaptainServiceOrdersScreen(
     onCompleteRentalWithPayment: (bookingId: String, isOnlineQr: Boolean) -> Unit = { id, _ -> onCompleteRental(id) },
     onBack: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     val lockedNonRideKind = activeOrderLock?.kind?.takeIf { it != CaptainActiveOrderKind.REGULAR_RIDE }
     val isStrictLockedToActiveOrder = activeOrderLock != null && lockedNonRideKind != null
 
     BackHandler {
         if (lockedNonRideKind != null) {
-            onShowLockedMessage("Please complete your active ${lockedNonRideKind.label} first.")
+            onShowLockedMessage(
+                strings.tr(
+                    "Please complete your active ${lockedNonRideKind.label} first.",
+                    "कृपया पहले अपना सक्रिय ${lockedNonRideKind.localizedLabel(strings.language)} पूरा करें।"
+                )
+            )
         } else {
             onBack()
         }
@@ -673,9 +697,15 @@ fun CaptainServiceOrdersScreen(
             parcelTakePictureLauncher.launch(targetUri)
         } else {
             if (activeParcelCameraSlot == "drop") {
-                dropPhotoError = "Camera permission is required to capture parcel Drop photo."
+                dropPhotoError = strings.tr(
+                    "Camera permission is required to capture parcel Drop photo.",
+                    "पार्सल ड्रॉप फ़ोटो लेने के लिए कैमरा अनुमति आवश्यक है।"
+                )
             } else {
-                parcelOtpError = "Camera permission is required to capture parcel Pickup photo."
+                parcelOtpError = strings.tr(
+                    "Camera permission is required to capture parcel Pickup photo.",
+                    "पार्सल पिकअप फ़ोटो लेने के लिए कैमरा अनुमति आवश्यक है।"
+                )
             }
         }
     }
@@ -692,8 +722,8 @@ fun CaptainServiceOrdersScreen(
 
     val canAcceptAnotherOrder = activeOrderLock == null && batteryState.canReceiveNewOrders
     val blockedAcceptLabel = when {
-        activeOrderLock != null -> "Complete Active Order First"
-        batteryState.isLowBatteryBlocked -> "Low Battery (<$MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%)"
+        activeOrderLock != null -> strings.tr("Complete Active Order First", "पहले सक्रिय ऑर्डर पूरा करें")
+        batteryState.isLowBatteryBlocked -> strings.tr("Low Battery (<$MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%)", "कम बैटरी (<$MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%)")
         else -> ""
     }
     val orderedScheduled = remember(scheduledRides, captainUid, isStrictLockedToActiveOrder, activeOrderLock?.orderId) {
@@ -809,12 +839,12 @@ fun CaptainServiceOrdersScreen(
                             .size(48.dp)
                             .testTag("captain_service_orders_back")
                     ) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
                     }
                 } else {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Order In Progress",
+                        contentDescription = strings.tr("Order In Progress", "ऑर्डर प्रगति पर है"),
                         tint = SawariAmberDark,
                         modifier = Modifier
                             .padding(end = 10.dp)
@@ -824,9 +854,9 @@ fun CaptainServiceOrdersScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = if (lockedNonRideKind != null) {
-                            "Active ${lockedNonRideKind.label}"
+                            strings.tr("Active ${lockedNonRideKind.label}", "सक्रिय ${lockedNonRideKind.localizedLabel(strings.language)}")
                         } else {
-                            "Extra Earning Orders"
+                            strings.tr("Extra Earning Orders", "अतिरिक्त कमाई ऑर्डर")
                         },
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
@@ -834,14 +864,21 @@ fun CaptainServiceOrdersScreen(
                     )
                     Text(
                         text = if (isStrictLockedToActiveOrder) {
-                            "Complete this order first • Other features & ride search locked"
+                            strings.tr(
+                                "Complete this order first • Other features & ride search locked",
+                                "पहले यह ऑर्डर पूरा करें • अन्य सेवाएँ व राइड खोज लॉक हैं"
+                            )
                         } else {
                             val enabledNames = buildList {
-                                if (featureConfig.scheduledRidesEnabled) add("Scheduled Rides")
-                                if (featureConfig.parcelDeliveryEnabled) add("Local Parcels")
-                                if (featureConfig.rentalsOutstationEnabled) add("Rentals")
+                                if (featureConfig.scheduledRidesEnabled) add(strings.tr("Scheduled Rides", "शेड्यूल्ड राइड"))
+                                if (featureConfig.parcelDeliveryEnabled) add(strings.tr("Local Parcels", "लोकल पार्सल"))
+                                if (featureConfig.rentalsOutstationEnabled) add(strings.tr("Rentals", "रेंटल"))
                             }
-                            if (enabledNames.isNotEmpty()) "Accept ${enabledNames.joinToString(", ")}" else "Extra services paused"
+                            if (enabledNames.isNotEmpty()) {
+                                strings.tr("Accept ${enabledNames.joinToString(", ")}", "${enabledNames.joinToString(", ")} स्वीकार करें")
+                            } else {
+                                strings.tr("Extra services paused", "अतिरिक्त सेवाएँ रुकी हैं")
+                            }
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isStrictLockedToActiveOrder) SawariAmberDark else TextSecondary
@@ -862,13 +899,13 @@ fun CaptainServiceOrdersScreen(
             ) {
                 val tabItems = buildList {
                     if (featureConfig.scheduledRidesEnabled) {
-                        add(Triple(0, "Scheduled (${scheduledRides.size})", Triple(Icons.Rounded.Schedule, SawariAmberDark, SawariAmberSurface)))
+                        add(Triple(0, "${strings.tr("Scheduled", "शेड्यूल्ड")} (${scheduledRides.size})", Triple(Icons.Rounded.Schedule, SawariAmberDark, SawariAmberSurface)))
                     }
                     if (featureConfig.parcelDeliveryEnabled) {
-                        add(Triple(1, "Parcels (${parcels.size})", Triple(Icons.Rounded.LocalShipping, SawariEmeraldBright, SawariEmeraldSurface)))
+                        add(Triple(1, "${strings.tr("Parcels", "पार्सल")} (${parcels.size})", Triple(Icons.Rounded.LocalShipping, SawariEmeraldBright, SawariEmeraldSurface)))
                     }
                     if (featureConfig.rentalsOutstationEnabled) {
-                        add(Triple(2, "Rentals (${rentals.size})", Triple(Icons.Rounded.Commute, SawariBlue, SawariBlueSurface)))
+                        add(Triple(2, "${strings.tr("Rentals", "रेंटल")} (${rentals.size})", Triple(Icons.Rounded.Commute, SawariBlue, SawariBlueSurface)))
                     }
                 }
                 val tabTagByIndex = mapOf(
@@ -935,19 +972,22 @@ fun CaptainServiceOrdersScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Active Order Lock",
+                        contentDescription = strings.tr("Active Order Lock", "सक्रिय ऑर्डर लॉक"),
                         tint = SawariAmberDark,
                         modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "${activeOrderLock.summaryTitle} in progress",
+                            text = strings.tr("${activeOrderLock.summaryTitle} in progress", "${activeOrderLock.kind.localizedLabel(strings.language)} प्रगति पर है"),
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Please complete this ${activeOrderLock.kind.label} first. New orders stay locked until completion.",
+                            text = strings.tr(
+                                "Please complete this ${activeOrderLock.kind.label} first. New orders stay locked until completion.",
+                                "कृपया पहले यह ${activeOrderLock.kind.localizedLabel(strings.language)} पूरा करें। पूरा होने तक नए ऑर्डर लॉक रहेंगे।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -975,19 +1015,25 @@ fun CaptainServiceOrdersScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.BatteryAlert,
-                        contentDescription = "Low Battery Warning",
+                        contentDescription = strings.tr("Low Battery Warning", "कम बैटरी चेतावनी"),
                         tint = SawariCoral,
                         modifier = Modifier.size(20.dp)
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Low Battery (${batteryState.levelPercent}%) — New Orders Paused",
+                            text = strings.tr(
+                                "Low Battery (${batteryState.levelPercent}%) — New Orders Paused",
+                                "कम बैटरी (${batteryState.levelPercent}%) — नए ऑर्डर रुके हैं"
+                            ),
                             style = MaterialTheme.typography.labelLarge,
                             color = SawariCoral,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Charge to $MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%+ or plug in a charger to accept new bookings. Active orders can still be completed.",
+                            text = strings.tr(
+                                "Charge to $MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%+ or plug in a charger to accept new bookings. Active orders can still be completed.",
+                                "नई बुकिंग लेने के लिए कम से कम $MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%+ चार्ज करें या चार्जर लगाएँ। सक्रिय ऑर्डर पूरे किए जा सकते हैं।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -1041,9 +1087,9 @@ fun CaptainServiceOrdersScreen(
                         )
                         Text(
                             text = if (activeMineParcel != null && activeMineParcel.hasExactPickupPin() && activeMineParcel.hasExactDropPin()) {
-                                "Exact Pickup & Drop Map Pins"
+                                strings.tr("Exact Pickup & Drop Map Pins", "सटीक पिकअप और ड्रॉप मैप पिन")
                             } else {
-                                "Pickup → Drop Route"
+                                strings.tr("Pickup → Drop Route", "पिकअप → ड्रॉप रूट")
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextPrimary,
@@ -1065,7 +1111,7 @@ fun CaptainServiceOrdersScreen(
                 0 -> {
                     if (!featureConfig.scheduledRidesEnabled || orderedScheduled.isEmpty()) {
                         item(key = "empty_sched") {
-                            EmptyServiceOrdersCard("No open Scheduled Rides right now.")
+                            EmptyServiceOrdersCard(strings.tr("No open Scheduled Rides right now.", "अभी कोई खुली शेड्यूल्ड सवारी उपलब्ध नहीं है।"))
                         }
                     } else {
                         items(orderedScheduled, key = { it.id }) { booking ->
@@ -1082,7 +1128,7 @@ fun CaptainServiceOrdersScreen(
                                 ) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                         Text(
-                                            text = if (booking.scheduledForMillis > 0L) dateFmt.format(Date(booking.scheduledForMillis)) else "Scheduled",
+                                            text = if (booking.scheduledForMillis > 0L) dateFmt.format(Date(booking.scheduledForMillis)) else strings.tr("Scheduled", "शेड्यूल्ड"),
                                             style = MaterialTheme.typography.titleSmall,
                                             color = SawariAmberDark,
                                             fontWeight = FontWeight.ExtraBold
@@ -1094,11 +1140,11 @@ fun CaptainServiceOrdersScreen(
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                     }
-                                    Text("${BookingCategory.fromRaw(booking.bookingCategory, booking.vehicleType).displayName} • ${booking.passengerName}", style = MaterialTheme.typography.labelLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                    Text("Pickup: ${booking.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                    Text("Drop: ${booking.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
+                                    Text("${BookingCategory.fromRaw(booking.bookingCategory, booking.vehicleType).localizedName(strings.language)} • ${booking.passengerName}", style = MaterialTheme.typography.labelLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
+                                    Text("${strings.tr("Pickup", "पिकअप")}: ${booking.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("${strings.tr("Drop", "ड्रॉप")}: ${booking.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                                     if (booking.notes.isNotBlank()) {
-                                        Text("Note: ${booking.notes}", style = MaterialTheme.typography.labelSmall, color = SawariBlue)
+                                        Text("${strings.tr("Note", "नोट")}: ${booking.notes}", style = MaterialTheme.typography.labelSmall, color = SawariBlue)
                                     }
 
                                     if (isMine) {
@@ -1118,9 +1164,9 @@ fun CaptainServiceOrdersScreen(
                                                     .height(48.dp)
                                                     .testTag("scheduled_nav_pickup_${booking.id}")
                                             ) {
-                                                Icon(Icons.Rounded.Navigation, contentDescription = "Navigate to Pickup", tint = SawariBlue, modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Rounded.Navigation, contentDescription = strings.tr("Navigate to Pickup", "पिकअप पर नेविगेट करें"), tint = SawariBlue, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Pickup Map", color = SawariBlue, fontWeight = FontWeight.Bold)
+                                                Text(strings.tr("Pickup Map", "पिकअप मैप"), color = SawariBlue, fontWeight = FontWeight.Bold)
                                             }
                                             OutlinedButton(
                                                 onClick = {
@@ -1137,9 +1183,9 @@ fun CaptainServiceOrdersScreen(
                                                     .height(48.dp)
                                                     .testTag("scheduled_nav_drop_${booking.id}")
                                             ) {
-                                                Icon(Icons.Rounded.Navigation, contentDescription = "Navigate to Drop", tint = SawariCoral, modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Rounded.Navigation, contentDescription = strings.tr("Navigate to Drop", "ड्रॉप पर नेविगेट करें"), tint = SawariCoral, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Drop Map", color = SawariCoral, fontWeight = FontWeight.Bold)
+                                                Text(strings.tr("Drop Map", "ड्रॉप मैप"), color = SawariCoral, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                     }
@@ -1155,9 +1201,9 @@ fun CaptainServiceOrdersScreen(
                                                 },
                                                 modifier = Modifier.height(48.dp)
                                             ) {
-                                                Icon(Icons.Rounded.Call, contentDescription = "Call Passenger", tint = SawariEmerald, modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Rounded.Call, contentDescription = strings.tr("Call Passenger", "यात्री को कॉल करें"), tint = SawariEmerald, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Call", color = SawariEmerald, fontWeight = FontWeight.Bold)
+                                                Text(strings.tr("Call", "कॉल"), color = SawariEmerald, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                         Button(
@@ -1180,9 +1226,9 @@ fun CaptainServiceOrdersScreen(
                                         ) {
                                             Text(
                                                 text = when {
-                                                    isMine -> "Collect Payment & Complete (₹${booking.estimatedFareInr})"
+                                                    isMine -> strings.tr("Collect Payment & Complete (₹${booking.estimatedFareInr})", "भुगतान लें व पूरा करें (₹${booking.estimatedFareInr})")
                                                     !canAcceptAnotherOrder -> blockedAcceptLabel
-                                                    else -> "Accept Scheduled Ride"
+                                                    else -> strings.tr("Accept Scheduled Ride", "शेड्यूल्ड राइड स्वीकार करें")
                                                 },
                                                 fontWeight = FontWeight.ExtraBold,
                                                 maxLines = 1,
@@ -1199,7 +1245,7 @@ fun CaptainServiceOrdersScreen(
                 1 -> {
                     if (!featureConfig.parcelDeliveryEnabled || orderedParcels.isEmpty()) {
                         item(key = "empty_parcels") {
-                            EmptyServiceOrdersCard("No open Parcel Delivery orders right now.")
+                            EmptyServiceOrdersCard(strings.tr("No open Parcel Delivery orders right now.", "अभी कोई खुला पार्सल डिलीवरी ऑर्डर नहीं है।"))
                         }
                     } else {
                         items(orderedParcels, key = { it.id }) { parcel ->
@@ -1215,7 +1261,7 @@ fun CaptainServiceOrdersScreen(
                                     verticalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                                        Text("${parcel.itemCategory} • ${parcel.effectiveVehicleDisplayName} • ${parcel.effectiveWeightLabel}", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
+                                        Text("${parcel.itemCategory} • ${VehicleType.fromRaw(parcel.vehicleType).localizedName(strings.language)} • ${parcel.effectiveWeightLabel}", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                                         Text("₹${parcel.fareInr}", style = MaterialTheme.typography.titleMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
                                     }
                                     if (parcel.hasExactPickupPin() && parcel.hasExactDropPin()) {
@@ -1235,7 +1281,7 @@ fun CaptainServiceOrdersScreen(
                                                     modifier = Modifier.size(13.dp)
                                                 )
                                                 Text(
-                                                    text = "Exact Map Pin",
+                                                    text = strings.tr("Exact Map Pin", "सटीक मैप पिन"),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = SawariEmeraldBright,
                                                     fontWeight = FontWeight.ExtraBold
@@ -1243,19 +1289,19 @@ fun CaptainServiceOrdersScreen(
                                             }
                                         }
                                     }
-                                    Text("Pickup: ${parcel.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
-                                    Text("Drop: ${parcel.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                    Text("${strings.tr("Pickup", "पिकअप")}: ${parcel.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("${strings.tr("Drop", "ड्रॉप")}: ${parcel.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
                                     if (parcel.dimensionsLabel.isNotBlank()) {
                                         Text(
-                                            text = "Size: ${parcel.dimensionsLabel} • ${String.format(Locale.US, "%.1f", parcel.distanceKm)} km",
+                                            text = "${strings.tr("Size", "आकार")}: ${parcel.dimensionsLabel} • ${String.format(Locale.US, "%.1f", parcel.distanceKm)} ${strings.tr("km", "किमी")}",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = SawariAmberDark,
                                             fontWeight = FontWeight.Bold
                                         )
                                     }
-                                    Text("Sender: ${parcel.senderName} • Receiver: ${parcel.receiverName}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                    Text("${strings.tr("Sender", "भेजने वाला")}: ${parcel.senderName} • ${strings.tr("Receiver", "प्राप्तकर्ता")}: ${parcel.receiverName}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                     if (parcel.instructions.isNotBlank()) {
-                                        Text("Note: ${parcel.instructions}", style = MaterialTheme.typography.labelSmall, color = SawariBlue)
+                                        Text("${strings.tr("Note", "नोट")}: ${parcel.instructions}", style = MaterialTheme.typography.labelSmall, color = SawariBlue)
                                     }
                                     Surface(
                                         shape = RoundedCornerShape(10.dp),
@@ -1272,9 +1318,12 @@ fun CaptainServiceOrdersScreen(
                                         ) {
                                             Text(
                                                 text = if (parcel.isPaidOnline) {
-                                                    "✓ Paid Online (${parcel.paymentMethodDisplayLabel}) • Cash Mat Lein"
+                                                    strings.tr(
+                                                        "✓ Paid Online (${parcel.paymentMethodDisplayLabel}) • Do NOT collect cash",
+                                                        "✓ ऑनलाइन भुगतान हो चुका (${parcel.paymentMethodDisplayLabel}) • नकद न लें"
+                                                    )
                                                 } else {
-                                                    "Bill (Cash or Razorpay Online)"
+                                                    strings.tr("Bill (Cash or Razorpay Online)", "बिल (नकद या रेज़रपे ऑनलाइन)")
                                                 },
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = if (parcel.isPaidOnline) SawariEmeraldBright else TextSecondary,
@@ -1320,13 +1369,13 @@ fun CaptainServiceOrdersScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Navigation,
-                                                    contentDescription = if (isPickedUp) "Navigate to Drop" else "Navigate to Pickup",
+                                                    contentDescription = if (isPickedUp) strings.tr("Navigate to Drop", "ड्रॉप पर नेविगेट करें") else strings.tr("Navigate to Pickup", "पिकअप पर नेविगेट करें"),
                                                     tint = if (isPickedUp) SawariCoral else SawariBlue,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Spacer(Modifier.width(4.dp))
                                                 Text(
-                                                    text = if (isPickedUp) "Navigate to Drop (Map)" else "Navigate to Pickup (Map)",
+                                                    text = if (isPickedUp) strings.tr("Navigate to Drop (Map)", "ड्रॉप पर जाएँ (मैप)") else strings.tr("Navigate to Pickup (Map)", "पिकअप पर जाएँ (मैप)"),
                                                     color = if (isPickedUp) SawariCoral else SawariBlue,
                                                     fontWeight = FontWeight.ExtraBold,
                                                     maxLines = 1,
@@ -1359,13 +1408,13 @@ fun CaptainServiceOrdersScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.LocationOn,
-                                                    contentDescription = if (isPickedUp) "Pickup Map" else "Drop Map",
+                                                    contentDescription = if (isPickedUp) strings.tr("Pickup Map", "पिकअप मैप") else strings.tr("Drop Map", "ड्रॉप मैप"),
                                                     tint = TextSecondary,
                                                     modifier = Modifier.size(16.dp)
                                                 )
                                                 Spacer(Modifier.width(3.dp))
                                                 Text(
-                                                    text = if (isPickedUp) "Pickup" else "Drop",
+                                                    text = if (isPickedUp) strings.tr("Pickup", "पिकअप") else strings.tr("Drop", "ड्रॉप"),
                                                     color = TextSecondary,
                                                     fontWeight = FontWeight.Bold
                                                 )
@@ -1390,9 +1439,9 @@ fun CaptainServiceOrdersScreen(
                                                     },
                                                     modifier = Modifier.height(48.dp)
                                                 ) {
-                                                    Icon(Icons.Rounded.Call, contentDescription = "Call", tint = SawariEmerald, modifier = Modifier.size(16.dp))
+                                                    Icon(Icons.Rounded.Call, contentDescription = strings.tr("Call", "कॉल"), tint = SawariEmerald, modifier = Modifier.size(16.dp))
                                                     Spacer(Modifier.width(4.dp))
-                                                    Text(if (parcel.status == ServiceBookingStatus.PICKED_UP.wireValue) "Receiver" else "Sender", color = SawariEmerald, fontWeight = FontWeight.Bold)
+                                                    Text(if (parcel.status == ServiceBookingStatus.PICKED_UP.wireValue) strings.tr("Receiver", "प्राप्तकर्ता") else strings.tr("Sender", "भेजने वाला"), color = SawariEmerald, fontWeight = FontWeight.Bold)
                                                 }
                                             }
                                         }
@@ -1426,9 +1475,9 @@ fun CaptainServiceOrdersScreen(
                                             Text(
                                                 text = when {
                                                     !isMine && !canAcceptAnotherOrder -> blockedAcceptLabel
-                                                    !isMine -> "Accept Parcel (₹${parcel.fareInr})"
-                                                    parcel.status == ServiceBookingStatus.ACCEPTED.wireValue -> "Pickup Photo & OTP"
-                                                    else -> "Drop Photo • Deliver (₹${parcel.fareInr})"
+                                                    !isMine -> strings.tr("Accept Parcel (₹${parcel.fareInr})", "पार्सल लें (₹${parcel.fareInr})")
+                                                    parcel.status == ServiceBookingStatus.ACCEPTED.wireValue -> strings.tr("Pickup Photo & OTP", "पिकअप फ़ोटो व OTP")
+                                                    else -> strings.tr("Drop Photo • Deliver (₹${parcel.fareInr})", "ड्रॉप फ़ोटो • डिलीवर (₹${parcel.fareInr})")
                                                 },
                                                 fontWeight = FontWeight.ExtraBold
                                             )
@@ -1448,13 +1497,13 @@ fun CaptainServiceOrdersScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Parcel Delivery History (${parcelHistory.size})",
+                                    text = strings.tr("Parcel Delivery History (${parcelHistory.size})", "पार्सल डिलीवरी इतिहास (${parcelHistory.size})"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "Delivered: ${parcelHistory.count { it.status == ServiceBookingStatus.DELIVERED.wireValue || it.status == ServiceBookingStatus.COMPLETED.wireValue }}",
+                                    text = "${strings.tr("Delivered", "डिलीवर")}: ${parcelHistory.count { it.status == ServiceBookingStatus.DELIVERED.wireValue || it.status == ServiceBookingStatus.COMPLETED.wireValue }}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = SawariEmeraldBright,
                                     fontWeight = FontWeight.Bold
@@ -1494,7 +1543,7 @@ fun CaptainServiceOrdersScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "${histParcel.itemCategory} • ${histParcel.effectiveVehicleDisplayName} • ${histParcel.effectiveWeightLabel}",
+                                            text = "${histParcel.itemCategory} • ${VehicleType.fromRaw(histParcel.vehicleType).localizedName(strings.language)} • ${histParcel.effectiveWeightLabel}",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.Bold,
@@ -1502,7 +1551,7 @@ fun CaptainServiceOrdersScreen(
                                         )
                                         Surface(shape = CircleShape, color = statusColor.copy(alpha = 0.16f)) {
                                             Text(
-                                                text = if (isCancelled) "CANCELLED" else "+₹$netEarning • DELIVERED",
+                                                text = if (isCancelled) strings.tr("CANCELLED", "रद्द") else "+₹$netEarning • ${strings.tr("DELIVERED", "डिलीवर")}",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = statusColor,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -1517,15 +1566,21 @@ fun CaptainServiceOrdersScreen(
                                             color = TextSecondary
                                         )
                                     }
-                                    Text("Pickup: ${histParcel.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("Drop: ${histParcel.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${strings.tr("Pickup", "पिकअप")}: ${histParcel.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${strings.tr("Drop", "ड्रॉप")}: ${histParcel.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (!isCancelled) {
                                         val paymentSummary = if (histParcel.isPaidOnline) {
                                             val cut = histParcel.sawariCommissionInr.coerceAtLeast(0L)
                                             val credit = histParcel.captainOnlineCreditInr.takeIf { it > 0L } ?: netEarning
-                                            "${histParcel.paymentMethodDisplayLabel}: ₹${histParcel.fareInr} • Sawari Cut: ₹$cut • Wallet Credit: +₹$credit"
+                                            strings.tr(
+                                                "${histParcel.paymentMethodDisplayLabel}: ₹${histParcel.fareInr} • Sawari Cut: ₹$cut • Wallet Credit: +₹$credit",
+                                                "${histParcel.paymentMethodDisplayLabel}: ₹${histParcel.fareInr} • सवारी कटौती: ₹$cut • वॉलेट क्रेडिट: +₹$credit"
+                                            )
                                         } else {
-                                            "Cash Collected: ₹${histParcel.fareInr} • Wallet Debit: -₹$baseFare • Net Earning: ₹$netEarning"
+                                            strings.tr(
+                                                "Cash Collected: ₹${histParcel.fareInr} • Wallet Debit: -₹$baseFare • Net Earning: ₹$netEarning",
+                                                "नकद प्राप्त: ₹${histParcel.fareInr} • वॉलेट कटौती: -₹$baseFare • शुद्ध कमाई: ₹$netEarning"
+                                            )
                                         }
                                         Text(
                                             text = paymentSummary,
@@ -1535,7 +1590,7 @@ fun CaptainServiceOrdersScreen(
                                         )
                                     }
                                     Text(
-                                        text = "Sender: ${histParcel.senderName} • Receiver: ${histParcel.receiverName}",
+                                        text = "${strings.tr("Sender", "भेजने वाला")}: ${histParcel.senderName} • ${strings.tr("Receiver", "प्राप्तकर्ता")}: ${histParcel.receiverName}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary
                                     )
@@ -1548,7 +1603,7 @@ fun CaptainServiceOrdersScreen(
                 else -> {
                     if (!featureConfig.rentalsOutstationEnabled || orderedRentals.isEmpty()) {
                         item(key = "empty_rentals") {
-                            EmptyServiceOrdersCard("No open Rental or Outstation bookings right now.")
+                            EmptyServiceOrdersCard(strings.tr("No open Rental or Outstation bookings right now.", "अभी कोई खुली रेंटल या आउटस्टेशन बुकिंग नहीं है।"))
                         }
                     } else {
                         items(orderedRentals, key = { it.id }) { booking ->
@@ -1567,13 +1622,13 @@ fun CaptainServiceOrdersScreen(
                                         Text(booking.packageTitle, style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.ExtraBold, modifier = Modifier.weight(1f))
                                         Text("₹${booking.fareInr}", style = MaterialTheme.typography.titleMedium, color = SawariEmerald, fontWeight = FontWeight.ExtraBold)
                                     }
-                                    Text("${VehicleType.fromRaw(booking.vehicleType).displayName} • ${booking.passengerName}", style = MaterialTheme.typography.labelLarge, color = SawariBlue, fontWeight = FontWeight.Bold)
-                                    Text("Pickup: ${booking.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text("${VehicleType.fromRaw(booking.vehicleType).localizedName(strings.language)} • ${booking.passengerName}", style = MaterialTheme.typography.labelLarge, color = SawariBlue, fontWeight = FontWeight.Bold)
+                                    Text("${strings.tr("Pickup", "पिकअप")}: ${booking.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                     if (booking.dropAddress.isNotBlank()) {
-                                        Text("Drop: ${booking.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
+                                        Text("${strings.tr("Drop", "ड्रॉप")}: ${booking.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold)
                                     }
                                     if (booking.notes.isNotBlank()) {
-                                        Text("Note: ${booking.notes}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                        Text("${strings.tr("Note", "नोट")}: ${booking.notes}", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                     }
 
                                     if (isMine && booking.pickupAddress.isNotBlank()) {
@@ -1592,9 +1647,9 @@ fun CaptainServiceOrdersScreen(
                                                 .height(48.dp)
                                                 .testTag("rental_nav_pickup_${booking.id}")
                                         ) {
-                                            Icon(Icons.Rounded.Navigation, contentDescription = "Navigate to Pickup", tint = SawariBlue, modifier = Modifier.size(16.dp))
+                                            Icon(Icons.Rounded.Navigation, contentDescription = strings.tr("Navigate to Pickup", "पिकअप पर नेविगेट करें"), tint = SawariBlue, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Navigate to Pickup (Map)", color = SawariBlue, fontWeight = FontWeight.Bold)
+                                            Text(strings.tr("Navigate to Pickup (Map)", "पिकअप पर जाएँ (मैप)"), color = SawariBlue, fontWeight = FontWeight.Bold)
                                         }
                                     }
 
@@ -1609,9 +1664,9 @@ fun CaptainServiceOrdersScreen(
                                                 },
                                                 modifier = Modifier.height(48.dp)
                                             ) {
-                                                Icon(Icons.Rounded.Call, contentDescription = "Call Passenger", tint = SawariEmerald, modifier = Modifier.size(16.dp))
+                                                Icon(Icons.Rounded.Call, contentDescription = strings.tr("Call Passenger", "यात्री को कॉल करें"), tint = SawariEmerald, modifier = Modifier.size(16.dp))
                                                 Spacer(Modifier.width(4.dp))
-                                                Text("Call", color = SawariEmerald, fontWeight = FontWeight.Bold)
+                                                Text(strings.tr("Call", "कॉल"), color = SawariEmerald, fontWeight = FontWeight.Bold)
                                             }
                                         }
                                         Button(
@@ -1634,9 +1689,9 @@ fun CaptainServiceOrdersScreen(
                                         ) {
                                             Text(
                                                 text = when {
-                                                    isMine -> "Collect Payment & Complete (₹${booking.fareInr})"
+                                                    isMine -> strings.tr("Collect Payment & Complete (₹${booking.fareInr})", "भुगतान लें व पूरा करें (₹${booking.fareInr})")
                                                     !canAcceptAnotherOrder -> blockedAcceptLabel
-                                                    else -> "Accept Booking (₹${booking.fareInr})"
+                                                    else -> strings.tr("Accept Booking (₹${booking.fareInr})", "बुकिंग स्वीकार करें (₹${booking.fareInr})")
                                                 },
                                                 fontWeight = FontWeight.ExtraBold,
                                                 maxLines = 1,
@@ -1691,7 +1746,11 @@ fun CaptainServiceOrdersScreen(
             containerColor = CharcoalSurface,
             title = {
                 Text(
-                    text = if (confirmParcel.isPaidOnline) "Drop Photo & Online Credit" else "Drop Photo • Razorpay / Cash Delivery",
+                    text = if (confirmParcel.isPaidOnline) {
+                        strings.tr("Drop Photo & Online Credit", "ड्रॉप फ़ोटो और ऑनलाइन क्रेडिट")
+                    } else {
+                        strings.tr("Drop Photo • Razorpay / Cash Delivery", "ड्रॉप फ़ोटो • रेज़रपे / नकद डिलीवरी")
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = SawariEmeraldBright,
                     fontWeight = FontWeight.ExtraBold
@@ -1703,7 +1762,7 @@ fun CaptainServiceOrdersScreen(
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Text(
-                        text = "${confirmParcel.itemCategory} • ${confirmParcel.effectiveVehicleDisplayName} • ${String.format(Locale.US, "%.1f", confirmParcel.distanceKm)} km",
+                        text = "${confirmParcel.itemCategory} • ${VehicleType.fromRaw(confirmParcel.vehicleType).localizedName(strings.language)} • ${String.format(Locale.US, "%.1f", confirmParcel.distanceKm)} ${strings.tr("km", "किमी")}",
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold
@@ -1723,7 +1782,11 @@ fun CaptainServiceOrdersScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = if (confirmParcel.isPaidOnline) "Paid Online (${confirmParcel.paymentMethodDisplayLabel})" else "Total Parcel Bill",
+                                text = if (confirmParcel.isPaidOnline) {
+                                    strings.tr("Paid Online (${confirmParcel.paymentMethodDisplayLabel})", "ऑनलाइन भुगतान पूर्ण (${confirmParcel.paymentMethodDisplayLabel})")
+                                } else {
+                                    strings.tr("Total Parcel Bill", "कुल पार्सल बिल")
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -1759,7 +1822,7 @@ fun CaptainServiceOrdersScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "1. Parcel Drop Photo (Mandatory)",
+                                    text = strings.tr("1. Parcel Drop Photo (Mandatory)", "1. पार्सल ड्रॉप फ़ोटो (अनिवार्य)"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (dropParcelPhotoBase64.isNotBlank()) SawariEmeraldBright else SawariAmberDark,
                                     fontWeight = FontWeight.ExtraBold
@@ -1767,7 +1830,7 @@ fun CaptainServiceOrdersScreen(
                                 if (dropParcelPhotoBase64.isNotBlank()) {
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Drop Photo Captured",
+                                        contentDescription = strings.tr("Drop Photo Captured", "ड्रॉप फ़ोटो ली गई"),
                                         tint = SawariEmeraldBright,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -1776,7 +1839,7 @@ fun CaptainServiceOrdersScreen(
                             if (dropPreviewBmp != null) {
                                 Image(
                                     bitmap = dropPreviewBmp.asImageBitmap(),
-                                    contentDescription = "Captured Parcel Drop Photo",
+                                    contentDescription = strings.tr("Captured Parcel Drop Photo", "पार्सल ड्रॉप फ़ोटो"),
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -1785,7 +1848,10 @@ fun CaptainServiceOrdersScreen(
                                 )
                             } else {
                                 Text(
-                                    text = "Delivery complete karne se pehle parcel ki live Drop photo kheenchein (Cash ya Online dono ke liye zaroori).",
+                                    text = strings.tr(
+                                        "Capture a live Drop photo of the parcel before completing delivery (required for both Cash and Online orders).",
+                                        "डिलीवरी पूरी करने से पहले पार्सल की लाइव ड्रॉप फ़ोटो खींचें (नकद और ऑनलाइन दोनों के लिए ज़रूरी)।"
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )
@@ -1801,13 +1867,17 @@ fun CaptainServiceOrdersScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CameraAlt,
-                                    contentDescription = "Take Drop Photo",
+                                    contentDescription = strings.tr("Take Drop Photo", "ड्रॉप फ़ोटो लें"),
                                     tint = if (dropParcelPhotoBase64.isNotBlank()) SawariEmeraldBright else SawariAmber,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (dropParcelPhotoBase64.isNotBlank()) "Retake Drop Photo" else "Take Parcel Drop Photo",
+                                    text = if (dropParcelPhotoBase64.isNotBlank()) {
+                                        strings.tr("Retake Drop Photo", "ड्रॉप फ़ोटो दोबारा लें")
+                                    } else {
+                                        strings.tr("Take Parcel Drop Photo", "पार्सल ड्रॉप फ़ोटो लें")
+                                    },
                                     color = if (dropParcelPhotoBase64.isNotBlank()) SawariEmeraldBright else SawariAmber,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -1827,13 +1897,19 @@ fun CaptainServiceOrdersScreen(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = "Customer ne Online Payment kar diya hai — Cash mat lein!",
+                                    text = strings.tr(
+                                        "Customer already paid Online — Do NOT collect Cash!",
+                                        "ग्राहक ने ऑनलाइन भुगतान कर दिया है — नकद न लें!"
+                                    ),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = SawariEmeraldBright,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "Drop photo submit hote hi aapke Captain Wallet mein +₹${onlinePreview.captainOnlineCreditInr} credit hoga (Sawari cut: ₹${onlinePreview.sawariDeductionInr}).",
+                                    text = strings.tr(
+                                        "As soon as Drop photo is submitted, +₹${onlinePreview.captainOnlineCreditInr} will be credited to your Captain Wallet (Sawari cut: ₹${onlinePreview.sawariDeductionInr}).",
+                                        "ड्रॉप फ़ोटो सबमिट होते ही आपके कैप्टन वॉलेट में +₹${onlinePreview.captainOnlineCreditInr} जुड़ जाएँगे (सवारी कटौती: ₹${onlinePreview.sawariDeductionInr})।"
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextPrimary
                                 )
@@ -1872,7 +1948,7 @@ fun CaptainServiceOrdersScreen(
                         Button(
                             onClick = {
                                 if (dropParcelPhotoBase64.isBlank()) {
-                                    dropPhotoError = "Parcel Drop photo lena zaroori hai."
+                                    dropPhotoError = strings.tr("Parcel Drop photo is required.", "पार्सल ड्रॉप फ़ोटो लेना ज़रूरी है।")
                                     return@Button
                                 }
                                 val idToDeliver = confirmParcel.id
@@ -1891,7 +1967,10 @@ fun CaptainServiceOrdersScreen(
                                 .testTag("confirm_parcel_online_prepaid_deliver_button")
                         ) {
                             Text(
-                                text = "Complete & Credit +₹${onlinePreview.captainOnlineCreditInr}",
+                                text = strings.tr(
+                                    "Complete & Credit +₹${onlinePreview.captainOnlineCreditInr}",
+                                    "पूरा करें व +₹${onlinePreview.captainOnlineCreditInr} पाएँ"
+                                ),
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -1899,7 +1978,7 @@ fun CaptainServiceOrdersScreen(
                         Button(
                             onClick = {
                                 if (dropParcelPhotoBase64.isBlank()) {
-                                    dropPhotoError = "Parcel Drop photo lena zaroori hai."
+                                    dropPhotoError = strings.tr("Parcel Drop photo is required.", "पार्सल ड्रॉप फ़ोटो लेना ज़रूरी है।")
                                     return@Button
                                 }
                                 val idToDeliver = confirmParcel.id
@@ -1918,7 +1997,10 @@ fun CaptainServiceOrdersScreen(
                                 .testTag("confirm_parcel_cash_deliver_button")
                         ) {
                             Text(
-                                text = "Collect ₹${confirmParcel.fareInr} Cash & Deliver",
+                                text = strings.tr(
+                                    "Collect ₹${confirmParcel.fareInr} Cash & Deliver",
+                                    "₹${confirmParcel.fareInr} नकद लें व डिलीवर करें"
+                                ),
                                 fontWeight = FontWeight.ExtraBold
                             )
                         }
@@ -1934,7 +2016,7 @@ fun CaptainServiceOrdersScreen(
                     },
                     modifier = Modifier.testTag("cancel_parcel_cash_deliver_button")
                 ) {
-                    Text("Close", color = TextSecondary)
+                    Text(strings.close, color = TextSecondary)
                 }
             }
         )
@@ -1943,8 +2025,8 @@ fun CaptainServiceOrdersScreen(
     val confirmScheduled = paymentConfirmScheduled
     if (confirmScheduled != null) {
         ServiceOrderPaymentDialog(
-            title = "Scheduled Ride Payment",
-            subtitle = "${BookingCategory.fromRaw(confirmScheduled.bookingCategory, confirmScheduled.vehicleType).displayName} • ${confirmScheduled.passengerName}",
+            title = strings.tr("Scheduled Ride Payment", "शेड्यूल्ड राइड भुगतान"),
+            subtitle = "${BookingCategory.fromRaw(confirmScheduled.bookingCategory, confirmScheduled.vehicleType).localizedName(strings.language)} • ${confirmScheduled.passengerName}",
             orderId = "SCHED_${confirmScheduled.id}",
             amountInr = confirmScheduled.estimatedFareInr,
             isAlreadyPaidOnline = confirmScheduled.isPaidOnline,
@@ -1969,7 +2051,7 @@ fun CaptainServiceOrdersScreen(
     val confirmRental = paymentConfirmRental
     if (confirmRental != null) {
         ServiceOrderPaymentDialog(
-            title = "Rental / Outstation Payment",
+            title = strings.tr("Rental / Outstation Payment", "रेंटल / आउटस्टेशन भुगतान"),
             subtitle = "${confirmRental.packageTitle} • ${confirmRental.passengerName}",
             orderId = "RENT_${confirmRental.id}",
             amountInr = confirmRental.fareInr,
@@ -2005,12 +2087,12 @@ fun CaptainServiceOrdersScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Order Completed",
+                            contentDescription = strings.tr("Order Completed", "ऑर्डर पूरा हुआ"),
                             tint = SawariEmeraldBright,
                             modifier = Modifier.size(26.dp)
                         )
                         Text(
-                            text = "${completedParcelSettlement.serviceTitle} Completed!",
+                            text = strings.tr("${completedParcelSettlement.serviceTitle} Completed!", "${completedParcelSettlement.serviceTitle} पूरा हुआ!"),
                             style = MaterialTheme.typography.titleMedium,
                             color = SawariEmeraldBright,
                             fontWeight = FontWeight.ExtraBold
@@ -2021,7 +2103,7 @@ fun CaptainServiceOrdersScreen(
                         color = if (isOnline) SawariBlueSurface else SawariAmberSurface
                     ) {
                         Text(
-                            text = "Payment: ${completedParcelSettlement.paymentMethodLabel}",
+                            text = "${strings.tr("Payment", "भुगतान")}: ${completedParcelSettlement.paymentMethodLabel}",
                             style = MaterialTheme.typography.labelSmall,
                             color = if (isOnline) SawariBlue else SawariAmberDark,
                             fontWeight = FontWeight.ExtraBold,
@@ -2047,7 +2129,7 @@ fun CaptainServiceOrdersScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Is Order Par Aapko Mila (Net Earning)",
+                                text = strings.tr("Your Net Earning on This Order", "इस ऑर्डर पर आपकी शुद्ध कमाई"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariEmeraldBright,
                                 fontWeight = FontWeight.Bold
@@ -2072,7 +2154,7 @@ fun CaptainServiceOrdersScreen(
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Total Bill", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                Text(strings.tr("Total Bill", "कुल बिल"), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                 Text(
                                     text = "₹${completedParcelSettlement.totalFareInr}",
                                     style = MaterialTheme.typography.titleSmall,
@@ -2082,7 +2164,7 @@ fun CaptainServiceOrdersScreen(
                             }
                             if (isOnline) {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Sawari Fee + Commission", style = MaterialTheme.typography.bodySmall, color = SawariCoral)
+                                    Text(strings.tr("Sawari Fee + Commission", "सवारी शुल्क + कमीशन"), style = MaterialTheme.typography.bodySmall, color = SawariCoral)
                                     Text(
                                         text = "-₹${completedParcelSettlement.sawariCommissionInr}",
                                         style = MaterialTheme.typography.titleSmall,
@@ -2091,7 +2173,7 @@ fun CaptainServiceOrdersScreen(
                                     )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Captain Wallet Credit", style = MaterialTheme.typography.bodySmall, color = SawariEmeraldBright)
+                                    Text(strings.tr("Captain Wallet Credit", "कैप्टन वॉलेट क्रेडिट"), style = MaterialTheme.typography.bodySmall, color = SawariEmeraldBright)
                                     Text(
                                         text = "+₹${completedParcelSettlement.walletCreditedInr}",
                                         style = MaterialTheme.typography.titleSmall,
@@ -2101,7 +2183,7 @@ fun CaptainServiceOrdersScreen(
                                 }
                             } else {
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Cash Collected", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text(strings.tr("Cash Collected", "नकद लिया"), style = MaterialTheme.typography.bodySmall, color = TextSecondary)
                                     Text(
                                         text = "₹${completedParcelSettlement.cashCollectedInr}",
                                         style = MaterialTheme.typography.titleSmall,
@@ -2110,7 +2192,7 @@ fun CaptainServiceOrdersScreen(
                                     )
                                 }
                                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                    Text("Sawari Fee + Commission (Wallet Debit)", style = MaterialTheme.typography.bodySmall, color = SawariCoral)
+                                    Text(strings.tr("Sawari Fee + Commission (Wallet Debit)", "सवारी शुल्क + कमीशन (वॉलेट कटौती)"), style = MaterialTheme.typography.bodySmall, color = SawariCoral)
                                     Text(
                                         text = "-₹${completedParcelSettlement.baseFareDeductedInr}",
                                         style = MaterialTheme.typography.titleSmall,
@@ -2121,7 +2203,7 @@ fun CaptainServiceOrdersScreen(
                             }
                             HorizontalDivider(color = GlassBorder)
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text("Updated Wallet Balance", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                Text(strings.tr("Updated Wallet Balance", "अपडेट किया गया वॉलेट बैलेंस"), style = MaterialTheme.typography.labelMedium, color = TextSecondary)
                                 Text(
                                     text = formatSignedInr(completedParcelSettlement.projectedCaptainWalletBalanceInr),
                                     style = MaterialTheme.typography.titleSmall,
@@ -2134,7 +2216,10 @@ fun CaptainServiceOrdersScreen(
 
                     if (completedParcelSettlement.autoOffDutyTriggered) {
                         Text(
-                            text = "Auto Off-Duty triggered: Wallet balance (${formatSignedInr(completedParcelSettlement.projectedCaptainWalletBalanceInr)}) dropped below ${formatSignedInr(completedParcelSettlement.maxNegativeLimitInr)}. Top up to go On-Duty again.",
+                            text = strings.tr(
+                                "Auto Off-Duty triggered: Wallet balance (${formatSignedInr(completedParcelSettlement.projectedCaptainWalletBalanceInr)}) dropped below ${formatSignedInr(completedParcelSettlement.maxNegativeLimitInr)}. Top up to go On-Duty again.",
+                                "ऑटो ऑफ़-ड्यूटी लागू: वॉलेट बैलेंस (${formatSignedInr(completedParcelSettlement.projectedCaptainWalletBalanceInr)}) सीमा ${formatSignedInr(completedParcelSettlement.maxNegativeLimitInr)} से कम हो गया। फिर ऑन-ड्यूटी होने के लिए पैसे जोड़ें।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariCoral,
                             fontWeight = FontWeight.SemiBold
@@ -2148,7 +2233,7 @@ fun CaptainServiceOrdersScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = SawariEmerald, contentColor = MaterialTheme.colorScheme.onSecondary),
                     modifier = Modifier.testTag("parcel_settlement_done_button")
                 ) {
-                    Text("Done", fontWeight = FontWeight.ExtraBold)
+                    Text(strings.tr("Done", "हो गया"), fontWeight = FontWeight.ExtraBold)
                 }
             }
         )
@@ -2167,7 +2252,7 @@ fun CaptainServiceOrdersScreen(
             containerColor = CharcoalSurface,
             title = {
                 Text(
-                    text = "Pickup Photo & OTP",
+                    text = strings.tr("Pickup Photo & OTP", "पिकअप फ़ोटो व OTP"),
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -2178,7 +2263,10 @@ fun CaptainServiceOrdersScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "${verifyParcel.itemCategory} • Pehle parcel ki live Pickup photo kheenchein, phir ${verifyParcel.senderName.ifBlank { "Customer" }} se 4-digit OTP dalein.",
+                        text = strings.tr(
+                            "${verifyParcel.itemCategory} • First capture live Pickup photo of the parcel, then enter 4-digit OTP from ${verifyParcel.senderName.ifBlank { "Customer" }}.",
+                            "${verifyParcel.itemCategory} • पहले पार्सल की लाइव पिकअप फ़ोटो खींचें, फिर ${verifyParcel.senderName.ifBlank { "ग्राहक" }} से 4-अंकों का OTP डालें।"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = TextSecondary
                     )
@@ -2205,7 +2293,7 @@ fun CaptainServiceOrdersScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "1. Parcel Pickup Photo (Mandatory)",
+                                    text = strings.tr("1. Parcel Pickup Photo (Mandatory)", "1. पार्सल पिकअप फ़ोटो (अनिवार्य)"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (pickupParcelPhotoBase64.isNotBlank()) SawariEmeraldBright else SawariAmberDark,
                                     fontWeight = FontWeight.ExtraBold
@@ -2213,7 +2301,7 @@ fun CaptainServiceOrdersScreen(
                                 if (pickupParcelPhotoBase64.isNotBlank()) {
                                     Icon(
                                         imageVector = Icons.Rounded.CheckCircle,
-                                        contentDescription = "Pickup Photo Captured",
+                                        contentDescription = strings.tr("Pickup Photo Captured", "पिकअप फ़ोटो ली गई"),
                                         tint = SawariEmeraldBright,
                                         modifier = Modifier.size(18.dp)
                                     )
@@ -2222,7 +2310,7 @@ fun CaptainServiceOrdersScreen(
                             if (pickupPreviewBmp != null) {
                                 Image(
                                     bitmap = pickupPreviewBmp.asImageBitmap(),
-                                    contentDescription = "Captured Parcel Pickup Photo",
+                                    contentDescription = strings.tr("Captured Parcel Pickup Photo", "पार्सल पिकअप फ़ोटो"),
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -2241,13 +2329,17 @@ fun CaptainServiceOrdersScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.CameraAlt,
-                                    contentDescription = "Take Pickup Photo",
+                                    contentDescription = strings.tr("Take Pickup Photo", "पिकअप फ़ोटो लें"),
                                     tint = if (pickupParcelPhotoBase64.isNotBlank()) SawariEmeraldBright else SawariAmber,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = if (pickupParcelPhotoBase64.isNotBlank()) "Retake Pickup Photo" else "Take Parcel Pickup Photo",
+                                    text = if (pickupParcelPhotoBase64.isNotBlank()) {
+                                        strings.tr("Retake Pickup Photo", "पिकअप फ़ोटो दोबारा लें")
+                                    } else {
+                                        strings.tr("Take Parcel Pickup Photo", "पार्सल पिकअप फ़ोटो लें")
+                                    },
                                     color = if (pickupParcelPhotoBase64.isNotBlank()) SawariEmeraldBright else SawariAmber,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -2257,7 +2349,7 @@ fun CaptainServiceOrdersScreen(
 
                     // Step 2: 4-Digit Pickup OTP
                     Text(
-                        text = "2. Enter 4-Digit Pickup OTP",
+                        text = strings.tr("2. Enter 4-Digit Pickup OTP", "2. 4-अंकों का पिकअप OTP दर्ज करें"),
                         style = MaterialTheme.typography.labelLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold
@@ -2269,7 +2361,7 @@ fun CaptainServiceOrdersScreen(
                             parcelOtpError = null
                         },
                         expectedLength = 4,
-                        label = "Enter 4-Digit Parcel OTP",
+                        label = strings.tr("Enter 4-Digit Parcel OTP", "4-अंकों का पार्सल OTP डालें"),
                         testTag = "captain_parcel_otp_input"
                     )
                     if (!parcelOtpError.isNullOrBlank()) {
@@ -2296,7 +2388,7 @@ fun CaptainServiceOrdersScreen(
                 Button(
                     onClick = {
                         if (pickupParcelPhotoBase64.isBlank()) {
-                            parcelOtpError = "Pehle parcel ki Pickup photo kheenchein."
+                            parcelOtpError = strings.tr("Please capture parcel Pickup photo first.", "पहले पार्सल की पिकअप फ़ोटो खींचें।")
                             return@Button
                         }
                         onVerifyParcelPickupOtp(verifyParcel.id, parcelOtpInput, pickupParcelPhotoBase64) { result ->
@@ -2308,7 +2400,7 @@ fun CaptainServiceOrdersScreen(
                             } else {
                                 parcelOtpError = result.exceptionOrNull()?.localizedMessage
                                     ?.takeIf { it.isNotBlank() }
-                                    ?: "Invalid OTP"
+                                    ?: strings.tr("Invalid OTP", "अमान्य OTP")
                             }
                         }
                     },
@@ -2316,7 +2408,7 @@ fun CaptainServiceOrdersScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = SawariEmerald, contentColor = MaterialTheme.colorScheme.onSecondary),
                     modifier = Modifier.testTag("confirm_parcel_otp_button")
                 ) {
-                    Text("Verify & Start Parcel", fontWeight = FontWeight.ExtraBold)
+                    Text(strings.tr("Verify & Start Parcel", "सत्यापित करें व पार्सल शुरू करें"), fontWeight = FontWeight.ExtraBold)
                 }
             },
             dismissButton = {
@@ -2326,7 +2418,7 @@ fun CaptainServiceOrdersScreen(
                         parcelOtpError = null
                     }
                 ) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(strings.cancel, color = TextSecondary)
                 }
             }
         )
@@ -2361,6 +2453,7 @@ private fun ServiceOrderGatewayAndEarningsCard(
     onlinePreview: Sawari.com.model.ServiceOrderSettlementBreakdown,
     cashPreview: Sawari.com.model.ServiceOrderSettlementBreakdown
 ) {
+    val strings = LocalSawariStrings.current
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = ElevatedCard,
@@ -2375,13 +2468,16 @@ private fun ServiceOrderGatewayAndEarningsCard(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Text(
-                text = "Online Payment (Razorpay) • ₹$amountInr",
+                text = strings.tr("Online Payment (Razorpay) • ₹$amountInr", "ऑनलाइन भुगतान (रेज़रपे) • ₹$amountInr"),
                 style = MaterialTheme.typography.labelLarge,
                 color = SawariBlue,
                 fontWeight = FontWeight.ExtraBold
             )
             Text(
-                text = "Customer apne Sawari App mein 'Pay Online (Razorpay)' se pay kar sakte hain ya ₹$amountInr Cash dein",
+                text = strings.tr(
+                    "Customer can pay via 'Pay Online (Razorpay)' in their Sawari App or pay ₹$amountInr Cash",
+                    "ग्राहक अपने सवारी ऐप में 'ऑनलाइन भुगतान (रेज़रपे)' से पे कर सकते हैं या ₹$amountInr नकद दें"
+                ),
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )
@@ -2392,7 +2488,7 @@ private fun ServiceOrderGatewayAndEarningsCard(
             ) {
                 Image(
                     bitmap = qrBitmap.asImageBitmap(),
-                    contentDescription = "Razorpay Gateway Payment QR Code for ₹$amountInr",
+                    contentDescription = strings.tr("Razorpay Gateway Payment QR Code for ₹$amountInr", "₹$amountInr के लिए रेज़रपे QR कोड"),
                     contentScale = ContentScale.Fit,
                     modifier = Modifier
                         .fillMaxSize()
@@ -2400,7 +2496,7 @@ private fun ServiceOrderGatewayAndEarningsCard(
                 )
             }
             Text(
-                text = "Secured by Razorpay Payment Gateway",
+                text = strings.tr("Secured by Razorpay Payment Gateway", "रेज़रपे पेमेंट गेटवे द्वारा सुरक्षित"),
                 style = MaterialTheme.typography.labelSmall,
                 color = SawariEmeraldBright,
                 fontWeight = FontWeight.Bold
@@ -2417,19 +2513,19 @@ private fun ServiceOrderGatewayAndEarningsCard(
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     Text(
-                        text = "Is Order Par Aapko Kitna Milega:",
+                        text = strings.tr("Your Earnings on This Order:", "इस ऑर्डर पर आपको कितना मिलेगा:"),
                         style = MaterialTheme.typography.labelMedium,
                         color = SawariAmberDark,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            text = "Online Razorpay (Cut ₹${onlinePreview.sawariDeductionInr})",
+                            text = strings.tr("Online Razorpay (Cut ₹${onlinePreview.sawariDeductionInr})", "ऑनलाइन रेज़रपे (कटौती ₹${onlinePreview.sawariDeductionInr})"),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
                         Text(
-                            text = "Wallet +₹${onlinePreview.captainOnlineCreditInr}",
+                            text = "${strings.tr("Wallet", "वॉलेट")} +₹${onlinePreview.captainOnlineCreditInr}",
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariEmeraldBright,
                             fontWeight = FontWeight.ExtraBold
@@ -2437,12 +2533,12 @@ private fun ServiceOrderGatewayAndEarningsCard(
                     }
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                         Text(
-                            text = "Cash (Wallet Debit -₹${cashPreview.captainCashDebitInr})",
+                            text = strings.tr("Cash (Wallet Debit -₹${cashPreview.captainCashDebitInr})", "नकद (वॉलेट कटौती -₹${cashPreview.captainCashDebitInr})"),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
                         Text(
-                            text = "Net ₹${cashPreview.captainNetEarningInr}",
+                            text = "${strings.tr("Net", "शुद्ध")} ₹${cashPreview.captainNetEarningInr}",
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariEmeraldBright,
                             fontWeight = FontWeight.ExtraBold
@@ -2469,6 +2565,7 @@ private fun ServiceOrderPaymentDialog(
     onConfirmOnlineQr: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     val onlinePreview = remember(amountInr, operationsSettings) {
         calculateServiceOrderSettlement(
             fareInr = amountInr,
@@ -2530,7 +2627,11 @@ private fun ServiceOrderPaymentDialog(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (isAlreadyPaidOnline) "Paid Online ($paymentMethodLabel)" else "Total Bill",
+                            text = if (isAlreadyPaidOnline) {
+                                strings.tr("Paid Online ($paymentMethodLabel)", "ऑनलाइन भुगतान पूर्ण ($paymentMethodLabel)")
+                            } else {
+                                strings.tr("Total Bill", "कुल बिल")
+                            },
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
@@ -2568,9 +2669,15 @@ private fun ServiceOrderPaymentDialog(
                 ) {
                     Text(
                         text = if (isAlreadyPaidOnline) {
-                            "Complete & Credit +₹${onlinePreview.captainOnlineCreditInr}"
+                            strings.tr(
+                                "Complete & Credit +₹${onlinePreview.captainOnlineCreditInr}",
+                                "पूरा करें व +₹${onlinePreview.captainOnlineCreditInr} पाएँ"
+                            )
                         } else {
-                            "Collect ₹$amountInr Cash & Complete"
+                            strings.tr(
+                                "Collect ₹$amountInr Cash & Complete",
+                                "₹$amountInr नकद लें व पूरा करें"
+                            )
                         },
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -2583,9 +2690,21 @@ private fun ServiceOrderPaymentDialog(
                 onClick = onDismiss,
                 modifier = Modifier.testTag("${testTagPrefix}_close_button")
             ) {
-                Text("Close", color = TextSecondary)
+                Text(strings.close, color = TextSecondary)
             }
         }
     )
 }
+
+internal fun CaptainActiveOrderKind.localizedLabel(language: SawariLanguage): String =
+    if (language == SawariLanguage.HINDI) {
+        when (this) {
+            CaptainActiveOrderKind.REGULAR_RIDE -> "राइड"
+            CaptainActiveOrderKind.PARCEL -> "पार्सल डिलीवरी"
+            CaptainActiveOrderKind.SCHEDULED_RIDE -> "शेड्यूल्ड राइड"
+            CaptainActiveOrderKind.RENTAL_OUTSTATION -> "रेंटल / आउटस्टेशन"
+        }
+    } else {
+        label
+    }
 

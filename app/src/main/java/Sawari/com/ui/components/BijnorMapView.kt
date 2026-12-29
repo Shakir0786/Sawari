@@ -5,9 +5,12 @@ import android.graphics.Typeface
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -20,14 +23,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CenterFocusStrong
+import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Layers
 import androidx.compose.material.icons.rounded.MyLocation
 import androidx.compose.material.icons.rounded.Public
@@ -48,22 +55,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -75,6 +88,7 @@ import Sawari.com.geo.GeoPoint
 import Sawari.com.geo.MapTileCache
 import Sawari.com.geo.MercatorMapProjection
 import Sawari.com.model.ActiveCaptain
+import Sawari.com.model.VehicleType
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.GlassBorder
 import Sawari.com.ui.theme.MapCanvasLight
@@ -120,7 +134,18 @@ fun BijnorDistrictMapView(
     useRedDestinationPinForDrop: Boolean = false,
     dropBadgeLabel: String? = null,
     dashedRoute: Boolean = false,
-    routeZeroMinTag: String? = null
+    routeZeroMinTag: String? = null,
+    onCenterPinConfirmed: ((GeoPoint, PinSelectionMode) -> Unit)? = null,
+    centerPinTooltipText: String? = null,
+    centerPinConfirmLabel: String? = null,
+    stopLatLng: GeoPoint? = null,
+    pickupPillText: String? = null,
+    dropPillText: String? = null,
+    onEditPickupPillClick: (() -> Unit)? = null,
+    onEditDropPillClick: (() -> Unit)? = null,
+    tapToPinEnabled: Boolean = false,
+    showCompactZoomControls: Boolean = false,
+    showCenterPinConfirmBar: Boolean = true
 ) {
     val density = LocalDensity.current
     val tileSizePx = remember(density.density) {
@@ -129,17 +154,40 @@ fun BijnorDistrictMapView(
 
     val currentPinMode by rememberUpdatedState(pinMode)
     val currentInteractive by rememberUpdatedState(interactivePins)
+    val currentTapToPinEnabled by rememberUpdatedState(tapToPinEnabled)
     val currentOnPinMoved by rememberUpdatedState(onPinMoved)
+    val currentOnCenterPinConfirmed by rememberUpdatedState(onCenterPinConfirmed)
 
     val tileVersion by MapTileCache.tileVersion.collectAsStateWithLifecycle()
 
     var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    val currentViewportSize by rememberUpdatedState(viewportSize)
     var recenterSeq by remember { mutableIntStateOf(0) }
     var fitRouteSeq by remember { mutableIntStateOf(0) }
+    var lastHandledFitRouteSeq by remember { mutableIntStateOf(0) }
     var lastHandledFocusSeq by remember { mutableIntStateOf(0) }
     var suppressNextAutoFit by remember { mutableStateOf(false) }
     var lastFittedPairKey by remember { mutableStateOf("") }
     var hasUserPannedOrZoomed by remember { mutableStateOf(false) }
+    var isMapInteracting by remember { mutableStateOf(false) }
+    var userCameraGeneration by remember { mutableIntStateOf(0) }
+    var prevInteractivePins by remember { mutableStateOf(interactivePins) }
+
+    LaunchedEffect(interactivePins) {
+        if (prevInteractivePins && !interactivePins) {
+            hasUserPannedOrZoomed = false
+            suppressNextAutoFit = false
+            fitRouteSeq += 1
+        }
+        prevInteractivePins = interactivePins
+    }
+
+    LaunchedEffect(activeCaptainId) {
+        if (!activeCaptainId.isNullOrBlank()) {
+            hasUserPannedOrZoomed = false
+            lastFittedPairKey = ""
+        }
+    }
 
     // Smooth double-precision interpolation & movement bearing for live approaching Captain
     var animStartCaptain by remember { mutableStateOf(activeCaptainLocation) }
@@ -225,6 +273,7 @@ fun BijnorDistrictMapView(
             )
         )
     }
+    val currentCamera by rememberUpdatedState(camera)
 
     // Immediate zoom/focus to GPS, typed village/area, or selected search place
     LaunchedEffect(cameraFocusSeq, cameraFocusTarget, cameraFocusZoom) {
@@ -241,6 +290,7 @@ fun BijnorDistrictMapView(
             )
             // Keep crisp house/street zoom when user is interactively picking/adjusting pins
             if (interactivePins) {
+                hasUserPannedOrZoomed = true
                 suppressNextAutoFit = true
                 if (pickupLatLng != null && dropLatLng != null) {
                     lastFittedPairKey = "${"%.4f".format(pickupLatLng.latitude)},${"%.4f".format(pickupLatLng.longitude)}|" +
@@ -251,7 +301,7 @@ fun BijnorDistrictMapView(
     }
 
     // Fit camera bounds automatically on live ride tracking, Captain pickup overview, or when user explicitly taps "Route"
-    LaunchedEffect(pickupLatLng, dropLatLng, activeCaptainLocation, routePoints, approachingRoutePoints, viewportSize, fitRouteSeq) {
+    LaunchedEffect(pickupLatLng, stopLatLng, dropLatLng, activeCaptainLocation, routePoints, approachingRoutePoints, viewportSize, fitRouteSeq) {
         val pickup = pickupLatLng
         val capLoc = activeCaptainLocation
         if (pickup != null && (dropLatLng != null || capLoc != null) && viewportSize.width > 0 && viewportSize.height > 0) {
@@ -263,13 +313,17 @@ fun BijnorDistrictMapView(
             } else {
                 ""
             }
+            val stopKey = stopLatLng?.let { "${"%.4f".format(it.latitude)},${"%.4f".format(it.longitude)}" }.orEmpty()
             val pairKey = "${"%.4f".format(pickup.latitude)},${"%.4f".format(pickup.longitude)}|" +
                 "${"%.4f".format(secondLat)},${"%.4f".format(secondLng)}|" +
-                "cap=${capLoc != null}|app=$hasApproachingRoute|$capFrameKey"
-            val explicitFit = fitRouteSeq > 0
+                "stop=$stopKey|cap=${capLoc != null}|app=$hasApproachingRoute|$capFrameKey"
+            val explicitFit = fitRouteSeq > lastHandledFitRouteSeq
+            if (explicitFit) {
+                lastHandledFitRouteSeq = fitRouteSeq
+            }
             // While interactively picking pins, preserve the zoomed-in house/street focus unless user taps "Route"
             if (interactivePins && !explicitFit) {
-                if (suppressNextAutoFit || cameraFocusSeq > 0) {
+                if (suppressNextAutoFit || cameraFocusSeq > 0 || hasUserPannedOrZoomed) {
                     suppressNextAutoFit = false
                     lastFittedPairKey = pairKey
                     return@LaunchedEffect
@@ -291,8 +345,10 @@ fun BijnorDistrictMapView(
                             addAll(routePoints)
                         } else {
                             add(pickupLatLng)
+                            stopLatLng?.let { add(it) }
                             dropLatLng?.let { add(it) }
                         }
+                        stopLatLng?.let { add(it) }
                         activeCaptainLocation?.let { add(it) }
                     }
                 }
@@ -375,51 +431,110 @@ fun BijnorDistrictMapView(
         }
     }
 
+    // Rapido-style Camera Idle Listener: commits center pin coordinate once map drag/zoom settles
+    LaunchedEffect(userCameraGeneration, isMapInteracting, interactivePins, pinMode) {
+        if (userCameraGeneration <= 0 || isMapInteracting) return@LaunchedEffect
+        if (!currentInteractive || currentPinMode == PinSelectionMode.NONE) return@LaunchedEffect
+        kotlinx.coroutines.delay(380L)
+        suppressNextAutoFit = true
+        currentOnPinMoved(
+            GeoPoint(camera.centerLat, camera.centerLng),
+            currentPinMode
+        )
+    }
+
+    val pinLiftFraction by animateFloatAsState(
+        targetValue = if (isMapInteracting && interactivePins && pinMode != PinSelectionMode.NONE) 1f else 0f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMediumLow
+        ),
+        label = "rapido_center_pin_lift"
+    )
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
             .background(MapCanvasLight)
             .onSizeChanged { viewportSize = it }
-            .pointerInput(tileSizePx) {
-                detectTransformGestures { _, pan, zoomChange, _ ->
-                    hasUserPannedOrZoomed = true
-                    val nextZoom = if (zoomChange != 1f && zoomChange > 0f) {
-                        (camera.zoom + log2(zoomChange.toDouble()))
-                            .coerceIn(MercatorMapProjection.MIN_ZOOM, MercatorMapProjection.MAX_ZOOM)
-                    } else {
-                        camera.zoom
-                    }
-                    val zoomedCamera = camera.copy(zoom = nextZoom)
-                    camera = MercatorMapProjection.panCameraByPixels(
-                        camera = zoomedCamera,
-                        panDxPx = pan.x,
-                        panDyPx = pan.y,
-                        tileSizePx = tileSizePx
-                    )
-                }
-            }
-            .pointerInput(tileSizePx) {
-                detectTapGestures { tapOffset ->
-                    if (!currentInteractive || currentPinMode == PinSelectionMode.NONE) return@detectTapGestures
-                    if (viewportSize.width <= 0 || viewportSize.height <= 0) return@detectTapGestures
-                    val tapped = MercatorMapProjection.screenToLatLng(
-                        screenX = tapOffset.x,
-                        screenY = tapOffset.y,
-                        viewportWidthPx = viewportSize.width.toFloat(),
-                        viewportHeightPx = viewportSize.height.toFloat(),
-                        camera = camera,
-                        tileSizePx = tileSizePx
-                    )
-                    suppressNextAutoFit = true
-                    currentOnPinMoved(tapped, currentPinMode)
-                }
-            }
     ) {
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                            val anyPressed = event.changes.any { it.pressed }
+                            if (!anyPressed) {
+                                if (isMapInteracting) isMapInteracting = false
+                            } else if (event.changes.any { it.position != it.previousPosition && it.previousPressed }) {
+                                if (!isMapInteracting) isMapInteracting = true
+                            }
+                        }
+                    }
+                }
+                .pointerInput(tileSizePx) {
+                    detectTransformGestures { _, pan, zoomChange, _ ->
+                        hasUserPannedOrZoomed = true
+                        val nextZoom = if (zoomChange != 1f && zoomChange > 0f) {
+                            (camera.zoom + log2(zoomChange.toDouble()))
+                                .coerceIn(MercatorMapProjection.MIN_ZOOM, MercatorMapProjection.MAX_ZOOM)
+                        } else {
+                            camera.zoom
+                        }
+                        val zoomedCamera = camera.copy(zoom = nextZoom)
+                        camera = MercatorMapProjection.panCameraByPixels(
+                            camera = zoomedCamera,
+                            panDxPx = pan.x,
+                            panDyPx = pan.y,
+                            tileSizePx = tileSizePx
+                        )
+                        if (pan != Offset.Zero || zoomChange != 1f) {
+                            userCameraGeneration += 1
+                        }
+                    }
+                }
+                .pointerInput(tileSizePx) {
+                    detectTapGestures(
+                        onTap = { tapOffset ->
+                            val mode = currentPinMode
+                            val vp = currentViewportSize
+                            if ((!currentTapToPinEnabled && !currentInteractive) ||
+                                mode == PinSelectionMode.NONE ||
+                                vp.width <= 0 ||
+                                vp.height <= 0
+                            ) {
+                                return@detectTapGestures
+                            }
+                            val cam = currentCamera
+                            val tappedPoint = MercatorMapProjection.screenToLatLng(
+                                screenX = tapOffset.x,
+                                screenY = tapOffset.y,
+                                viewportWidthPx = vp.width.toFloat(),
+                                viewportHeightPx = vp.height.toFloat(),
+                                camera = cam,
+                                tileSizePx = tileSizePx
+                            )
+                            val targetPoint = if (BijnorGeoFence.isInsideBijnorBounds(tappedPoint.latitude, tappedPoint.longitude)) {
+                                tappedPoint
+                            } else {
+                                MercatorMapProjection.clampToBijnorBounds(tappedPoint.latitude, tappedPoint.longitude)
+                            }
+                            hasUserPannedOrZoomed = true
+                            suppressNextAutoFit = true
+                            if (currentInteractive) {
+                                camera = cam.copy(
+                                    centerLat = targetPoint.latitude,
+                                    centerLng = targetPoint.longitude
+                                )
+                            }
+                            currentOnPinMoved(targetPoint, mode)
+                        }
+                    )
+                }
                 .testTag("bijnor_native_map_canvas")
         ) {
             // Read tileVersion inside Canvas draw scope so newly arrived tiles trigger clean redraws
@@ -656,36 +771,45 @@ fun BijnorDistrictMapView(
                 )
             }
 
-            // 5. Online Captains Markers (skipping assigned live captain so markers don't double-render)
-            val capRadius = 11.dp.toPx()
+            // 5. Online Captains Markers (distinct top-down Bike / Auto / E-Rickshaw / Car icons; skip assigned captain)
             onlineCaptains.forEach { cap ->
                 val isAssignedSame = !activeCaptainId.isNullOrBlank() && cap.captainId == activeCaptainId
                 if (isAssignedSame) return@forEach
                 val pt = toScreen(cap.lat, cap.lng)
                 if (pt.x in -40f..(w + 40f) && pt.y in -40f..(h + 40f)) {
-                    val accent = when (cap.vehicleType.uppercase()) {
-                        "BIKE" -> Color(0xFFF59E0B)
-                        "E_RICKSHAW" -> Color(0xFF10B981)
-                        "AUTO" -> Color(0xFFFBBF24)
+                    val vType = resolveMapVehicleType(cap.vehicleType)
+                    val accent = when (vType) {
+                        VehicleType.BIKE -> Color(0xFFF59E0B)
+                        VehicleType.E_RICKSHAW -> Color(0xFF10B981)
+                        VehicleType.AUTO -> Color(0xFFFBBF24)
                         else -> Color(0xFF38BDF8)
                     }
+                    val badgeR = 13.dp.toPx()
                     drawCircle(
-                        color = Color.Black.copy(alpha = 0.22f),
-                        radius = capRadius + 2.dp.toPx(),
-                        center = Offset(pt.x, pt.y + 2.dp.toPx())
+                        color = Color.Black.copy(alpha = 0.25f),
+                        radius = badgeR + 1.5.dp.toPx(),
+                        center = Offset(pt.x, pt.y + 1.8.dp.toPx())
                     )
-                    drawCircle(color = Color(0xFF111827), radius = capRadius, center = pt)
+                    drawCircle(color = Color(0xFF0F172A).copy(alpha = 0.92f), radius = badgeR, center = pt)
                     drawCircle(
                         color = accent,
-                        radius = capRadius,
+                        radius = badgeR,
                         center = pt,
-                        style = Stroke(width = 2.4.dp.toPx())
+                        style = Stroke(width = 1.6.dp.toPx())
                     )
-                    drawCircle(color = accent, radius = 4.dp.toPx(), center = pt)
+                    drawTopDownVehicleMarker(
+                        center = pt,
+                        vehicleType = vType,
+                        bearingDeg = cap.bearingDeg ?: 0.0,
+                        scale = 0.72f
+                    )
                 }
             }
 
             // 6. Pickup Marker ("P" or Red Destination Teardrop Pin)
+            // Hidden while actively positioning Pickup via the Rapido fixed center pin so markers don't duplicate
+            val hideStaticPickupMarker = interactivePins && pinMode == PinSelectionMode.PICKUP
+            if (!hideStaticPickupMarker) {
             pickupLatLng?.let { p ->
                 val pt = toScreen(p.latitude, p.longitude)
                 if (useRedDestinationPinForPickup) {
@@ -725,10 +849,10 @@ fun BijnorDistrictMapView(
                         )
                     }
                     val r = 14.dp.toPx()
-                    if (interactivePins && pinMode == PinSelectionMode.PICKUP) {
+                    if ((interactivePins || tapToPinEnabled) && pinMode == PinSelectionMode.PICKUP) {
                         drawCircle(
-                            color = Color(0xFF10B981).copy(alpha = 0.28f),
-                            radius = r + 7.dp.toPx(),
+                            color = Color(0xFF10B981).copy(alpha = 0.28f * (1f - radarPulse * 0.5f)),
+                            radius = r + 7.dp.toPx() + 8.dp.toPx() * radarPulse,
                             center = pt
                         )
                     }
@@ -774,14 +898,25 @@ fun BijnorDistrictMapView(
                     }
                 }
             }
+            }
 
             // 7. Drop Marker ("D" or Red Destination Pin + Optional "Drop location" badge)
+            // Hidden while actively positioning Drop via the Rapido fixed center pin so markers don't duplicate
+            val hideStaticDropMarker = interactivePins && pinMode == PinSelectionMode.DROP
+            if (!hideStaticDropMarker) {
             dropLatLng?.let { d ->
                 val pt = toScreen(d.latitude, d.longitude)
                 if (useRedDestinationPinForDrop) {
                     val headR = 11.dp.toPx()
                     val stemH = 14.dp.toPx()
                     val headCenter = Offset(pt.x, pt.y - stemH)
+                    if (tapToPinEnabled && pinMode == PinSelectionMode.DROP) {
+                        drawCircle(
+                            color = Color(0xFFEF4444).copy(alpha = 0.34f * (1f - radarPulse * 0.5f)),
+                            radius = 12.dp.toPx() + 10.dp.toPx() * radarPulse,
+                            center = pt
+                        )
+                    }
                     drawCircle(
                         color = Color.Black.copy(alpha = 0.22f),
                         radius = 4.5.dp.toPx(),
@@ -820,10 +955,10 @@ fun BijnorDistrictMapView(
                     }
                 } else {
                     val r = 15.dp.toPx()
-                    if (interactivePins && pinMode == PinSelectionMode.DROP) {
+                    if ((interactivePins || tapToPinEnabled) && pinMode == PinSelectionMode.DROP) {
                         drawCircle(
-                            color = Color(0xFFF59E0B).copy(alpha = 0.30f),
-                            radius = r + 7.dp.toPx(),
+                            color = Color(0xFFF59E0B).copy(alpha = 0.32f * (1f - radarPulse * 0.5f)),
+                            radius = r + 7.dp.toPx() + 8.dp.toPx() * radarPulse,
                             center = pt
                         )
                     }
@@ -846,47 +981,83 @@ fun BijnorDistrictMapView(
                     }
                 }
             }
+            }
 
-            // 7b. Precision Floating Center Pin & Crosshair when panning map to pinpoint exact house/road
+            // 7a. Optional Intermediate Stop Marker ("S" Amber Circle)
+            stopLatLng?.let { s ->
+                val pt = toScreen(s.latitude, s.longitude)
+                val r = 13.dp.toPx()
+                drawCircle(
+                    color = Color.Black.copy(alpha = 0.25f),
+                    radius = r + 1.5.dp.toPx(),
+                    center = Offset(pt.x, pt.y + 2.dp.toPx())
+                )
+                drawCircle(color = Color(0xFFF59E0B), radius = r, center = pt)
+                drawCircle(
+                    color = Color.White,
+                    radius = r,
+                    center = pt,
+                    style = Stroke(width = 2.4.dp.toPx())
+                )
+                drawIntoCanvas { canvas ->
+                    pinTextPaint.color = android.graphics.Color.parseColor("#111827")
+                    val baseline = pt.y - (pinTextPaint.descent() + pinTextPaint.ascent()) / 2f
+                    canvas.nativeCanvas.drawText("S", pt.x, baseline, pinTextPaint)
+                }
+            }
+
+            // 7b. Rapido-style Fixed Center Pin with lift/drop animation & live tooltip
             if (interactivePins && pinMode != PinSelectionMode.NONE) {
                 val cx = w / 2f
                 val cy = h / 2f
                 val isPickupPin = pinMode == PinSelectionMode.PICKUP
                 val reticleColor = if (isPickupPin) Color(0xFF10B981) else Color(0xFFF59E0B)
-                val pinHeadRadius = 12.dp.toPx()
-                val pinStemHeight = 14.dp.toPx()
-                val pinHeadCenterY = cy - pinStemHeight - pinHeadRadius
+                val liftPx = 11.dp.toPx() * pinLiftFraction
+                val pinHeadRadius = 14.dp.toPx()
+                val pinStemHeight = 16.dp.toPx()
+                val tipY = cy - liftPx
+                val pinHeadCenterY = tipY - pinStemHeight - pinHeadRadius
 
-                // Ground target dot & crosshair at exact center coordinate
+                // Ground shadow shrinks smoothly when lifted during map drag
+                val shadowRadius = (6.5.dp.toPx() * (1f - 0.35f * pinLiftFraction))
+                val shadowAlpha = 0.38f * (1f - 0.45f * pinLiftFraction)
                 drawCircle(
-                    color = Color.Black.copy(alpha = 0.35f),
-                    radius = 5.dp.toPx(),
+                    color = Color.Black.copy(alpha = shadowAlpha),
+                    radius = shadowRadius,
+                    center = Offset(cx, cy)
+                )
+                // Ground target anchor dot
+                if (!isMapInteracting) {
+                    drawCircle(
+                        color = reticleColor.copy(alpha = 0.25f * (1f - radarPulse)),
+                        radius = (5.dp.toPx() + 9.dp.toPx() * radarPulse),
+                        center = Offset(cx, cy)
+                    )
+                }
+                drawCircle(
+                    color = Color.White,
+                    radius = 4.2.dp.toPx(),
                     center = Offset(cx, cy)
                 )
                 drawCircle(
                     color = reticleColor,
-                    radius = 3.dp.toPx(),
+                    radius = 2.6.dp.toPx(),
                     center = Offset(cx, cy)
                 )
-                val armLen = 7.dp.toPx()
-                drawLine(Color.White.copy(alpha = 0.85f), Offset(cx - armLen, cy), Offset(cx + armLen, cy), strokeWidth = 2.6.dp.toPx())
-                drawLine(Color.White.copy(alpha = 0.85f), Offset(cx, cy - armLen), Offset(cx, cy + armLen), strokeWidth = 2.6.dp.toPx())
-                drawLine(reticleColor, Offset(cx - armLen, cy), Offset(cx + armLen, cy), strokeWidth = 1.6.dp.toPx())
-                drawLine(reticleColor, Offset(cx, cy - armLen), Offset(cx, cy + armLen), strokeWidth = 1.6.dp.toPx())
 
                 // Vertical pin stem pointing straight to exact (cx, cy)
                 drawLine(
                     color = Color(0xFF0F172A),
                     start = Offset(cx, pinHeadCenterY + pinHeadRadius - 1.dp.toPx()),
-                    end = Offset(cx, cy - 2.dp.toPx()),
-                    strokeWidth = 3.dp.toPx(),
+                    end = Offset(cx, tipY - 1.dp.toPx()),
+                    strokeWidth = 3.2.dp.toPx(),
                     cap = StrokeCap.Round
                 )
                 // Pin head badge ("P" / "D")
                 drawCircle(
-                    color = Color.Black.copy(alpha = 0.28f),
-                    radius = pinHeadRadius + 1.5.dp.toPx(),
-                    center = Offset(cx, pinHeadCenterY + 2.dp.toPx())
+                    color = Color.Black.copy(alpha = 0.30f),
+                    radius = pinHeadRadius + 1.8.dp.toPx(),
+                    center = Offset(cx, pinHeadCenterY + 2.5.dp.toPx())
                 )
                 drawCircle(
                     color = reticleColor,
@@ -897,12 +1068,52 @@ fun BijnorDistrictMapView(
                     color = Color.White,
                     radius = pinHeadRadius,
                     center = Offset(cx, pinHeadCenterY),
-                    style = Stroke(width = 2.4.dp.toPx())
+                    style = Stroke(width = 2.8.dp.toPx())
                 )
                 drawIntoCanvas { canvas ->
                     pinTextPaint.color = if (isPickupPin) android.graphics.Color.WHITE else android.graphics.Color.parseColor("#111827")
                     val baseline = pinHeadCenterY - (pinTextPaint.descent() + pinTextPaint.ascent()) / 2f
                     canvas.nativeCanvas.drawText(if (isPickupPin) "P" else "D", cx, baseline, pinTextPaint)
+                }
+
+                // Rapido floating tooltip pill directly above the fixed center pin
+                val pillLabel = when {
+                    isMapInteracting -> "Release to pin"
+                    !centerPinTooltipText.isNullOrBlank() -> centerPinTooltipText.take(28)
+                    isPickupPin -> "Pick up here"
+                    else -> "Drop here"
+                }
+                drawIntoCanvas { canvas ->
+                    val maxPillTextW = (w - 40.dp.toPx()).coerceAtLeast(80f)
+                    val measuredW = labelTextPaint.measureText(pillLabel).coerceAtMost(maxPillTextW)
+                    val padH = 10.dp.toPx()
+                    val padV = 4.5.dp.toPx()
+                    val fm = labelTextPaint.fontMetrics
+                    val textH = fm.descent - fm.ascent
+                    val rectH = textH + padV * 2f
+                    val bottom = pinHeadCenterY - pinHeadRadius - 7.dp.toPx()
+                    val top = (bottom - rectH).coerceAtLeast(6.dp.toPx())
+                    val left = (cx - measuredW / 2f - padH).coerceAtLeast(10.dp.toPx())
+                    val right = (cx + measuredW / 2f + padH).coerceAtMost(w - 10.dp.toPx())
+                    val corner = rectH / 2f
+                    val pillBg = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = android.graphics.Color.parseColor("#0F172A")
+                        style = Paint.Style.FILL
+                    }
+                    val pillBorder = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = if (isPickupPin) android.graphics.Color.parseColor("#10B981") else android.graphics.Color.parseColor("#F59E0B")
+                        style = Paint.Style.STROKE
+                        strokeWidth = 1.4.dp.toPx()
+                    }
+                    canvas.nativeCanvas.drawRoundRect(left, top, right, top + rectH, corner, corner, pillBg)
+                    canvas.nativeCanvas.drawRoundRect(left, top, right, top + rectH, corner, corner, pillBorder)
+                    val baseline = top + padV - fm.ascent
+                    val displayText = if (labelTextPaint.measureText(pillLabel) > maxPillTextW) {
+                        pillLabel.take(22) + "…"
+                    } else {
+                        pillLabel
+                    }
+                    canvas.nativeCanvas.drawText(displayText, (left + right) / 2f, baseline, labelTextPaint)
                 }
             }
 
@@ -956,15 +1167,16 @@ fun BijnorDistrictMapView(
                     }
                     drawPath(arrowPath, color = Color(0xFF1D4ED8))
                 } else {
-                    // User's live tracking view: pulsing radar + directional vehicle badge + LIVE pill
-                    val r = 16.dp.toPx()
-                    val accent = when (activeCaptainVehicleType?.uppercase()) {
-                        "BIKE" -> Color(0xFFF59E0B)
-                        "E_RICKSHAW" -> Color(0xFF10B981)
-                        "AUTO" -> Color(0xFFFBBF24)
+                    // User's live tracking view: pulsing radar + directional Bike/Auto/E-Rickshaw/Car icon + LIVE pill
+                    val vType = resolveMapVehicleType(activeCaptainVehicleType)
+                    val r = 19.dp.toPx()
+                    val accent = when (vType) {
+                        VehicleType.BIKE -> Color(0xFFF59E0B)
+                        VehicleType.E_RICKSHAW -> Color(0xFF10B981)
+                        VehicleType.AUTO -> Color(0xFFFBBF24)
                         else -> Color(0xFF38BDF8)
                     }
-                    val pulseR = r + 4.dp.toPx() + 14.dp.toPx() * radarPulse
+                    val pulseR = r + 5.dp.toPx() + 14.dp.toPx() * radarPulse
                     val pulseAlpha = 0.36f * (1f - radarPulse)
                     drawCircle(
                         color = Color(0xFF10B981).copy(alpha = pulseAlpha),
@@ -972,53 +1184,35 @@ fun BijnorDistrictMapView(
                         center = pt
                     )
                     drawCircle(
-                        color = Color.Black.copy(alpha = 0.28f),
-                        radius = r + 1.8.dp.toPx(),
-                        center = Offset(pt.x, pt.y + 2.dp.toPx())
+                        color = Color.Black.copy(alpha = 0.30f),
+                        radius = r + 2.dp.toPx(),
+                        center = Offset(pt.x, pt.y + 2.2.dp.toPx())
                     )
                     drawCircle(color = Color(0xFF0F172A), radius = r, center = pt)
                     drawCircle(
                         color = accent,
                         radius = r,
                         center = pt,
-                        style = Stroke(width = 2.8.dp.toPx())
+                        style = Stroke(width = 2.6.dp.toPx())
                     )
-                    if (effectiveBearing != null) {
-                        val rad = Math.toRadians(effectiveBearing)
-                        val tipLen = 8.5.dp.toPx()
-                        val tailLen = 5.5.dp.toPx()
-                        val wingLen = 5.5.dp.toPx()
-                        val sinA = kotlin.math.sin(rad).toFloat()
-                        val cosA = kotlin.math.cos(rad).toFloat()
-                        val tip = Offset(pt.x + tipLen * sinA, pt.y - tipLen * cosA)
-                        val leftWing = Offset(
-                            pt.x - tailLen * sinA - wingLen * cosA,
-                            pt.y + tailLen * cosA - wingLen * sinA
-                        )
-                        val rightWing = Offset(
-                            pt.x - tailLen * sinA + wingLen * cosA,
-                            pt.y + tailLen * cosA + wingLen * sinA
-                        )
-                        val notch = Offset(
-                            pt.x - (tailLen * 0.4f) * sinA,
-                            pt.y + (tailLen * 0.4f) * cosA
-                        )
-                        val arrowPath = Path().apply {
-                            moveTo(tip.x, tip.y)
-                            lineTo(rightWing.x, rightWing.y)
-                            lineTo(notch.x, notch.y)
-                            lineTo(leftWing.x, leftWing.y)
-                            close()
-                        }
-                        drawPath(arrowPath, color = accent)
-                    } else {
-                        drawCircle(color = Color.White, radius = 5.dp.toPx(), center = pt)
-                    }
+                    drawTopDownVehicleMarker(
+                        center = pt,
+                        vehicleType = vType,
+                        bearingDeg = effectiveBearing ?: 0.0,
+                        scale = 1.05f
+                    )
 
+                    val shortVehicleLabel = when (vType) {
+                        VehicleType.BIKE -> "Bike"
+                        VehicleType.E_RICKSHAW -> "E-Rickshaw"
+                        VehicleType.AUTO -> "Auto"
+                        VehicleType.MINI_CAB -> "Car"
+                        VehicleType.MINI_TRUCK -> "Truck"
+                    }
                     val badgeText = if (activeCaptainLabel.isNotBlank()) {
-                        "$activeCaptainLabel • LIVE"
+                        "$activeCaptainLabel • $shortVehicleLabel • LIVE"
                     } else {
-                        "LIVE"
+                        "$shortVehicleLabel • LIVE"
                     }
                     drawIntoCanvas { canvas ->
                         val textW = labelTextPaint.measureText(badgeText)
@@ -1039,6 +1233,117 @@ fun BijnorDistrictMapView(
                     }
                 }
             }
+            }
+        }
+
+        // Rapido-style Floating Editable Pickup & Drop Pill Labels anchored near map pins
+        if (!interactivePins && viewportSize.width > 0 && viewportSize.height > 0) {
+            val cam = camera
+            val centerWorld = MercatorMapProjection.latLngToWorldPx(
+                cam.centerLat,
+                cam.centerLng,
+                cam.zoom,
+                tileSizePx
+            )
+            val topLeftWorldX = centerWorld.x - viewportSize.width / 2.0
+            val topLeftWorldY = centerWorld.y - viewportSize.height / 2.0
+            val pillHalfW = with(density) { 82.dp.roundToPx() }
+            val pillOffsetY = with(density) { 54.dp.roundToPx() }
+            val minX = with(density) { 8.dp.roundToPx() }
+            val maxX = (viewportSize.width - pillHalfW * 2 - minX).coerceAtLeast(minX)
+            val minY = with(density) { (10.dp + controlsTopPadding).roundToPx() }
+            val maxY = (viewportSize.height - with(density) { 64.dp.roundToPx() }).coerceAtLeast(minY)
+
+            if (pickupLatLng != null && !pickupPillText.isNullOrBlank() && onEditPickupPillClick != null) {
+                val wp = MercatorMapProjection.latLngToWorldPx(
+                    pickupLatLng.latitude,
+                    pickupLatLng.longitude,
+                    cam.zoom,
+                    tileSizePx
+                )
+                val sx = (wp.x - topLeftWorldX).toInt()
+                val sy = (wp.y - topLeftWorldY).toInt()
+                val px = (sx - pillHalfW).coerceIn(minX, maxX)
+                val py = (sy - pillOffsetY).coerceIn(minY, maxY)
+                Surface(
+                    onClick = onEditPickupPillClick,
+                    shape = RoundedCornerShape(14.dp),
+                    color = CharcoalSurface.copy(alpha = 0.96f),
+                    border = BorderStroke(1.2.dp, SawariEmerald.copy(alpha = 0.75f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .offset { IntOffset(px, py) }
+                        .widthIn(max = 175.dp)
+                        .testTag("map_floating_pickup_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = pickupPillText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit Pickup",
+                            tint = SawariEmerald,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
+            }
+
+            if (dropLatLng != null && !dropPillText.isNullOrBlank() && onEditDropPillClick != null) {
+                val wp = MercatorMapProjection.latLngToWorldPx(
+                    dropLatLng.latitude,
+                    dropLatLng.longitude,
+                    cam.zoom,
+                    tileSizePx
+                )
+                val sx = (wp.x - topLeftWorldX).toInt()
+                val sy = (wp.y - topLeftWorldY).toInt()
+                val px = (sx - pillHalfW).coerceIn(minX, maxX)
+                val py = (sy - pillOffsetY).coerceIn(minY, maxY)
+                Surface(
+                    onClick = onEditDropPillClick,
+                    shape = RoundedCornerShape(14.dp),
+                    color = CharcoalSurface.copy(alpha = 0.96f),
+                    border = BorderStroke(1.2.dp, SawariAmber.copy(alpha = 0.8f)),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .offset { IntOffset(px, py) }
+                        .widthIn(max = 175.dp)
+                        .testTag("map_floating_drop_pill")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Text(
+                            text = dropPillText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = TextPrimary,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
+                        )
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = "Edit Drop",
+                            tint = SawariAmber,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
+                }
             }
         }
 
@@ -1063,8 +1368,9 @@ fun BijnorDistrictMapView(
                             .background(SawariEmerald, CircleShape)
                     )
                     Spacer(Modifier.width(6.dp))
+                    val isHindiMap = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                     Text(
-                        text = "Bijnor District Geo-Fence",
+                        text = if (isHindiMap) "बिजनौर जिला जियो-फेंस" else "Bijnor District Geo-Fence",
                         style = MaterialTheme.typography.labelMedium,
                         color = TextPrimary,
                         fontWeight = FontWeight.SemiBold
@@ -1101,8 +1407,13 @@ fun BijnorDistrictMapView(
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(6.dp))
+                    val isHindiStyle = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                     Text(
-                        text = if (isSatellite) "Hybrid" else "Street",
+                        text = if (isSatellite) {
+                            if (isHindiStyle) "सैटेलाइट" else "Hybrid"
+                        } else {
+                            if (isHindiStyle) "स्ट्रीट" else "Street"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = if (isSatellite) SawariAmber else TextPrimary
                     )
@@ -1134,12 +1445,16 @@ fun BijnorDistrictMapView(
 
             Surface(
                 onClick = {
+                    hasUserPannedOrZoomed = true
                     camera = camera.copy(
                         zoom = (camera.zoom + 1.0).coerceIn(
                             MercatorMapProjection.MIN_ZOOM,
                             MercatorMapProjection.MAX_ZOOM
                         )
                     )
+                    if (interactivePins && pinMode != PinSelectionMode.NONE) {
+                        userCameraGeneration += 1
+                    }
                 },
                 shape = CircleShape,
                 color = CharcoalSurface.copy(alpha = 0.9f),
@@ -1161,12 +1476,16 @@ fun BijnorDistrictMapView(
 
             Surface(
                 onClick = {
+                    hasUserPannedOrZoomed = true
                     camera = camera.copy(
                         zoom = (camera.zoom - 1.0).coerceIn(
                             MercatorMapProjection.MIN_ZOOM,
                             MercatorMapProjection.MAX_ZOOM
                         )
                     )
+                    if (interactivePins && pinMode != PinSelectionMode.NONE) {
+                        userCameraGeneration += 1
+                    }
                 },
                 shape = CircleShape,
                 color = CharcoalSurface.copy(alpha = 0.9f),
@@ -1186,6 +1505,91 @@ fun BijnorDistrictMapView(
                 }
             }
         }
+        } else if (showCompactZoomControls) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = 8.dp, end = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    onClick = onToggleSatellite,
+                    shape = CircleShape,
+                    color = CharcoalSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, if (isSatellite) SawariAmber else GlassBorder),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("map_compact_style_toggle")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = if (isSatellite) Icons.Rounded.Public else Icons.Rounded.Layers,
+                            contentDescription = "Toggle Street or Satellite Map",
+                            tint = if (isSatellite) SawariAmber else TextPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        hasUserPannedOrZoomed = true
+                        camera = camera.copy(
+                            zoom = (camera.zoom - 1.0).coerceIn(
+                                MercatorMapProjection.MIN_ZOOM,
+                                MercatorMapProjection.MAX_ZOOM
+                            )
+                        )
+                    },
+                    shape = CircleShape,
+                    color = CharcoalSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, GlassBorder),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("map_compact_zoom_out_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Remove,
+                            contentDescription = "Zoom Out",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                Surface(
+                    onClick = {
+                        hasUserPannedOrZoomed = true
+                        camera = camera.copy(
+                            zoom = (camera.zoom + 1.0).coerceIn(
+                                MercatorMapProjection.MIN_ZOOM,
+                                MercatorMapProjection.MAX_ZOOM
+                            )
+                        )
+                    },
+                    shape = CircleShape,
+                    color = CharcoalSurface.copy(alpha = 0.94f),
+                    border = BorderStroke(1.dp, GlassBorder),
+                    shadowElevation = 6.dp,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("map_compact_zoom_in_button")
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = "Zoom In",
+                            tint = TextPrimary,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+            }
         }
 
         // Bottom-end compact tile attribution
@@ -1197,8 +1601,13 @@ fun BijnorDistrictMapView(
                 shape = RoundedCornerShape(8.dp),
                 color = CharcoalSurface.copy(alpha = 0.82f)
             ) {
+                val isHindiTile = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                 Text(
-                    text = if (isSatellite) "HD Hybrid Map" else "HD Street Map",
+                    text = if (isSatellite) {
+                        if (isHindiTile) "HD सैटेलाइट नक्शा" else "HD Hybrid Map"
+                    } else {
+                        if (isHindiTile) "HD स्ट्रीट नक्शा" else "HD Street Map"
+                    },
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary,
                     modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
@@ -1206,7 +1615,7 @@ fun BijnorDistrictMapView(
             }
         }
 
-        if (interactivePins && pinMode != PinSelectionMode.NONE) {
+        if (interactivePins && pinMode != PinSelectionMode.NONE && showCenterPinConfirmBar) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomStart)
@@ -1217,10 +1626,13 @@ fun BijnorDistrictMapView(
                 Surface(
                     onClick = {
                         suppressNextAutoFit = true
-                        currentOnPinMoved(
-                            GeoPoint(camera.centerLat, camera.centerLng),
-                            currentPinMode
-                        )
+                        val centerPt = GeoPoint(camera.centerLat, camera.centerLng)
+                        val confirmHandler = currentOnCenterPinConfirmed
+                        if (confirmHandler != null) {
+                            confirmHandler(centerPt, currentPinMode)
+                        } else {
+                            currentOnPinMoved(centerPt, currentPinMode)
+                        }
                     },
                     shape = CircleShape,
                     color = CharcoalSurface.copy(alpha = 0.96f),
@@ -1238,19 +1650,22 @@ fun BijnorDistrictMapView(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.CenterFocusStrong,
-                            contentDescription = "Pin Center Location",
+                            contentDescription = "Confirm Center Location",
                             tint = if (pinMode == PinSelectionMode.PICKUP) SawariEmerald else SawariAmber,
                             modifier = Modifier.size(16.dp)
                         )
+                        val isHindiPin = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                         Text(
-                            text = if (pinMode == PinSelectionMode.PICKUP) {
-                                "Pin Pickup Here"
+                            text = centerPinConfirmLabel ?: if (pinMode == PinSelectionMode.PICKUP) {
+                                if (isHindiPin) "पिकअप कन्फर्म" else "Confirm Pickup"
                             } else {
-                                "Pin Drop Here"
+                                if (isHindiPin) "ड्रॉप कन्फर्म" else "Confirm Drop"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextPrimary,
-                            fontWeight = FontWeight.ExtraBold
+                            fontWeight = FontWeight.ExtraBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -1275,8 +1690,9 @@ fun BijnorDistrictMapView(
                                 tint = TextPrimary,
                                 modifier = Modifier.size(14.dp)
                             )
+                            val isHindiRoute = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                             Text(
-                                text = "Route",
+                                text = if (isHindiRoute) "रूट" else "Route",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -1288,3 +1704,278 @@ fun BijnorDistrictMapView(
         }
     }
 }
+
+private fun resolveMapVehicleType(raw: String?): VehicleType {
+    val clean = raw?.trim()?.uppercase().orEmpty()
+    return when {
+        clean.contains("AUTO") -> VehicleType.AUTO
+        clean.contains("RICKSHAW") || clean.contains("ERICK") -> VehicleType.E_RICKSHAW
+        clean.contains("CAR") || clean.contains("CAB") || clean.contains("TAXI") ||
+            clean.contains("SEDAN") || clean.contains("SUV") -> VehicleType.MINI_CAB
+        clean.contains("TRUCK") -> VehicleType.MINI_TRUCK
+        else -> VehicleType.fromRaw(raw)
+    }
+}
+
+/**
+ * Draws a crisp, unmistakable top-down vector icon for Bike, Auto-Rickshaw, E-Rickshaw,
+ * Car/Taxi, or Mini-Truck rotated along the captain's live heading bearing.
+ */
+private fun DrawScope.drawTopDownVehicleMarker(
+    center: Offset,
+    vehicleType: VehicleType,
+    bearingDeg: Double,
+    scale: Float = 1f
+) {
+    val dpUnit = density * scale
+    fun u(v: Float): Float = v * dpUnit
+
+    withTransform({
+        rotate(degrees = bearingDeg.toFloat(), pivot = center)
+    }) {
+        val cx = center.x
+        val cy = center.y
+
+        when (vehicleType) {
+            VehicleType.BIKE -> {
+                // Soft directional headlight beam
+                val beam = Path().apply {
+                    moveTo(cx, cy - u(10.5f))
+                    lineTo(cx - u(5.5f), cy - u(17f))
+                    lineTo(cx + u(5.5f), cy - u(17f))
+                    close()
+                }
+                drawPath(beam, color = Color(0xFFFDE68A).copy(alpha = 0.28f))
+                // Rear & front wheels
+                drawRoundRect(
+                    color = Color(0xFF334155),
+                    topLeft = Offset(cx - u(1.7f), cy + u(5.5f)),
+                    size = Size(u(3.4f), u(6.2f)),
+                    cornerRadius = CornerRadius(u(1.6f), u(1.6f))
+                )
+                drawRoundRect(
+                    color = Color(0xFF334155),
+                    topLeft = Offset(cx - u(1.6f), cy - u(11.8f)),
+                    size = Size(u(3.2f), u(5.6f)),
+                    cornerRadius = CornerRadius(u(1.6f), u(1.6f))
+                )
+                // Wide handlebar
+                drawLine(
+                    color = Color(0xFFE2E8F0),
+                    start = Offset(cx - u(6.5f), cy - u(6.2f)),
+                    end = Offset(cx + u(6.5f), cy - u(6.2f)),
+                    strokeWidth = u(2.0f),
+                    cap = StrokeCap.Round
+                )
+                // Fuel tank & chassis body (bright orange/amber)
+                drawRoundRect(
+                    color = Color(0xFFF59E0B),
+                    topLeft = Offset(cx - u(3.2f), cy - u(6.5f)),
+                    size = Size(u(6.4f), u(13.2f)),
+                    cornerRadius = CornerRadius(u(3.0f), u(3.0f))
+                )
+                // Rider helmet + seat contrast
+                drawCircle(
+                    color = Color(0xFFFFFFFF),
+                    radius = u(2.6f),
+                    center = Offset(cx, cy - u(0.8f))
+                )
+                drawCircle(
+                    color = Color(0xFF1E293B),
+                    radius = u(1.7f),
+                    center = Offset(cx, cy + u(2.5f))
+                )
+                // Glowing headlight
+                drawCircle(
+                    color = Color(0xFFFEF08A),
+                    radius = u(1.6f),
+                    center = Offset(cx, cy - u(9.2f))
+                )
+            }
+
+            VehicleType.AUTO -> {
+                // Classic Indian 3-wheeler Yellow-Black Auto-Rickshaw top-down
+                // Front wheel + mudguard
+                drawRoundRect(
+                    color = Color(0xFFFBBF24),
+                    topLeft = Offset(cx - u(2.1f), cy - u(12.2f)),
+                    size = Size(u(4.2f), u(4.5f)),
+                    cornerRadius = CornerRadius(u(2.1f), u(2.1f))
+                )
+                // Rear wheels edge hints
+                drawRoundRect(
+                    color = Color(0xFF334155),
+                    topLeft = Offset(cx - u(7.8f), cy + u(4.5f)),
+                    size = Size(u(2.2f), u(5.0f)),
+                    cornerRadius = CornerRadius(u(1f), u(1f))
+                )
+                drawRoundRect(
+                    color = Color(0xFF334155),
+                    topLeft = Offset(cx + u(5.6f), cy + u(4.5f)),
+                    size = Size(u(2.2f), u(5.0f)),
+                    cornerRadius = CornerRadius(u(1f), u(1f))
+                )
+                // Tapered yellow-amber front body + wide rear cabin
+                val autoHull = Path().apply {
+                    moveTo(cx - u(2.8f), cy - u(9.5f))
+                    lineTo(cx + u(2.8f), cy - u(9.5f))
+                    lineTo(cx + u(6.8f), cy - u(3.5f))
+                    lineTo(cx + u(6.8f), cy + u(10.0f))
+                    lineTo(cx - u(6.8f), cy + u(10.0f))
+                    lineTo(cx - u(6.8f), cy - u(3.5f))
+                    close()
+                }
+                drawPath(autoHull, color = Color(0xFFF59E0B))
+                // Black fabric canopy hood over passenger cabin
+                drawRoundRect(
+                    color = Color(0xFF1F2937),
+                    topLeft = Offset(cx - u(6.2f), cy - u(3.8f)),
+                    size = Size(u(12.4f), u(13.0f)),
+                    cornerRadius = CornerRadius(u(2.4f), u(2.4f))
+                )
+                // Yellow roof stripe for instant Auto recognition
+                drawRoundRect(
+                    color = Color(0xFFFDE047),
+                    topLeft = Offset(cx - u(5.0f), cy - u(2.2f)),
+                    size = Size(u(10.0f), u(1.8f)),
+                    cornerRadius = CornerRadius(u(0.9f), u(0.9f))
+                )
+                // Curved windshield
+                drawLine(
+                    color = Color(0xFFBAE6FD),
+                    start = Offset(cx - u(4.2f), cy - u(5.8f)),
+                    end = Offset(cx + u(4.2f), cy - u(5.8f)),
+                    strokeWidth = u(2.0f),
+                    cap = StrokeCap.Round
+                )
+                // Headlight
+                drawCircle(color = Color(0xFFFEF9C3), radius = u(1.4f), center = Offset(cx, cy - u(9.8f)))
+            }
+
+            VehicleType.E_RICKSHAW -> {
+                // Eco Emerald-Teal E-Rickshaw top-down with bright canopy & ribbed roof
+                // Front wheel cowl
+                drawRoundRect(
+                    color = Color(0xFF059669),
+                    topLeft = Offset(cx - u(2.0f), cy - u(12.4f)),
+                    size = Size(u(4.0f), u(4.4f)),
+                    cornerRadius = CornerRadius(u(2.0f), u(2.0f))
+                )
+                // Front tapered cowl
+                val eNose = Path().apply {
+                    moveTo(cx - u(3.0f), cy - u(9.5f))
+                    lineTo(cx + u(3.0f), cy - u(9.5f))
+                    lineTo(cx + u(7.2f), cy - u(4.0f))
+                    lineTo(cx - u(7.2f), cy - u(4.0f))
+                    close()
+                }
+                drawPath(eNose, color = Color(0xFF10B981))
+                // Wide rectangular canopy roof (signature E-Rickshaw silhouette)
+                drawRoundRect(
+                    color = Color(0xFF34D399),
+                    topLeft = Offset(cx - u(7.4f), cy - u(4.2f)),
+                    size = Size(u(14.8f), u(15.2f)),
+                    cornerRadius = CornerRadius(u(2.2f), u(2.2f))
+                )
+                // Roof support trim & center eco stripe
+                drawRoundRect(
+                    color = Color(0xFF065F46),
+                    topLeft = Offset(cx - u(5.6f), cy - u(2.2f)),
+                    size = Size(u(11.2f), u(11.2f)),
+                    cornerRadius = CornerRadius(u(1.4f), u(1.4f))
+                )
+                // Two bright roof bars / solar ribs
+                drawLine(
+                    color = Color(0xFFA7F3D0),
+                    start = Offset(cx - u(4.2f), cy + u(1.0f)),
+                    end = Offset(cx + u(4.2f), cy + u(1.0f)),
+                    strokeWidth = u(1.5f),
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color(0xFFA7F3D0),
+                    start = Offset(cx - u(4.2f), cy + u(5.2f)),
+                    end = Offset(cx + u(4.2f), cy + u(5.2f)),
+                    strokeWidth = u(1.5f),
+                    cap = StrokeCap.Round
+                )
+                // Curved front glass windshield
+                drawLine(
+                    color = Color(0xFFE0F2FE),
+                    start = Offset(cx - u(5.0f), cy - u(5.4f)),
+                    end = Offset(cx + u(5.0f), cy - u(5.4f)),
+                    strokeWidth = u(2.0f),
+                    cap = StrokeCap.Round
+                )
+                // Bright EV headlight
+                drawCircle(color = Color(0xFFFEF08A), radius = u(1.5f), center = Offset(cx, cy - u(9.8f)))
+            }
+
+            VehicleType.MINI_CAB -> {
+                // Sleek 4-wheeler Car / Taxi top-down
+                // Side mirrors
+                drawRoundRect(
+                    color = Color(0xFFE2E8F0),
+                    topLeft = Offset(cx - u(8.2f), cy - u(4.5f)),
+                    size = Size(u(2.2f), u(2.0f)),
+                    cornerRadius = CornerRadius(u(0.8f), u(0.8f))
+                )
+                drawRoundRect(
+                    color = Color(0xFFE2E8F0),
+                    topLeft = Offset(cx + u(6.0f), cy - u(4.5f)),
+                    size = Size(u(2.2f), u(2.0f)),
+                    cornerRadius = CornerRadius(u(0.8f), u(0.8f))
+                )
+                // Main sculpted car body
+                drawRoundRect(
+                    color = Color(0xFFF8FAFC),
+                    topLeft = Offset(cx - u(6.5f), cy - u(12.5f)),
+                    size = Size(u(13.0f), u(25.0f)),
+                    cornerRadius = CornerRadius(u(4.2f), u(4.2f))
+                )
+                // Sky-blue roof accent & cabin glass
+                drawRoundRect(
+                    color = Color(0xFF0F172A),
+                    topLeft = Offset(cx - u(5.0f), cy - u(6.2f)),
+                    size = Size(u(10.0f), u(14.2f)),
+                    cornerRadius = CornerRadius(u(2.6f), u(2.6f))
+                )
+                // Metallic roof panel inside glass frame
+                drawRoundRect(
+                    color = Color(0xFF38BDF8),
+                    topLeft = Offset(cx - u(4.0f), cy - u(1.8f)),
+                    size = Size(u(8.0f), u(6.8f)),
+                    cornerRadius = CornerRadius(u(1.6f), u(1.6f))
+                )
+                // Headlights & Taillights
+                drawCircle(color = Color(0xFFFEF08A), radius = u(1.3f), center = Offset(cx - u(3.8f), cy - u(11.3f)))
+                drawCircle(color = Color(0xFFFEF08A), radius = u(1.3f), center = Offset(cx + u(3.8f), cy - u(11.3f)))
+                drawCircle(color = Color(0xFFEF4444), radius = u(1.2f), center = Offset(cx - u(3.8f), cy + u(11.3f)))
+                drawCircle(color = Color(0xFFEF4444), radius = u(1.2f), center = Offset(cx + u(3.8f), cy + u(11.3f)))
+            }
+
+            VehicleType.MINI_TRUCK -> {
+                // Mini-Truck cab + cargo bed top-down
+                drawRoundRect(
+                    color = Color(0xFF94A3B8),
+                    topLeft = Offset(cx - u(6.6f), cy - u(2.5f)),
+                    size = Size(u(13.2f), u(14.5f)),
+                    cornerRadius = CornerRadius(u(1.8f), u(1.8f))
+                )
+                drawRoundRect(
+                    color = Color(0xFFF59E0B),
+                    topLeft = Offset(cx - u(6.0f), cy - u(12.2f)),
+                    size = Size(u(12.0f), u(9.0f)),
+                    cornerRadius = CornerRadius(u(2.6f), u(2.6f))
+                )
+                drawRoundRect(
+                    color = Color(0xFF0F172A),
+                    topLeft = Offset(cx - u(4.8f), cy - u(10.0f)),
+                    size = Size(u(9.6f), u(3.4f)),
+                    cornerRadius = CornerRadius(u(1.2f), u(1.2f))
+                )
+            }
+        }
+    }
+}
+

@@ -147,6 +147,70 @@ object BijnorGeoFence {
 
     const val ARRIVAL_PROXIMITY_METERS = 200.0
 
+    private val ADMIN_OR_NOISE_REGEX = Regex(
+        """\b(tehsil|tahsil|district|division|mandal|sub-?district|taluk|taluka|pargana|development\s+block|cd\s+block)\b""",
+        RegexOption.IGNORE_CASE
+    )
+    private val PLUS_CODE_REGEX = Regex("""^[A-Za-z0-9]{2,8}\+[A-Za-z0-9]{2,4}(?:\b.*)?$""")
+    private val PURE_NUMBER_OR_PIN_REGEX = Regex("""^\d{1,6}[a-zA-Z]?$""")
+
+    private val BIJNOR_PROMINENT_LOCALITIES: List<BijnorZoneAnchor> = listOf(
+        BijnorZoneAnchor("Shakti Chowk, Bijnor", 29.3761, 78.1362),
+        BijnorZoneAnchor("Civil Lines, Bijnor", 29.3755, 78.1355),
+        BijnorZoneAnchor("Sadar Bazar, Bijnor", 29.3712, 78.1342),
+        BijnorZoneAnchor("District Hospital, Bijnor", 29.3748, 78.1410),
+        BijnorZoneAnchor("Bijnor Railway Station", 29.3736, 78.1338),
+        BijnorZoneAnchor("Bijnor Bus Stand", 29.3709, 78.1375),
+        BijnorZoneAnchor("Judges Colony, Bijnor", 29.3792, 78.1398),
+        BijnorZoneAnchor("Collectorate, Bijnor", 29.3772, 78.1344),
+        BijnorZoneAnchor("Avas Vikas, Bijnor", 29.3832, 78.1435),
+        BijnorZoneAnchor("Nai Basti, Bijnor", 29.3690, 78.1395),
+        BijnorZoneAnchor("Chandpur Chungi, Bijnor", 29.3645, 78.1432),
+        BijnorZoneAnchor("Najibabad Road, Bijnor", 29.3885, 78.1460),
+        BijnorZoneAnchor("Nagina Road, Bijnor", 29.3728, 78.1510),
+        BijnorZoneAnchor("Meerut Road, Bijnor", 29.3688, 78.1242),
+        BijnorZoneAnchor("Ganga Bairaj, Bijnor", 29.3775, 78.0402)
+    )
+
+    val PROMINENT_LOCALITY_LOCATIONS: List<BijnorLocation> =
+        (BIJNOR_PROMINENT_LOCALITIES + BIJNOR_ZONE_ANCHORS).distinctBy { it.name }.map { anchor ->
+            BijnorLocation(
+                displayName = anchor.name,
+                lat = anchor.lat,
+                lng = anchor.lng
+            )
+        }
+
+    fun isAdministrativeOrNoiseToken(raw: String): Boolean {
+        val clean = raw.trim()
+        if (clean.isBlank()) return true
+        val lower = clean.lowercase(Locale.US)
+        if (lower in setOf(
+                "india",
+                "bharat",
+                "uttar pradesh",
+                "up",
+                "u.p.",
+                "unnamed",
+                "unnamed road",
+                "unnamed street",
+                "yes",
+                "no",
+                "building",
+                "bijnor district",
+                "district bijnor",
+                "bijnor division",
+                "moradabad division"
+            )
+        ) {
+            return true
+        }
+        if (PURE_NUMBER_OR_PIN_REGEX.matches(clean)) return true
+        if (PLUS_CODE_REGEX.matches(clean)) return true
+        if (ADMIN_OR_NOISE_REGEX.containsMatchIn(clean)) return true
+        return false
+    }
+
     fun resolveNearestAreaName(lat: Double, lng: Double, isPickup: Boolean = true): String {
         val nearest = BIJNOR_ZONE_ANCHORS.minByOrNull { anchor ->
             calculateStraightDistanceMeters(lat, lng, anchor.lat, anchor.lng)
@@ -156,6 +220,64 @@ object BijnorGeoFence {
         } else {
             "Selected Drop Area, Bijnor"
         }
+    }
+
+    /**
+     * Resolves the closest prominent local chowk, mohalla, road, or landmark inside Bijnor
+     * before falling back to town centers so users see recognizable local places.
+     */
+    fun resolveNearestProminentLocality(lat: Double, lng: Double, isPickup: Boolean = true): String {
+        val closestLocal = BIJNOR_PROMINENT_LOCALITIES
+            .map { anchor -> anchor to calculateStraightDistanceMeters(lat, lng, anchor.lat, anchor.lng) }
+            .minByOrNull { it.second }
+        if (closestLocal != null && closestLocal.second <= 2500.0) {
+            return closestLocal.first.name
+        }
+        return resolveNearestAreaName(lat, lng, isPickup)
+    }
+
+    /**
+     * Formats reverse/forward geocoding parts into a clean, prominent local place name,
+     * stripping large administrative names (Tehsil, District, State, Country, PIN codes, Plus Codes).
+     */
+    fun formatProminentLocalLabel(
+        candidates: List<String>,
+        lat: Double? = null,
+        lng: Double? = null,
+        isPickup: Boolean = true
+    ): String {
+        val cleanedParts = mutableListOf<String>()
+        val seenLower = mutableSetOf<String>()
+        for (candidate in candidates) {
+            val subParts = candidate.split(",")
+            for (rawPart in subParts) {
+                val part = rawPart
+                    .replace(RAW_COORDS_REGEX, "")
+                    .replace(Regex("""\s{2,}"""), " ")
+                    .trim()
+                    .trimEnd(',', '-', '•')
+                    .trim()
+                if (part.isBlank() || isAdministrativeOrNoiseToken(part)) continue
+                val lower = part.lowercase(Locale.US)
+                if (seenLower.any { it == lower || it.contains(lower) || (lower.contains(it) && it.length >= 5) }) {
+                    continue
+                }
+                seenLower.add(lower)
+                cleanedParts.add(part)
+                if (cleanedParts.size >= 2) break
+            }
+            if (cleanedParts.size >= 2) break
+        }
+
+        val joined = cleanedParts.joinToString(", ").trim()
+        if (joined.isBlank() || joined.equals("Bijnor", ignoreCase = true) || joined.equals("Bijnor City", ignoreCase = true)) {
+            return if (lat != null && lng != null && lat != 0.0 && lng != 0.0) {
+                resolveNearestProminentLocality(lat, lng, isPickup)
+            } else {
+                joined.ifBlank { if (isPickup) "Current Pickup Location" else "Selected Drop Area" }
+            }
+        }
+        return joined
     }
 
     /**
@@ -729,17 +851,17 @@ class BijnorGeocodingService(private val context: Context) {
                     }
                     addresses.forEach { addr ->
                         if (BijnorGeoFence.isInsideBijnorBounds(addr.latitude, addr.longitude)) {
-                            val label = listOfNotNull(
-                                addr.featureName?.takeIf { !it.matches(Regex("^\\d+$")) },
-                                addr.thoroughfare,
-                                addr.subLocality,
-                                addr.locality ?: addr.subAdminArea ?: "Bijnor"
-                            ).map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .distinct()
-                                .take(3)
-                                .joinToString(", ")
-                                .ifBlank { BijnorGeoFence.formatCoordinatesLabel(addr.latitude, addr.longitude) }
+                            val label = BijnorGeoFence.formatProminentLocalLabel(
+                                candidates = listOfNotNull(
+                                    addr.premises,
+                                    addr.featureName,
+                                    addr.thoroughfare,
+                                    addr.subLocality,
+                                    addr.locality
+                                ),
+                                lat = addr.latitude,
+                                lng = addr.longitude
+                            )
                             results.add(BijnorLocation(label, addr.latitude, addr.longitude))
                         }
                     }
@@ -769,13 +891,21 @@ class BijnorGeocodingService(private val context: Context) {
                         val lat = obj.optString("lat").toDoubleOrNull() ?: continue
                         val lng = obj.optString("lon").toDoubleOrNull() ?: continue
                         if (BijnorGeoFence.isInsideBijnorBounds(lat, lng)) {
-                            val label = obj.optString("display_name")
-                                .split(",")
-                                .map { it.trim() }
-                                .filter { it.isNotBlank() }
-                                .take(3)
-                                .joinToString(", ")
-                                .ifBlank { BijnorGeoFence.formatCoordinatesLabel(lat, lng) }
+                            val addrObj = obj.optJSONObject("address")
+                            val candidates = buildList {
+                                obj.optString("name").takeIf { it.isNotBlank() }?.let { add(it) }
+                                if (addrObj != null) {
+                                    listOf(
+                                        "amenity", "shop", "healthcare", "tourism", "leisure",
+                                        "road", "neighbourhood", "residential", "quarter", "suburb",
+                                        "locality", "village", "hamlet", "town", "city"
+                                    ).forEach { key ->
+                                        addrObj.optString(key).takeIf { it.isNotBlank() }?.let { add(it) }
+                                    }
+                                }
+                                add(obj.optString("display_name"))
+                            }
+                            val label = BijnorGeoFence.formatProminentLocalLabel(candidates, lat, lng)
                             results.add(BijnorLocation(label, lat, lng))
                         }
                     }
@@ -807,14 +937,17 @@ class BijnorGeocodingService(private val context: Context) {
                                 val lat = coords.optDouble(1, Double.NaN)
                                 if (lat.isNaN() || lng.isNaN() || !BijnorGeoFence.isInsideBijnorBounds(lat, lng)) continue
                                 val props = f.optJSONObject("properties")
-                                val label = listOfNotNull(
-                                    props?.optString("name")?.takeIf { it.isNotBlank() },
-                                    props?.optString("street")?.takeIf { it.isNotBlank() },
-                                    props?.optString("city")?.takeIf { it.isNotBlank() }
-                                        ?: props?.optString("county")?.takeIf { it.isNotBlank() }
-                                        ?: "Bijnor"
-                                ).distinct().take(3).joinToString(", ")
-                                    .ifBlank { BijnorGeoFence.formatCoordinatesLabel(lat, lng) }
+                                val label = BijnorGeoFence.formatProminentLocalLabel(
+                                    candidates = listOfNotNull(
+                                        props?.optString("name")?.takeIf { it.isNotBlank() },
+                                        props?.optString("street")?.takeIf { it.isNotBlank() },
+                                        props?.optString("district")?.takeIf { it.isNotBlank() },
+                                        props?.optString("locality")?.takeIf { it.isNotBlank() },
+                                        props?.optString("city")?.takeIf { it.isNotBlank() }
+                                    ),
+                                    lat = lat,
+                                    lng = lng
+                                )
                                 results.add(BijnorLocation(label, lat, lng))
                             }
                         }
@@ -846,35 +979,41 @@ class BijnorGeocodingService(private val context: Context) {
             return@withContext "Outside Bijnor District"
         }
 
-        // 1. Prefer Android Geocoder first for accurate Indian village, mohalla & road names
+        // 1. Prefer Android Geocoder first for accurate Indian POI, chowk, mohalla & street names
         if (Geocoder.isPresent()) {
             try {
                 val geocoder = Geocoder(context, Locale.getDefault())
                 val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     var foundList = emptyList<android.location.Address>()
                     val latch = java.util.concurrent.CountDownLatch(1)
-                    geocoder.getFromLocation(lat, lng, 1) { found ->
+                    geocoder.getFromLocation(lat, lng, 3) { found ->
                         foundList = found
                         latch.countDown()
                     }
                     latch.await(3, TimeUnit.SECONDS)
                     foundList
                 } else {
-                    geocoder.getFromLocation(lat, lng, 1).orEmpty()
+                    geocoder.getFromLocation(lat, lng, 3).orEmpty()
                 }
-                val addr = list.firstOrNull()
-                if (addr != null) {
-                    val label = listOfNotNull(
-                        addr.thoroughfare?.takeIf { it.isNotBlank() },
+                for (addr in list) {
+                    val candidates = listOfNotNull(
+                        addr.premises?.takeIf { it.isNotBlank() },
                         addr.featureName?.takeIf {
                             it.isNotBlank() &&
-                                !it.matches(Regex("^\\d+$")) &&
-                                !it.contains("+")
+                                !it.equals(addr.locality, ignoreCase = true) &&
+                                !it.equals(addr.subAdminArea, ignoreCase = true) &&
+                                !it.equals(addr.adminArea, ignoreCase = true)
                         },
+                        addr.thoroughfare?.takeIf { it.isNotBlank() },
                         addr.subLocality?.takeIf { it.isNotBlank() },
-                        addr.locality?.takeIf { it.isNotBlank() } ?: "Bijnor"
-                    ).distinct().take(3).joinToString(", ")
-                    if (label.isNotBlank() && !label.equals("Bijnor", ignoreCase = true)) {
+                        addr.locality?.takeIf { it.isNotBlank() }
+                    )
+                    val label = BijnorGeoFence.formatProminentLocalLabel(candidates)
+                    if (label.isNotBlank() &&
+                        !label.equals("Bijnor", ignoreCase = true) &&
+                        !label.equals("Current Pickup Location", ignoreCase = true) &&
+                        !label.equals("Selected Drop Area", ignoreCase = true)
+                    ) {
                         return@withContext label
                     }
                 }
@@ -883,7 +1022,7 @@ class BijnorGeocodingService(private val context: Context) {
             }
         }
 
-        // 2. Fallback to OSM Nominatim at zoom=18 with explicit village/hamlet/road extraction
+        // 2. Fallback to OSM Nominatim at zoom=18 prioritizing local POIs, roads, mohallas & villages (skipping Tehsil/District/State)
         try {
             val url = "https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&addressdetails=1&lat=$lat&lon=$lng"
             val request = Request.Builder()
@@ -894,36 +1033,96 @@ class BijnorGeocodingService(private val context: Context) {
                 if (response.isSuccessful) {
                     val json = JSONObject(response.body?.string().orEmpty())
                     val addr = json.optJSONObject("address")
-                    if (addr != null) {
-                        val detailed = listOfNotNull(
-                            addr.optString("road").takeIf { it.isNotBlank() },
-                            addr.optString("neighbourhood").takeIf { it.isNotBlank() }
-                                ?: addr.optString("suburb").takeIf { it.isNotBlank() },
-                            addr.optString("village").takeIf { it.isNotBlank() }
-                                ?: addr.optString("hamlet").takeIf { it.isNotBlank() }
-                                ?: addr.optString("town").takeIf { it.isNotBlank() }
-                                ?: addr.optString("city").takeIf { it.isNotBlank() },
-                            "Bijnor"
-                        ).distinct().take(3).joinToString(", ")
-                        if (detailed.isNotBlank() && !detailed.equals("Bijnor", ignoreCase = true)) {
+                    val localCandidates = buildList {
+                        json.optString("name").takeIf { it.isNotBlank() }?.let { add(it) }
+                        if (addr != null) {
+                            listOf(
+                                "amenity",
+                                "shop",
+                                "healthcare",
+                                "tourism",
+                                "leisure",
+                                "public_transport",
+                                "railway",
+                                "historic",
+                                "road",
+                                "neighbourhood",
+                                "residential",
+                                "quarter",
+                                "suburb",
+                                "locality",
+                                "village",
+                                "hamlet",
+                                "town",
+                                "city"
+                            ).forEach { key ->
+                                addr.optString(key).takeIf { it.isNotBlank() }?.let { add(it) }
+                            }
+                        }
+                    }
+                    if (localCandidates.isNotEmpty()) {
+                        val detailed = BijnorGeoFence.formatProminentLocalLabel(localCandidates)
+                        if (detailed.isNotBlank() &&
+                            !detailed.equals("Bijnor", ignoreCase = true) &&
+                            !detailed.equals("Current Pickup Location", ignoreCase = true) &&
+                            !detailed.equals("Selected Drop Area", ignoreCase = true)
+                        ) {
                             return@withContext detailed
                         }
                     }
-                    val name = json.optString("display_name")
-                        .split(",")
-                        .map { it.trim() }
-                        .filter { it.isNotBlank() }
-                        .take(3)
-                        .joinToString(", ")
-                        .trim()
-                    if (name.isNotBlank()) return@withContext name
+                    val displayNameFallback = BijnorGeoFence.formatProminentLocalLabel(
+                        listOf(json.optString("display_name"))
+                    )
+                    if (displayNameFallback.isNotBlank() &&
+                        !displayNameFallback.equals("Bijnor", ignoreCase = true) &&
+                        !displayNameFallback.equals("Current Pickup Location", ignoreCase = true) &&
+                        !displayNameFallback.equals("Selected Drop Area", ignoreCase = true)
+                    ) {
+                        return@withContext displayNameFallback
+                    }
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through to Photon reverse below
+        }
+
+        // 3. Photon reverse fallback for rural villages & local landmarks
+        try {
+            val url = "https://photon.komoot.io/reverse?lat=$lat&lon=$lng"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "SawariAndroidApp/1.0")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val json = JSONObject(response.body?.string().orEmpty())
+                    val first = json.optJSONArray("features")?.optJSONObject(0)
+                    val props = first?.optJSONObject("properties")
+                    if (props != null) {
+                        val label = BijnorGeoFence.formatProminentLocalLabel(
+                            listOfNotNull(
+                                props.optString("name").takeIf { it.isNotBlank() },
+                                props.optString("street").takeIf { it.isNotBlank() },
+                                props.optString("district").takeIf { it.isNotBlank() },
+                                props.optString("locality").takeIf { it.isNotBlank() },
+                                props.optString("city").takeIf { it.isNotBlank() }
+                            )
+                        )
+                        if (label.isNotBlank() &&
+                            !label.equals("Bijnor", ignoreCase = true) &&
+                            !label.equals("Current Pickup Location", ignoreCase = true) &&
+                            !label.equals("Selected Drop Area", ignoreCase = true)
+                        ) {
+                            return@withContext label
+                        }
+                    }
                 }
             }
         } catch (_: Exception) {
             // Fallback below
         }
 
-        BijnorGeoFence.formatCoordinatesLabel(lat, lng)
+        BijnorGeoFence.resolveNearestProminentLocality(lat, lng)
     }
 }
 

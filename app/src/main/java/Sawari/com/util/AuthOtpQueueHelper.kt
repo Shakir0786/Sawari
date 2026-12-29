@@ -1,9 +1,10 @@
 package Sawari.com.util
 
 import java.security.SecureRandom
+import java.util.Locale
 
 const val AUTH_OTP_TTL_MS = 300_000L
-const val AUTH_OTP_RESEND_COOLDOWN_SEC = 30
+const val AUTH_OTP_RESEND_COOLDOWN_SEC = 300
 
 sealed interface AuthOtpValidationResult {
     data object Valid : AuthOtpValidationResult
@@ -15,6 +16,13 @@ object AuthOtpQueueHelper {
 
     fun generateSixDigitOtp(): String =
         (100_000 + secureRandom.nextInt(900_000)).toString()
+
+    fun formatOtpResendCountdown(secondsRemaining: Int): String {
+        val clamped = secondsRemaining.coerceAtLeast(0)
+        val minutes = clamped / 60
+        val seconds = clamped % 60
+        return String.format(Locale.US, "%02d:%02d", minutes, seconds)
+    }
 
     fun normalizeIndianPhone(rawPhone: String): String =
         rawPhone.filter { it.isDigit() }.takeLast(10)

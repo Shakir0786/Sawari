@@ -1488,6 +1488,35 @@ class SawariGrowthRepository(
                 )
             )
 
+            val userWalletBannerEnabled = firstBoolAcross(
+                userNestedSources,
+                listOf("walletBannerEnabled", "wallet_banner_enabled", "walletBanner")
+            ) ?: firstBoolAcross(
+                rootSettingsSources,
+                listOf(
+                    "userWalletBannerEnabled", "user_wallet_banner_enabled",
+                    "walletBannerEnabled", "wallet_banner_enabled",
+                    "passengerWalletBannerEnabled", "passenger_wallet_banner_enabled"
+                )
+            )
+
+            val userHistoryBannerEnabled = firstBoolAcross(
+                userNestedSources,
+                listOf(
+                    "historyBannerEnabled", "history_banner_enabled",
+                    "rideHistoryBannerEnabled", "ride_history_banner_enabled",
+                    "historyBanner"
+                )
+            ) ?: firstBoolAcross(
+                rootSettingsSources,
+                listOf(
+                    "userHistoryBannerEnabled", "user_history_banner_enabled",
+                    "userRideHistoryBannerEnabled", "user_ride_history_banner_enabled",
+                    "historyBannerEnabled", "history_banner_enabled",
+                    "passengerHistoryBannerEnabled", "passenger_history_banner_enabled"
+                )
+            )
+
             val userInterstitialEnabled = firstBoolAcross(
                 userNestedSources,
                 listOf(
@@ -1592,6 +1621,33 @@ class SawariGrowthRepository(
                 )
             )
 
+            val captainWalletBannerEnabled = firstBoolAcross(
+                captainNestedSources,
+                listOf("walletBannerEnabled", "wallet_banner_enabled", "walletBanner")
+            ) ?: firstBoolAcross(
+                rootSettingsSources,
+                listOf(
+                    "captainWalletBannerEnabled", "captain_wallet_banner_enabled",
+                    "driverWalletBannerEnabled", "driver_wallet_banner_enabled"
+                )
+            )
+
+            val captainHistoryBannerEnabled = firstBoolAcross(
+                captainNestedSources,
+                listOf(
+                    "historyBannerEnabled", "history_banner_enabled",
+                    "rideHistoryBannerEnabled", "ride_history_banner_enabled",
+                    "historyBanner"
+                )
+            ) ?: firstBoolAcross(
+                rootSettingsSources,
+                listOf(
+                    "captainHistoryBannerEnabled", "captain_history_banner_enabled",
+                    "captainRideHistoryBannerEnabled", "captain_ride_history_banner_enabled",
+                    "driverHistoryBannerEnabled", "driver_history_banner_enabled"
+                )
+            )
+
             val userAppId = firstStrAcross(userNestedSources, listOf("appId", "app_id", "admobAppId", "admob_app_id"))
                 ?: firstStrAcross(rootSettingsSources, listOf("userAppId", "user_app_id", "appId", "app_id", "admobAppId"))
 
@@ -1607,6 +1663,28 @@ class SawariGrowthRepository(
                     "userBannerAdUnitId", "user_banner_ad_unit_id",
                     "userBannerUnitId", "user_banner_unit_id",
                     "bannerAdUnitId", "banner_ad_unit_id"
+                )
+            )
+
+            val userWalletBannerUnitId = firstStrAcross(
+                userNestedSources,
+                listOf("walletBannerAdUnitId", "wallet_banner_ad_unit_id", "walletBannerUnitId", "wallet_banner_unit_id")
+            ) ?: firstStrAcross(
+                rootSettingsSources,
+                listOf(
+                    "userWalletBannerAdUnitId", "user_wallet_banner_ad_unit_id",
+                    "walletBannerAdUnitId", "wallet_banner_ad_unit_id"
+                )
+            )
+
+            val userHistoryBannerUnitId = firstStrAcross(
+                userNestedSources,
+                listOf("historyBannerAdUnitId", "history_banner_ad_unit_id", "historyBannerUnitId", "history_banner_unit_id")
+            ) ?: firstStrAcross(
+                rootSettingsSources,
+                listOf(
+                    "userHistoryBannerAdUnitId", "user_history_banner_ad_unit_id",
+                    "historyBannerAdUnitId", "history_banner_ad_unit_id"
                 )
             )
 
@@ -1655,6 +1733,28 @@ class SawariGrowthRepository(
                     "captainBannerAdUnitId", "captain_banner_ad_unit_id",
                     "captainBannerUnitId", "captain_banner_unit_id",
                     "bannerAdUnitId", "banner_ad_unit_id"
+                )
+            )
+
+            val captainWalletBannerUnitId = firstStrAcross(
+                captainNestedSources,
+                listOf("walletBannerAdUnitId", "wallet_banner_ad_unit_id", "walletBannerUnitId", "wallet_banner_unit_id")
+            ) ?: firstStrAcross(
+                rootSettingsSources,
+                listOf(
+                    "captainWalletBannerAdUnitId", "captain_wallet_banner_ad_unit_id",
+                    "captainWalletBannerUnitId", "captain_wallet_banner_unit_id"
+                )
+            )
+
+            val captainHistoryBannerUnitId = firstStrAcross(
+                captainNestedSources,
+                listOf("historyBannerAdUnitId", "history_banner_ad_unit_id", "historyBannerUnitId", "history_banner_unit_id")
+            ) ?: firstStrAcross(
+                rootSettingsSources,
+                listOf(
+                    "captainHistoryBannerAdUnitId", "captain_history_banner_ad_unit_id",
+                    "captainHistoryBannerUnitId", "captain_history_banner_unit_id"
                 )
             )
 
@@ -1711,6 +1811,10 @@ class SawariGrowthRepository(
                     appOpenEnabled = userAppOpenEnabled,
                     remoteAppOpenAdUnitId = userAppOpenUnitId,
                     fallbackAppOpenAdUnitId = centralConfig.effectiveAppOpenAdUnitId,
+                    walletBannerEnabled = userWalletBannerEnabled,
+                    remoteWalletBannerAdUnitId = userWalletBannerUnitId,
+                    historyBannerEnabled = userHistoryBannerEnabled,
+                    remoteHistoryBannerAdUnitId = userHistoryBannerUnitId,
                     updatedAt = updatedAt
                 ),
                 captain = resolveAdMobInterfaceSettings(
@@ -1729,6 +1833,10 @@ class SawariGrowthRepository(
                     appOpenEnabled = captainAppOpenEnabled,
                     remoteAppOpenAdUnitId = captainAppOpenUnitId,
                     fallbackAppOpenAdUnitId = centralConfig.effectiveAppOpenAdUnitId,
+                    walletBannerEnabled = captainWalletBannerEnabled,
+                    remoteWalletBannerAdUnitId = captainWalletBannerUnitId,
+                    historyBannerEnabled = captainHistoryBannerEnabled,
+                    remoteHistoryBannerAdUnitId = captainHistoryBannerUnitId,
                     updatedAt = updatedAt
                 ),
                 updatedAt = updatedAt

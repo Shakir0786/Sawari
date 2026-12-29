@@ -66,6 +66,8 @@ import Sawari.com.ui.theme.SawariEmeraldBright
 import Sawari.com.ui.theme.SawariEmeraldSurface
 import Sawari.com.ui.theme.TextPrimary
 import Sawari.com.ui.theme.TextSecondary
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.sawariTextFieldColors
 
 /**
@@ -84,6 +86,7 @@ internal fun CaptainWithdrawalBottomSheet(
     onSubmitWithdrawal: (String, Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val parsedAmount = withdrawAmountText.toLongOrNull() ?: 0L
     val isBelowMin = parsedAmount in 1L until minWithdrawal
@@ -135,13 +138,13 @@ internal fun CaptainWithdrawalBottomSheet(
                     }
                     Column {
                         Text(
-                            text = "Withdraw to UPI",
+                            text = strings.tr("Withdraw to UPI", "UPI में निकासी करें"),
                             style = MaterialTheme.typography.titleLarge,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Withdrawable Main Wallet: ${captain.formattedPromoWalletBalance}",
+                            text = "${strings.tr("Withdrawable Main Wallet", "निकासी योग्य मुख्य वॉलेट")}: ${captain.formattedPromoWalletBalance}",
                             style = MaterialTheme.typography.labelMedium,
                             color = SawariEmerald,
                             fontWeight = FontWeight.Bold
@@ -171,7 +174,10 @@ internal fun CaptainWithdrawalBottomSheet(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "Bonus Wallet (${captain.formattedBonusWalletBalance}) is non-withdrawable and can only be used to buy Duty Passes.",
+                            text = strings.tr(
+                                "Bonus Wallet (${captain.formattedBonusWalletBalance}) is non-withdrawable and can only be used to buy Duty Passes.",
+                                "बोनस वॉलेट (${captain.formattedBonusWalletBalance}) निकाला नहीं जा सकता और इसका उपयोग केवल ड्यूटी पास खरीदने के लिए किया जा सकता है।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.SemiBold
@@ -185,8 +191,8 @@ internal fun CaptainWithdrawalBottomSheet(
             OutlinedTextField(
                 value = captainUpiId,
                 onValueChange = onCaptainUpiIdChange,
-                label = { Text("Your UPI ID") },
-                placeholder = { Text("e.g. name@ybl or 9876543210@paytm") },
+                label = { Text(strings.tr("Your UPI ID", "आपकी UPI आईडी")) },
+                placeholder = { Text(strings.tr("e.g. name@ybl or 9876543210@paytm", "जैसे name@ybl या 9876543210@paytm")) },
                 singleLine = true,
                 shape = RoundedCornerShape(14.dp),
                 colors = sawariTextFieldColors(focusedBorderColor = SawariEmerald),
@@ -203,8 +209,8 @@ internal fun CaptainWithdrawalBottomSheet(
                 OutlinedTextField(
                     value = withdrawAmountText,
                     onValueChange = { onWithdrawAmountTextChange(it.filter { ch -> ch.isDigit() }.take(6)) },
-                    label = { Text("Withdrawal Amount (₹)") },
-                    placeholder = { Text("Max ₹${captain.promoWalletBalance.coerceAtLeast(0L)}") },
+                    label = { Text(strings.tr("Withdrawal Amount (₹)", "निकासी राशि (₹)")) },
+                    placeholder = { Text("${strings.tr("Max", "अधिकतम")} ₹${captain.promoWalletBalance.coerceAtLeast(0L)}") },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -221,15 +227,24 @@ internal fun CaptainWithdrawalBottomSheet(
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 12.dp),
                     modifier = Modifier.defaultMinSize(minHeight = 54.dp)
                 ) {
-                    Text("Max", color = SawariEmerald, fontWeight = FontWeight.Bold)
+                    Text(strings.tr("Max", "अधिकतम"), color = SawariEmerald, fontWeight = FontWeight.Bold)
                 }
             }
 
             Text(
                 text = when {
-                    exceedsBalance -> "Amount exceeds available wallet balance (${captain.formattedPromoWalletBalance})."
-                    isBelowMin -> "Minimum withdrawal limit is ₹$minWithdrawal."
-                    else -> "Minimum withdrawal: ₹$minWithdrawal • Amount is sent directly to your UPI ID."
+                    exceedsBalance -> strings.tr(
+                        "Amount exceeds available wallet balance (${captain.formattedPromoWalletBalance}).",
+                        "राशि उपलब्ध वॉलेट बैलेंस (${captain.formattedPromoWalletBalance}) से अधिक है।"
+                    )
+                    isBelowMin -> strings.tr(
+                        "Minimum withdrawal limit is ₹$minWithdrawal.",
+                        "न्यूनतम निकासी सीमा ₹$minWithdrawal है।"
+                    )
+                    else -> strings.tr(
+                        "Minimum withdrawal: ₹$minWithdrawal • Amount is sent directly to your UPI ID.",
+                        "न्यूनतम निकासी: ₹$minWithdrawal • राशि सीधे आपकी UPI आईडी पर भेजी जाती है।"
+                    )
                 },
                 style = MaterialTheme.typography.labelMedium,
                 color = if (isBelowMin || exceedsBalance) SawariCoral else TextSecondary,
@@ -257,7 +272,11 @@ internal fun CaptainWithdrawalBottomSheet(
                     )
                 } else {
                     Text(
-                        text = if (parsedAmount > 0L) "Withdraw ₹$parsedAmount" else "Submit Withdrawal",
+                        text = if (parsedAmount > 0L) {
+                            strings.tr("Withdraw ₹$parsedAmount", "₹$parsedAmount निकालें")
+                        } else {
+                            strings.tr("Submit Withdrawal", "निकासी सबमिट करें")
+                        },
                         fontWeight = FontWeight.ExtraBold
                     )
                 }
@@ -281,6 +300,7 @@ internal fun CaptainAddMoneyBottomSheet(
     isBusy: Boolean,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val quickTopUpAmounts = remember { listOf(200L, 300L, 500L, 1000L) }
 
@@ -322,13 +342,16 @@ internal fun CaptainAddMoneyBottomSheet(
                 }
                 Column {
                     Text(
-                        text = "Add Money via Razorpay",
+                        text = strings.tr("Add Money via Razorpay", "रेज़रपे से पैसे जोड़ें"),
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Instant credit • UPI, Cards & NetBanking • Min ₹$MIN_CAPTAIN_WALLET_TOPUP_INR",
+                        text = strings.tr(
+                            "Instant credit • UPI, Cards & NetBanking • Min ₹$MIN_CAPTAIN_WALLET_TOPUP_INR",
+                            "तुरंत क्रेडिट • UPI, कार्ड और नेटबैंकिंग • न्यूनतम ₹$MIN_CAPTAIN_WALLET_TOPUP_INR"
+                        ),
                         style = MaterialTheme.typography.labelMedium,
                         color = TextSecondary
                     )
@@ -354,21 +377,41 @@ internal fun CaptainAddMoneyBottomSheet(
             OutlinedTextField(
                 value = topUpAmountText,
                 onValueChange = { raw -> onTopUpAmountTextChange(raw.filter { it.isDigit() }.take(6)) },
-                label = { Text("Top-Up Amount (Min ₹$MIN_CAPTAIN_WALLET_TOPUP_INR)") },
-                placeholder = { Text("Enter amount ≥ ₹$MIN_CAPTAIN_WALLET_TOPUP_INR") },
+                label = {
+                    Text(
+                        strings.tr(
+                            "Top-Up Amount (Min ₹$MIN_CAPTAIN_WALLET_TOPUP_INR)",
+                            "टॉप-अप राशि (न्यूनतम ₹$MIN_CAPTAIN_WALLET_TOPUP_INR)"
+                        )
+                    )
+                },
+                placeholder = {
+                    Text(
+                        strings.tr(
+                            "Enter amount ≥ ₹$MIN_CAPTAIN_WALLET_TOPUP_INR",
+                            "₹$MIN_CAPTAIN_WALLET_TOPUP_INR या अधिक राशि डालें"
+                        )
+                    )
+                },
                 prefix = { Text("₹ ", fontWeight = FontWeight.Bold, color = SawariEmeraldBright) },
                 isError = isBelowMin,
                 supportingText = {
                     if (isBelowMin) {
                         Text(
-                            text = "Minimum wallet top-up is ₹$MIN_CAPTAIN_WALLET_TOPUP_INR",
+                            text = strings.tr(
+                                "Minimum wallet top-up is ₹$MIN_CAPTAIN_WALLET_TOPUP_INR",
+                                "न्यूनतम वॉलेट टॉप-अप ₹$MIN_CAPTAIN_WALLET_TOPUP_INR है"
+                            ),
                             color = SawariCoral,
                             fontWeight = FontWeight.SemiBold,
                             modifier = Modifier.testTag("wallet_topup_min_error")
                         )
                     } else {
                         Text(
-                            text = "Wallet updates automatically right after Razorpay payment succeeds.",
+                            text = strings.tr(
+                                "Wallet updates automatically right after Razorpay payment succeeds.",
+                                "रेज़रपे भुगतान सफल होते ही वॉलेट अपने आप अपडेट हो जाता है।"
+                            ),
                             color = TextSecondary
                         )
                     }
@@ -403,20 +446,23 @@ internal fun CaptainAddMoneyBottomSheet(
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Instant Automated Credit",
+                            text = strings.tr("Instant Automated Credit", "तुरंत ऑटोमैटिक क्रेडिट"),
                             style = MaterialTheme.typography.labelLarge,
                             color = SawariEmeraldBright,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Secured by Razorpay Checkout. No screenshot upload or manual approval needed.",
+                            text = strings.tr(
+                                "Secured by Razorpay Checkout. No screenshot upload or manual approval needed.",
+                                "रेज़रपे चेकआउट द्वारा सुरक्षित। स्क्रीनशॉट या मैन्युअल स्वीकृति की आवश्यकता नहीं।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextPrimary
                         )
                     }
                     Icon(
                         imageVector = Icons.Rounded.VerifiedUser,
-                        contentDescription = "Razorpay Secured",
+                        contentDescription = strings.tr("Razorpay Secured", "रेज़रपे सुरक्षित"),
                         tint = SawariEmeraldBright,
                         modifier = Modifier.size(18.dp)
                     )
@@ -451,9 +497,9 @@ internal fun CaptainAddMoneyBottomSheet(
                     Spacer(Modifier.width(8.dp))
                     Text(
                         text = if (isAmountValid) {
-                            "Pay ₹$parsedAmount via Razorpay"
+                            strings.tr("Pay ₹$parsedAmount via Razorpay", "रेज़रपे से ₹$parsedAmount भुगतान करें")
                         } else {
-                            "Pay ₹$MIN_CAPTAIN_WALLET_TOPUP_INR+ via Razorpay"
+                            strings.tr("Pay ₹$MIN_CAPTAIN_WALLET_TOPUP_INR+ via Razorpay", "रेज़रपे से ₹$MIN_CAPTAIN_WALLET_TOPUP_INR+ भुगतान करें")
                         },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.ExtraBold

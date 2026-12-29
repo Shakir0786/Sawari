@@ -467,6 +467,7 @@ private fun SawariUserRoleHost(
     val isSatellite by viewModel.isSatelliteMap.collectAsStateWithLifecycle()
     val pinMode by viewModel.pinMode.collectAsStateWithLifecycle()
     val pickupLocation by viewModel.pickupLocation.collectAsStateWithLifecycle()
+    val stopLocation by viewModel.stopLocation.collectAsStateWithLifecycle()
     val dropLocation by viewModel.dropLocation.collectAsStateWithLifecycle()
     val selectedVehicle by viewModel.selectedVehicle.collectAsStateWithLifecycle()
     val selectedBookingCategory by viewModel.selectedBookingCategory.collectAsStateWithLifecycle()
@@ -631,7 +632,9 @@ private fun SawariUserRoleHost(
                     AppRole.USER_HOME -> UserHomeScreen(
                         user = user,
                         pickupLocation = pickupLocation,
+                        stopLocation = stopLocation,
                         dropLocation = dropLocation,
+                        onSelectStopPlace = viewModel::setStopLocation,
                         bookingRoute = bookingRoute,
                         mapFocusEvent = mapFocusEvent,
                         activeRideRoutePoints = activeUserRideRoutePoints,
@@ -671,6 +674,7 @@ private fun SawariUserRoleHost(
                         onToggleSatellite = viewModel::toggleMapStyle,
                         onPinModeChange = viewModel::setPinSelectionMode,
                         onMapPinMoved = viewModel::onMapPinMoved,
+                        onConfirmCenterPin = viewModel::confirmCenterPin,
                         onSearchQuery = viewModel::searchBijnorPlaces,
                         onSelectSearchPlace = viewModel::selectSearchLocation,
                         onClearSearch = viewModel::clearSearchResults,
@@ -782,6 +786,7 @@ private fun SawariUserRoleHost(
                         transactions = userWalletTransactions,
                         topUpRequests = userWalletTopUpRequests,
                         referralSettings = referralSettings,
+                        adMobSettings = userAdSettings,
                         isBusy = isBusy,
                         onWelcomeBonusExpired = { viewModel.checkAndExpireWelcomeBonus(user.userId) },
                         onPayAddMoneyWithRazorpay = { amount, onDone ->
@@ -1841,7 +1846,8 @@ private fun SawariCaptainRoleHost(
                             viewModel.captainRequestPromoPayout(captain, upiId, amount, onDone)
                         },
                         onShowMessage = viewModel::showMessage,
-                        onBack = { viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD) }
+                        onBack = { viewModel.navigateTo(AppRole.CAPTAIN_DASHBOARD) },
+                        adMobSettings = captainAdSettings
                     )
 
                     AppRole.CAPTAIN_REFERRAL -> {

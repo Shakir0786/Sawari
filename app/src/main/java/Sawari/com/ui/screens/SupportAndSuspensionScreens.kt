@@ -88,6 +88,9 @@ import Sawari.com.model.SupportComplaint
 import Sawari.com.ui.components.Base64ImageThumbnail
 import Sawari.com.ui.components.FullScreenBase64ViewerDialog
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -201,6 +204,7 @@ fun AccountSuspendedLockScreen(
     }
 
     val context = LocalContext.current
+    val strings = LocalSawariStrings.current
     val fmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
 
     Column(
@@ -228,7 +232,7 @@ fun AccountSuspendedLockScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Block,
-                        contentDescription = "Suspended",
+                        contentDescription = strings.tr("Suspended", "निलंबित"),
                         tint = SawariCoral,
                         modifier = Modifier
                             .padding(14.dp)
@@ -236,16 +240,22 @@ fun AccountSuspendedLockScreen(
                     )
                 }
                 Text(
-                    text = "Account Temporarily Suspended",
+                    text = strings.tr("Account Temporarily Suspended", "खाता अस्थायी रूप से निलंबित"),
                     style = MaterialTheme.typography.headlineSmall,
                     color = SawariCoral,
                     fontWeight = FontWeight.ExtraBold
                 )
                 Text(
                     text = if (isCaptain) {
-                        "Hi ${accountName.ifBlank { "Captain" }}, your Captain account is temporarily restricted. Going online, ride acceptance, wallet, and Duty Pass actions are locked until Admin reviews and unsuspends your account."
+                        strings.tr(
+                            "Hi ${accountName.ifBlank { "Captain" }}, your Captain account is temporarily restricted. Going online, ride acceptance, wallet, and Duty Pass actions are locked until Admin reviews and unsuspends your account.",
+                            "नमस्ते ${accountName.ifBlank { "कैप्टन" }}, आपका कैप्टन खाता अस्थायी रूप से प्रतिबंधित है। जब तक एडमिन समीक्षा करके खाता चालू नहीं करते, तब तक ऑनलाइन जाना, राइड लेना, वॉलेट और ड्यूटी पास लॉक रहेंगे।"
+                        )
                     } else {
-                        "Hi ${accountName.ifBlank { "Rider" }}, your Sawari account is temporarily restricted. Ride booking and other app features are locked until Admin reviews and unsuspends your account."
+                        strings.tr(
+                            "Hi ${accountName.ifBlank { "Rider" }}, your Sawari account is temporarily restricted. Ride booking and other app features are locked until Admin reviews and unsuspends your account.",
+                            "नमस्ते ${accountName.ifBlank { "यात्री" }}, आपका सवारी खाता अस्थायी रूप से प्रतिबंधित है। एडमिन द्वारा समीक्षा होने तक राइड बुकिंग और अन्य सुविधाएं लॉक रहेंगी।"
+                        )
                     },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary
@@ -262,13 +272,13 @@ fun AccountSuspendedLockScreen(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = "SUSPENSION REASON",
+                            text = strings.tr("SUSPENSION REASON", "निलंबन का कारण"),
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariCoral,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = suspendReason.ifBlank { "Policy review by Sawari Admin." },
+                            text = suspendReason.ifBlank { strings.tr("Policy review by Sawari Admin.", "सवारी एडमिन द्वारा नीति समीक्षा।") },
                             style = MaterialTheme.typography.bodyLarge,
                             color = TextPrimary,
                             fontWeight = FontWeight.SemiBold
@@ -292,22 +302,31 @@ fun AccountSuspendedLockScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.PauseCircle,
-                                contentDescription = "Duty Pass Paused",
+                                contentDescription = strings.tr("Duty Pass Paused", "ड्यूटी पास रुका हुआ"),
                                 tint = SawariAmber,
                                 modifier = Modifier.size(28.dp)
                             )
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Duty Pass Paused (Remaining time saved)",
+                                    text = strings.tr(
+                                        "Duty Pass Paused (Remaining time saved)",
+                                        "ड्यूटी पास रुका हुआ है (शेष समय सुरक्षित है)"
+                                    ),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = SawariAmberBright,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
                                     text = if (pausedDutyPassRemainingMs > 0L) {
-                                        "Saved Pass Time: ${formatDurationFromMs(pausedDutyPassRemainingMs)} — countdown is frozen and will resume automatically when unsuspended."
+                                        strings.tr(
+                                            "Saved Pass Time: ${formatDurationFromMs(pausedDutyPassRemainingMs)} — countdown is frozen and will resume automatically when unsuspended.",
+                                            "बचा हुआ पास समय: ${formatDurationFromMs(pausedDutyPassRemainingMs)} — टाइमर रुका है और खाता चालू होते ही फिर शुरू हो जाएगा।"
+                                        )
                                     } else {
-                                        "Your Duty Pass timer is frozen during suspension so no paid time is lost."
+                                        strings.tr(
+                                            "Your Duty Pass timer is frozen during suspension so no paid time is lost.",
+                                            "निलंबन के दौरान आपका ड्यूटी पास टाइमर रुका हुआ है ताकि आपका कोई समय बर्बाद न हो।"
+                                        )
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
@@ -341,7 +360,7 @@ fun AccountSuspendedLockScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "Admin Support Chat (Available)",
+                            text = strings.tr("Admin Support Chat (Available)", "एडमिन सपोर्ट चैट (उपलब्ध)"),
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
@@ -352,7 +371,10 @@ fun AccountSuspendedLockScreen(
                     }
                 }
                 Text(
-                    text = "Only Admin Support Chat is accessible while suspended. Message our team to explain your side or submit proof.",
+                    text = strings.tr(
+                        "Only Admin Support Chat is accessible while suspended. Message our team to explain your side or submit proof.",
+                        "निलंबन के दौरान केवल एडमिन सपोर्ट चैट उपलब्ध है। अपना पक्ष रखने या प्रमाण भेजने के लिए हमारी टीम को संदेश भेजें।"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
                 )
@@ -378,7 +400,7 @@ fun AccountSuspendedLockScreen(
                     } else {
                         Icon(Icons.Rounded.SupportAgent, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text("Chat with Admin Support", fontWeight = FontWeight.Bold)
+                        Text(strings.tr("Chat with Admin Support", "एडमिन सपोर्ट से चैट करें"), fontWeight = FontWeight.Bold)
                     }
                 }
 
@@ -396,13 +418,13 @@ fun AccountSuspendedLockScreen(
                 ) {
                     Icon(
                         Icons.Rounded.Email,
-                        contentDescription = "Email Support",
+                        contentDescription = strings.tr("Email Support", "ईमेल सपोर्ट"),
                         tint = SawariAmberBright,
                         modifier = Modifier.size(18.dp)
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Email: $SAWARI_SUPPORT_EMAIL",
+                        text = "${strings.tr("Email", "ईमेल")}: $SAWARI_SUPPORT_EMAIL",
                         color = SawariAmberBright,
                         fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
@@ -413,7 +435,10 @@ fun AccountSuspendedLockScreen(
                 if (complaints.isNotEmpty()) {
                     HorizontalDivider(color = SubtleDivider)
                     Text(
-                        text = "Your Active & Past Tickets (${complaints.size})",
+                        text = strings.tr(
+                            "Your Active & Past Tickets (${complaints.size})",
+                            "आपके सक्रिय और पुराने टिकट (${complaints.size})"
+                        ),
                         style = MaterialTheme.typography.labelLarge,
                         color = SawariAmberBright,
                         fontWeight = FontWeight.Bold
@@ -442,7 +467,7 @@ fun AccountSuspendedLockScreen(
         ) {
             Icon(Icons.AutoMirrored.Rounded.Logout, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(18.dp))
             Spacer(Modifier.width(8.dp))
-            Text("Switch Account / Logout", color = TextSecondary)
+            Text(strings.tr("Switch Account / Logout", "खाता बदलें / लॉगआउट"), color = TextSecondary)
         }
     }
 }
@@ -502,33 +527,58 @@ fun SupportCenterScreen(
 
     BackHandler(onBack = onBack)
 
+    val strings = LocalSawariStrings.current
+    val isHindi = strings.language == SawariLanguage.HINDI
     var selectedTab by remember(preselectedRide?.id) {
         mutableIntStateOf(if (preselectedRide != null) 1 else 0)
     }
     var selectedRide by remember(preselectedRide?.id) { mutableStateOf(preselectedRide) }
-    val reasons = remember(isCaptain) {
+    val reasons = remember(isCaptain, isHindi) {
         if (isCaptain) {
-            listOf(
-                "Passenger Refused to Pay",
-                "Passenger Misbehavior / Abuse",
-                "Wrong Pickup / No-Show Dispute",
-                "Promo Wallet / Payout Issue",
-                "Duty Pass Activation Issue",
-                "Other Issue"
-            )
+            if (isHindi) {
+                listOf(
+                    "यात्री ने पैसे देने से मना किया",
+                    "यात्री का दुर्व्यवहार / गाली-गलौज",
+                    "गलत पिकअप / यात्री नहीं आया",
+                    "प्रोमो वॉलेट / भुगतान समस्या",
+                    "ड्यूटी पास सक्रिय करने की समस्या",
+                    "अन्य समस्या"
+                )
+            } else {
+                listOf(
+                    "Passenger Refused to Pay",
+                    "Passenger Misbehavior / Abuse",
+                    "Wrong Pickup / No-Show Dispute",
+                    "Promo Wallet / Payout Issue",
+                    "Duty Pass Activation Issue",
+                    "Other Issue"
+                )
+            }
         } else {
-            listOf(
-                "Overcharging / Fare Dispute",
-                "Rude or Unsafe Captain Behavior",
-                "Wrong Route Taken",
-                "Captain Asked to Cancel",
-                "Waiting Charge Dispute",
-                "Lost Item in Vehicle",
-                "Other Issue"
-            )
+            if (isHindi) {
+                listOf(
+                    "अधिक किराया वसूली / किराया विवाद",
+                    "कैप्टन का असभ्य या असुरक्षित व्यवहार",
+                    "गलत रास्ता लिया गया",
+                    "कैप्टन ने राइड रद्द करने को कहा",
+                    "वेटिंग शुल्क विवाद",
+                    "वाहन में सामान छूट गया",
+                    "अन्य समस्या"
+                )
+            } else {
+                listOf(
+                    "Overcharging / Fare Dispute",
+                    "Rude or Unsafe Captain Behavior",
+                    "Wrong Route Taken",
+                    "Captain Asked to Cancel",
+                    "Waiting Charge Dispute",
+                    "Lost Item in Vehicle",
+                    "Other Issue"
+                )
+            }
         }
     }
-    var selectedReason by remember { mutableStateOf(reasons.first()) }
+    var selectedReason by remember(reasons) { mutableStateOf(reasons.first()) }
     var description by remember { mutableStateOf("") }
     var proofBase64 by remember { mutableStateOf("") }
     var previewProof by remember { mutableStateOf(false) }
@@ -565,17 +615,21 @@ fun SupportCenterScreen(
                         onClearPreselectedRide()
                         onBack()
                     }) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Help & Support",
+                            text = strings.tr("Help & Support", "सहायता और सपोर्ट"),
                             style = MaterialTheme.typography.titleLarge,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (isCaptain) "Captain Support & Ride Complaints" else "Passenger Support & Ride Complaints",
+                            text = if (isCaptain) {
+                                strings.tr("Captain Support & Ride Complaints", "कैप्टन सपोर्ट और राइड शिकायतें")
+                            } else {
+                                strings.tr("Passenger Support & Ride Complaints", "यात्री सपोर्ट और राइड शिकायतें")
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -594,7 +648,7 @@ fun SupportCenterScreen(
                         onClick = { selectedTab = 0 },
                         text = {
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("My Tickets (${complaints.size})", fontWeight = FontWeight.SemiBold)
+                                Text(strings.tr("My Tickets (${complaints.size})", "मेरे टिकट (${complaints.size})"), fontWeight = FontWeight.SemiBold)
                                 if (totalUnread > 0) UnreadRedBadge(count = totalUnread)
                             }
                         },
@@ -603,7 +657,7 @@ fun SupportCenterScreen(
                     Tab(
                         selected = selectedTab == 1,
                         onClick = { selectedTab = 1 },
-                        text = { Text("Report Issue", fontWeight = FontWeight.SemiBold) },
+                        text = { Text(strings.tr("Report Issue", "समस्या दर्ज करें"), fontWeight = FontWeight.SemiBold) },
                         modifier = Modifier.testTag("support_report_issue_tab")
                     )
                 }
@@ -630,13 +684,13 @@ fun SupportCenterScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Email,
-                            contentDescription = "Email Support",
+                            contentDescription = strings.tr("Email Support", "ईमेल सपोर्ट"),
                             tint = SawariAmberBright,
                             modifier = Modifier.size(20.dp)
                         )
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Email Support",
+                                text = strings.tr("Email Support", "ईमेल सपोर्ट"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = TextSecondary
                             )
@@ -669,9 +723,17 @@ fun SupportCenterScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
                             Icon(Icons.Rounded.SupportAgent, contentDescription = null, tint = SawariAmber, modifier = Modifier.size(44.dp))
-                            Text("No Support Tickets Yet", style = MaterialTheme.typography.titleMedium, color = TextPrimary, fontWeight = FontWeight.Bold)
                             Text(
-                                "Need help with a ride, fare, or safety issue? Raise a complaint ticket and chat live with Sawari Admin.",
+                                strings.tr("No Support Tickets Yet", "अभी कोई सपोर्ट टिकट नहीं है"),
+                                style = MaterialTheme.typography.titleMedium,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                strings.tr(
+                                    "Need help with a ride, fare, or safety issue? Raise a complaint ticket and chat live with Sawari Admin.",
+                                    "राइड, किराए या सुरक्षा से जुड़ी सहायता चाहिए? शिकायत टिकट बनाएं और सवारी एडमिन से लाइव चैट करें।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -683,7 +745,7 @@ fun SupportCenterScreen(
                                 ),
                                 shape = RoundedCornerShape(14.dp)
                             ) {
-                                Text("Report an Issue", fontWeight = FontWeight.Bold)
+                                Text(strings.tr("Report an Issue", "समस्या दर्ज करें"), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -721,14 +783,20 @@ fun SupportCenterScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "1. Select Disputed Ride (Snapshot Attached Automatically)",
+                            text = strings.tr(
+                                "1. Select Disputed Ride (Snapshot Attached Automatically)",
+                                "1. विवादित राइड चुनें (विवरण स्वतः जुड़ जाएगा)"
+                            ),
                             style = MaterialTheme.typography.titleSmall,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.Bold
                         )
                         if (pastRides.isEmpty()) {
                             Text(
-                                "No past rides found yet. You can still submit a General Support Ticket below.",
+                                strings.tr(
+                                    "No past rides found yet. You can still submit a General Support Ticket below.",
+                                    "अभी कोई पुरानी राइड नहीं मिली। आप नीचे सामान्य सहायता टिकट दर्ज कर सकते हैं।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -740,7 +808,7 @@ fun SupportCenterScreen(
                                 FilterChip(
                                     selected = selectedRide == null,
                                     onClick = { selectedRide = null },
-                                    label = { Text("General Support") }
+                                    label = { Text(strings.tr("General Support", "सामान्य सहायता")) }
                                 )
                                 pastRides.take(8).forEach { ride ->
                                     val isSel = selectedRide?.id == ride.id
@@ -771,21 +839,24 @@ fun SupportCenterScreen(
                                     verticalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
-                                        text = "Attached Ride Snapshot (#${r.id.takeLast(6).uppercase()})",
+                                        text = strings.tr(
+                                            "Attached Ride Snapshot (#${r.id.takeLast(6).uppercase()})",
+                                            "संलग्न राइड विवरण (#${r.id.takeLast(6).uppercase()})"
+                                        ),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = SawariEmerald,
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text("${r.pickupAddress} -> ${r.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary)
                                     Text(
-                                        text = "Paid: ₹${r.fareInr} (Total ₹${r.totalRideFareInr}) • ${r.paymentMethod.ifBlank { "CASH" }}" +
-                                            if (r.promoCode.isNotBlank()) " • Promo: ${r.promoCode}" else "",
+                                        text = "${strings.tr("Paid", "भुगतान")}: ₹${r.fareInr} (${strings.tr("Total", "कुल")} ₹${r.totalRideFareInr}) • ${r.paymentMethod.ifBlank { "CASH" }}" +
+                                            if (r.promoCode.isNotBlank()) " • ${strings.tr("Promo", "प्रोमो")}: ${r.promoCode}" else "",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SawariAmberBright
                                     )
                                     Text(
-                                        text = if (isCaptain) "Passenger: ${r.passengerName} (${r.passengerPhone})"
-                                        else "Captain: ${r.captainName} (${r.captainVehicleNumber})",
+                                        text = if (isCaptain) "${strings.tr("Passenger", "यात्री")}: ${r.passengerName} (${r.passengerPhone})"
+                                        else "${strings.tr("Captain", "कैप्टन")}: ${r.captainName} (${r.captainVehicleNumber})",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary
                                     )
@@ -801,7 +872,7 @@ fun SupportCenterScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Text(
-                            text = "2. Select Issue Reason",
+                            text = strings.tr("2. Select Issue Reason", "2. समस्या का कारण चुनें"),
                             style = MaterialTheme.typography.titleSmall,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.Bold
@@ -822,8 +893,15 @@ fun SupportCenterScreen(
                         OutlinedTextField(
                             value = description,
                             onValueChange = { description = it.take(600) },
-                            label = { Text("Describe what happened") },
-                            placeholder = { Text("Share clear details so Admin can resolve this quickly...") },
+                            label = { Text(strings.tr("Describe what happened", "क्या हुआ, विस्तार से लिखें")) },
+                            placeholder = {
+                                Text(
+                                    strings.tr(
+                                        "Share clear details so Admin can resolve this quickly...",
+                                        "पूरी जानकारी लिखें ताकि एडमिन जल्दी समाधान कर सके..."
+                                    )
+                                )
+                            },
                             minLines = 3,
                             maxLines = 5,
                             shape = RoundedCornerShape(14.dp),
@@ -834,7 +912,7 @@ fun SupportCenterScreen(
                         )
 
                         Text(
-                            text = "3. Optional Photo Proof (Compressed Base64)",
+                            text = strings.tr("3. Optional Photo Proof (Compressed Base64)", "3. वैकल्पिक फ़ोटो प्रमाण (संपीड़ित)"),
                             style = MaterialTheme.typography.labelLarge,
                             color = TextSecondary
                         )
@@ -855,17 +933,20 @@ fun SupportCenterScreen(
                             ) {
                                 Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = SawariAmber, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(6.dp))
-                                Text(if (proofBase64.isBlank()) "Attach Photo Proof" else "Change Proof", color = SawariAmber)
+                                Text(
+                                    if (proofBase64.isBlank()) strings.tr("Attach Photo Proof", "फ़ोटो प्रमाण जोड़ें") else strings.tr("Change Proof", "फ़ोटो बदलें"),
+                                    color = SawariAmber
+                                )
                             }
                             if (proofBase64.isNotBlank()) {
                                 Base64ImageThumbnail(
                                     base64 = proofBase64,
-                                    contentDescription = "Complaint Proof",
+                                    contentDescription = strings.tr("Complaint Proof", "शिकायत प्रमाण"),
                                     onClick = { previewProof = true },
                                     modifier = Modifier.size(54.dp)
                                 )
                                 IconButton(onClick = { proofBase64 = "" }) {
-                                    Icon(Icons.Rounded.Close, contentDescription = "Remove Proof", tint = SawariCoral)
+                                    Icon(Icons.Rounded.Close, contentDescription = strings.tr("Remove Proof", "फ़ोटो हटाएं"), tint = SawariCoral)
                                 }
                             }
                         }
@@ -895,7 +976,7 @@ fun SupportCenterScreen(
                             } else {
                                 Icon(Icons.Rounded.ReportProblem, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(Modifier.width(8.dp))
-                                Text("Submit Complaint & Open Live Chat", fontWeight = FontWeight.Bold)
+                                Text(strings.tr("Submit Complaint & Open Live Chat", "शिकायत दर्ज करें और लाइव चैट खोलें"), fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -906,7 +987,7 @@ fun SupportCenterScreen(
 
     if (previewProof && proofBase64.isNotBlank()) {
         FullScreenBase64ViewerDialog(
-            title = "Complaint Photo Proof",
+            title = strings.tr("Complaint Photo Proof", "शिकायत फ़ोटो प्रमाण"),
             base64 = proofBase64,
             onDismiss = { previewProof = false }
         )
@@ -920,6 +1001,7 @@ fun SupportTicketListItemCard(
     dateText: String,
     onClick: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     Sawari3DGlassCard(
         highlighted = unreadCount > 0 || ticket.isOpen,
         accentColor = if (unreadCount > 0) SawariCoral else if (ticket.isOpen) SawariAmber else SawariEmerald
@@ -950,7 +1032,7 @@ fun SupportTicketListItemCard(
                         border = BorderStroke(1.dp, if (ticket.isOpen) SawariAmber else SawariEmerald)
                     ) {
                         Text(
-                            text = if (ticket.isOpen) "OPEN" else "RESOLVED",
+                            text = if (ticket.isOpen) strings.tr("OPEN", "खुला") else strings.tr("RESOLVED", "समाधान हुआ"),
                             style = MaterialTheme.typography.labelSmall,
                             color = if (ticket.isOpen) SawariAmberBright else SawariEmerald,
                             fontWeight = FontWeight.Bold,
@@ -963,7 +1045,7 @@ fun SupportTicketListItemCard(
                 }
             }
             Text(
-                text = ticket.reason.ifBlank { "Support Request" },
+                text = ticket.reason.ifBlank { strings.tr("Support Request", "सहायता अनुरोध") },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextPrimary,
                 fontWeight = FontWeight.SemiBold
@@ -1018,6 +1100,7 @@ fun SupportTicketChatScreen(
     BackHandler(onBack = onBack)
 
     val context = LocalContext.current
+    val strings = LocalSawariStrings.current
     var textInput by remember { mutableStateOf("") }
     var pendingImageBase64 by remember { mutableStateOf("") }
     var zoomImage by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -1058,17 +1141,17 @@ fun SupportTicketChatScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 IconButton(onClick = onBack) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "${ticket.ticketNumber} • Admin Support Chat",
+                        text = "${ticket.ticketNumber} • ${strings.tr("Admin Support Chat", "एडमिन सपोर्ट चैट")}",
                         style = MaterialTheme.typography.titleMedium,
                         color = SawariAmberBright,
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = ticket.reason.ifBlank { "Support Inquiry" },
+                        text = ticket.reason.ifBlank { strings.tr("Support Inquiry", "सहायता पूछताछ") },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
                         maxLines = 1,
@@ -1081,7 +1164,7 @@ fun SupportTicketChatScreen(
                     border = BorderStroke(1.dp, if (ticket.isOpen) SawariAmber else SawariEmerald)
                 ) {
                     Text(
-                        text = if (ticket.isOpen) "OPEN" else "RESOLVED",
+                        text = if (ticket.isOpen) strings.tr("OPEN", "खुला") else strings.tr("RESOLVED", "समाधान हुआ"),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (ticket.isOpen) SawariAmberBright else SawariEmerald,
                         fontWeight = FontWeight.Bold,
@@ -1111,9 +1194,9 @@ fun SupportTicketChatScreen(
                 ) {
                     Text(
                         text = if (ticket.rideId == "ACCOUNT_SUPPORT" || ticket.rideId.isBlank()) {
-                            "Account Support Ticket"
+                            strings.tr("Account Support Ticket", "खाता सहायता टिकट")
                         } else {
-                            "Ride #${ticket.rideId.takeLast(6).uppercase()}"
+                            "${strings.tr("Ride", "राइड")} #${ticket.rideId.takeLast(6).uppercase()}"
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = SawariEmerald,
@@ -1133,18 +1216,18 @@ fun SupportTicketChatScreen(
                 }
                 if (ticket.totalFare > 0L || ticket.finalPaidFare > 0L) {
                     Text(
-                        text = "Paid: ₹${ticket.finalPaidFare} (Total ₹${ticket.totalFare}) • ${ticket.paymentMethod.ifBlank { "CASH" }}" +
-                            if (ticket.promoCodeUsed.isNotBlank()) " • Promo: ${ticket.promoCodeUsed}" else "",
+                        text = "${strings.tr("Paid", "भुगतान")}: ₹${ticket.finalPaidFare} (${strings.tr("Total", "कुल")} ₹${ticket.totalFare}) • ${ticket.paymentMethod.ifBlank { "CASH" }}" +
+                            if (ticket.promoCodeUsed.isNotBlank()) " • ${strings.tr("Promo", "प्रोमो")}: ${ticket.promoCodeUsed}" else "",
                         style = MaterialTheme.typography.labelSmall,
                         color = SawariAmberBright
                     )
                 }
                 if (ticket.proofImageBase64.isNotBlank()) {
                     TextButton(
-                        onClick = { zoomImage = "Attached Proof (${ticket.ticketNumber})" to ticket.proofImageBase64 },
+                        onClick = { zoomImage = "${strings.tr("Attached Proof", "संलग्न प्रमाण")} (${ticket.ticketNumber})" to ticket.proofImageBase64 },
                         contentPadding = PaddingValues(0.dp)
                     ) {
-                        Text("View Attached Initial Proof Image ->", color = SawariAmber, style = MaterialTheme.typography.labelSmall)
+                        Text(strings.tr("View Attached Initial Proof Image ->", "संलग्न प्रमाण फ़ोटो देखें ->"), color = SawariAmber, style = MaterialTheme.typography.labelSmall)
                     }
                 }
                 if (!ticket.isOpen) {
@@ -1161,7 +1244,7 @@ fun SupportTicketChatScreen(
                         ) {
                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(16.dp))
                             Text(
-                                text = "Resolved: ${ticket.closingNote.ifBlank { "Closed by Sawari Admin." }}",
+                                text = "${strings.tr("Resolved", "समाधान हुआ")}: ${ticket.closingNote.ifBlank { strings.tr("Closed by Sawari Admin.", "सवारी एडमिन द्वारा बंद किया गया।") }}",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariEmerald,
                                 fontWeight = FontWeight.SemiBold
@@ -1190,7 +1273,10 @@ fun SupportTicketChatScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "No messages yet. Send a message or photo attachment to Sawari Admin below.",
+                            text = strings.tr(
+                                "No messages yet. Send a message or photo attachment to Sawari Admin below.",
+                                "अभी कोई संदेश नहीं है। नीचे सवारी एडमिन को संदेश या फ़ोटो भेजें।"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -1204,7 +1290,7 @@ fun SupportTicketChatScreen(
                         message = msg,
                         isMine = isMine,
                         timeText = if (msg.createdAt > 0L) timeFmt.format(Date(msg.createdAt)) else "",
-                        onZoomImage = { b64 -> zoomImage = "Chat Photo (${msg.senderName})" to b64 }
+                        onZoomImage = { b64 -> zoomImage = "${strings.tr("Chat Photo", "चैट फ़ोटो")} (${msg.senderName})" to b64 }
                     )
                 }
             }
@@ -1226,13 +1312,13 @@ fun SupportTicketChatScreen(
                         ) {
                             Base64ImageThumbnail(
                                 base64 = pendingImageBase64,
-                                contentDescription = "Pending Photo",
-                                onClick = { zoomImage = "Attachment Preview" to pendingImageBase64 },
+                                contentDescription = strings.tr("Pending Photo", "फ़ोटो तैयार"),
+                                onClick = { zoomImage = strings.tr("Attachment Preview", "अटैचमेंट पूर्वावलोकन") to pendingImageBase64 },
                                 modifier = Modifier.size(54.dp)
                             )
-                            Text("Photo ready to send", style = MaterialTheme.typography.labelMedium, color = SawariEmerald, modifier = Modifier.weight(1f))
+                            Text(strings.tr("Photo ready to send", "फ़ोटो भेजने के लिए तैयार"), style = MaterialTheme.typography.labelMedium, color = SawariEmerald, modifier = Modifier.weight(1f))
                             IconButton(onClick = { pendingImageBase64 = "" }) {
-                                Icon(Icons.Rounded.Close, contentDescription = "Remove Photo", tint = SawariCoral)
+                                Icon(Icons.Rounded.Close, contentDescription = strings.tr("Remove Photo", "फ़ोटो हटाएं"), tint = SawariCoral)
                             }
                         }
                     }
@@ -1254,14 +1340,14 @@ fun SupportTicketChatScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.AddPhotoAlternate,
-                                contentDescription = "Attach Photo",
+                                contentDescription = strings.tr("Attach Photo", "फ़ोटो जोड़ें"),
                                 tint = SawariAmber
                             )
                         }
                         OutlinedTextField(
                             value = textInput,
                             onValueChange = { textInput = it.take(500) },
-                            placeholder = { Text("Message Sawari Admin...") },
+                            placeholder = { Text(strings.tr("Message Sawari Admin...", "सवारी एडमिन को संदेश लिखें...")) },
                             singleLine = true,
                             shape = RoundedCornerShape(14.dp),
                             colors = sawariTextFieldColors(focusedBorderColor = SawariAmber),
@@ -1290,7 +1376,7 @@ fun SupportTicketChatScreen(
                                 .height(50.dp)
                                 .testTag("support_chat_send_button")
                         ) {
-                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = "Send", modifier = Modifier.size(18.dp))
+                            Icon(Icons.AutoMirrored.Rounded.Send, contentDescription = strings.tr("Send", "भेजें"), modifier = Modifier.size(18.dp))
                         }
                     }
                 }
@@ -1298,7 +1384,7 @@ fun SupportTicketChatScreen(
         } else {
             Surface(color = CharcoalSurface, border = BorderStroke(1.dp, GlassBorder), modifier = Modifier.fillMaxWidth()) {
                 Text(
-                    text = "This ticket has been resolved and chat is closed.",
+                    text = strings.tr("This ticket has been resolved and chat is closed.", "यह टिकट हल हो चुका है और चैट बंद कर दी गई है।"),
                     style = MaterialTheme.typography.labelMedium,
                     color = TextSecondary,
                     modifier = Modifier.padding(14.dp)
@@ -1319,6 +1405,7 @@ fun SupportChatBubble(
     timeText: String,
     onZoomImage: (String) -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
@@ -1339,7 +1426,7 @@ fun SupportChatBubble(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isMine) "You" else "${message.senderName.ifBlank { message.senderRole.uppercase() }} (${message.senderRole.uppercase()})",
+                        text = if (isMine) strings.tr("You", "आप") else "${message.senderName.ifBlank { message.senderRole.uppercase() }} (${message.senderRole.uppercase()})",
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isMine) SawariAmberBright else SawariEmerald,
                         fontWeight = FontWeight.Bold

@@ -46,6 +46,7 @@ fun MaintenanceModeBlockingScreen(
     message: String
 ) {
     BackHandler(enabled = true) { /* Blocked while maintenance mode is enabled */ }
+    val isHindi = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
 
     Box(
         modifier = Modifier
@@ -66,19 +67,25 @@ fun MaintenanceModeBlockingScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.Build,
-                    contentDescription = "Maintenance",
+                    contentDescription = if (isHindi) "मेंटेनेंस" else "Maintenance",
                     tint = SawariAmber,
                     modifier = Modifier.size(56.dp)
                 )
                 Text(
-                    text = "Under Maintenance",
+                    text = if (isHindi) "ऐप मेंटेनेंस में है" else "Under Maintenance",
                     style = MaterialTheme.typography.headlineSmall,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = message.ifBlank { "Sawari is currently undergoing scheduled maintenance. Please check back shortly." },
+                    text = message.ifBlank {
+                        if (isHindi) {
+                            "सवारी ऐप में अभी सुधार कार्य चल रहा है। कृपया कुछ देर बाद फिर प्रयास करें।"
+                        } else {
+                            "Sawari is currently undergoing scheduled maintenance. Please check back shortly."
+                        }
+                    },
                     style = MaterialTheme.typography.bodyLarge,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -95,6 +102,7 @@ fun ForceUpdateBlockingScreen(
 ) {
     BackHandler(enabled = true) { /* Mandatory update cannot be bypassed */ }
     val context = LocalContext.current
+    val isHindi = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
 
     Box(
         modifier = Modifier
@@ -115,19 +123,23 @@ fun ForceUpdateBlockingScreen(
             ) {
                 Icon(
                     imageVector = Icons.Rounded.SystemUpdate,
-                    contentDescription = "Update Required",
+                    contentDescription = if (isHindi) "अपडेट आवश्यक" else "Update Required",
                     tint = SawariCoral,
                     modifier = Modifier.size(56.dp)
                 )
                 Text(
-                    text = "Update Required",
+                    text = if (isHindi) "ऐप अपडेट आवश्यक है" else "Update Required",
                     style = MaterialTheme.typography.headlineSmall,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "A newer version of Sawari (v${settings.requiredVersionName}) is required to continue. You are currently on v${BuildConfig.VERSION_NAME}.",
+                    text = if (isHindi) {
+                        "आगे बढ़ने के लिए सवारी का नया वर्ज़न (v${settings.requiredVersionName}) जरूरी है। आपका वर्तमान वर्ज़न v${BuildConfig.VERSION_NAME} है।"
+                    } else {
+                        "A newer version of Sawari (v${settings.requiredVersionName}) is required to continue. You are currently on v${BuildConfig.VERSION_NAME}."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     textAlign = TextAlign.Center
@@ -136,7 +148,10 @@ fun ForceUpdateBlockingScreen(
                     onClick = {
                         val url = settings.updateUrl.trim()
                         if (url.isBlank()) {
-                            onShowMessage("Update link not configured yet. Please contact Sawari support.")
+                            onShowMessage(
+                                if (isHindi) "अपडेट लिंक अभी सेट नहीं है। कृपया सवारी सपोर्ट से संपर्क करें।"
+                                else "Update link not configured yet. Please contact Sawari support."
+                            )
                         } else {
                             runCatching {
                                 context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
@@ -155,7 +170,7 @@ fun ForceUpdateBlockingScreen(
                         .height(52.dp)
                         .testTag("force_update_button")
                 ) {
-                    Text("Update Now", fontWeight = FontWeight.Bold)
+                    Text(if (isHindi) "अभी अपडेट करें" else "Update Now", fontWeight = FontWeight.Bold)
                 }
             }
         }

@@ -90,6 +90,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -185,7 +187,7 @@ private fun LiveBlinkSelfieCameraDialog(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-    val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
+    val strings = LocalSawariStrings.current
 
     var hasCameraPermission by remember {
         mutableStateOf(
@@ -292,7 +294,12 @@ private fun LiveBlinkSelfieCameraDialog(
                 if (previewBitmap != null) {
                     verifyCapturedBitmap(previewBitmap, completedBlinks)
                 } else {
-                    resetForAutoRetry("Camera frame unavailable. Hold steady and blink again.")
+                    resetForAutoRetry(
+                        strings.tr(
+                            "Camera frame unavailable. Hold steady and blink again.",
+                            "कैमरा फ़्रेम उपलब्ध नहीं है। स्थिर रहें और फिर से पलक झपकाएं।"
+                        )
+                    )
                 }
             }
         }
@@ -363,7 +370,12 @@ private fun LiveBlinkSelfieCameraDialog(
                                     if (fallback != null) {
                                         verifyCapturedBitmap(fallback, blinksDone)
                                     } else {
-                                        resetForAutoRetry("Failed to capture live frame. Please blink again.")
+                                        resetForAutoRetry(
+                                            strings.tr(
+                                                "Failed to capture live frame. Please blink again.",
+                                                "लाइव फ़ोटो कैप्चर नहीं हो सकी। कृपया फिर से पलक झपकाएं।"
+                                            )
+                                        )
                                     }
                                 }
                             }
@@ -396,7 +408,10 @@ private fun LiveBlinkSelfieCameraDialog(
                                 mainExecutor.execute {
                                     if (isDisposed.get() || autoCaptureTriggered.get()) return@execute
                                     if (inlineError == null) {
-                                        inlineError = err.localizedMessage ?: "Preparing face detection..."
+                                        inlineError = err.localizedMessage ?: strings.tr(
+                                            "Preparing face detection...",
+                                            "फेस डिटेक्शन तैयार हो रहा है..."
+                                        )
                                     }
                                 }
                             }
@@ -408,7 +423,9 @@ private fun LiveBlinkSelfieCameraDialog(
                             CameraSelector.DEFAULT_FRONT_CAMERA
                         cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
                             CameraSelector.DEFAULT_BACK_CAMERA
-                        else -> throw IllegalStateException("No camera available on this device.")
+                        else -> throw IllegalStateException(
+                            strings.tr("No camera available on this device.", "इस डिवाइस पर कोई कैमरा उपलब्ध नहीं है।")
+                        )
                     }
 
                     cameraProvider.unbindAll()
@@ -422,7 +439,10 @@ private fun LiveBlinkSelfieCameraDialog(
                     inlineError = null
                 }.onFailure { err ->
                     isCameraReady = false
-                    inlineError = "Unable to open front camera: ${err.localizedMessage ?: "Please retry"}"
+                    inlineError = strings.tr(
+                        "Unable to open front camera: ${err.localizedMessage ?: "Please retry"}",
+                        "फ्रंट कैमरा खोलने में समस्या: ${err.localizedMessage ?: "कृपया पुनः प्रयास करें"}"
+                    )
                 }
             }, mainExecutor)
 
@@ -472,29 +492,45 @@ private fun LiveBlinkSelfieCameraDialog(
 
     val requiredBlinks = blinkState.requiredBlinks
     val remainingBlinks = (requiredBlinks - blinkState.blinkCount).coerceAtLeast(0)
+    val localizedCaptainName = captainName.ifBlank { strings.tr("Captain", "कैप्टन") }
     val headerTitle = if (mode == LiveSelfieMode.ON_DUTY_VERIFY) {
         strings.selfieVerificationTitle
     } else {
-        "Live Captain Selfie"
+        strings.tr("Live Captain Selfie", "लाइव कैप्टन सेल्फी")
     }
     val headerSubtitle = if (mode == LiveSelfieMode.ON_DUTY_VERIFY) {
-        "Auto-capture liveness • Verifying ${captainName.ifBlank { "Captain" }}"
+        strings.tr(
+            "Auto-capture liveness • Verifying $localizedCaptainName",
+            "ऑटो-कैप्चर लाइवनेस • $localizedCaptainName की जांच"
+        )
     } else {
-        "Auto-capture liveness • ${captainName.ifBlank { "Captain" }} KYC"
+        strings.tr(
+            "Auto-capture liveness • $localizedCaptainName KYC",
+            "ऑटो-कैप्चर लाइवनेस • $localizedCaptainName KYC"
+        )
     }
 
     val primaryGuidanceText = when {
         isVerifying -> if (mode == LiveSelfieMode.ON_DUTY_VERIFY) {
             strings.matchingFaceWithKyc
         } else {
-            "Auto-captured! Verifying live selfie..."
+            strings.tr("Auto-captured! Verifying live selfie...", "फ़ोटो कैप्चर हो गई! लाइव सेल्फी जांची जा रही है...")
         }
         !isCameraReady -> strings.startingFrontCamera
         !liveStatus.isClearFrontalFace -> liveStatus.hintMessage
-        blinkState.blinkCount == 0 -> "Face visible! Blink $requiredBlinks times (3 बार पलक झपकाएं)"
-        remainingBlinks == 1 -> "Almost done! Blink 1 last time (1 बार और पलक झपकाएं)"
-        remainingBlinks > 1 -> "Blink ${blinkState.blinkCount}/$requiredBlinks done! Blink $remainingBlinks more times"
-        else -> "Hold steady • Auto-capturing..."
+        blinkState.blinkCount == 0 -> strings.tr(
+            "Face visible! Blink $requiredBlinks times",
+            "चेहरा दिख रहा है! $requiredBlinks बार पलक झपकाएं"
+        )
+        remainingBlinks == 1 -> strings.tr(
+            "Almost done! Blink 1 last time",
+            "बस हो गया! 1 बार और पलक झपकाएं"
+        )
+        remainingBlinks > 1 -> strings.tr(
+            "Blink ${blinkState.blinkCount}/$requiredBlinks done! Blink $remainingBlinks more times",
+            "${blinkState.blinkCount}/$requiredBlinks पलक पूरी! $remainingBlinks बार और झपकाएं"
+        )
+        else -> strings.tr("Hold steady • Auto-capturing...", "स्थिर रहें • ऑटो-कैप्चर हो रहा है...")
     }
 
     Dialog(
@@ -563,7 +599,7 @@ private fun LiveBlinkSelfieCameraDialog(
                         onClick = { if (!isVerifying) onDismiss() },
                         modifier = Modifier.testTag("onduty_selfie_close_button")
                     ) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close", tint = TextPrimary)
+                        Icon(Icons.Rounded.Close, contentDescription = strings.close, tint = TextPrimary)
                     }
                 }
 
@@ -717,9 +753,9 @@ private fun LiveBlinkSelfieCameraDialog(
                                     )
                                     Text(
                                         text = when {
-                                            isVerifying -> "AUTO-CAPTURED"
-                                            isFaceLockedGreen -> "FACE LOCKED • AUTO-CAPTURE ON"
-                                            else -> "ALIGN FACE IN FRAME"
+                                            isVerifying -> strings.tr("AUTO-CAPTURED", "ऑटो-कैप्चर पूरा")
+                                            isFaceLockedGreen -> strings.tr("FACE LOCKED • AUTO-CAPTURE ON", "चेहरा लॉक • ऑटो-कैप्चर चालू")
+                                            else -> strings.tr("ALIGN FACE IN FRAME", "चेहरा फ़्रेम में रखें")
                                         },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isFaceLockedGreen) SawariEmeraldBright else SawariAmberBright,
@@ -843,7 +879,7 @@ private fun LiveBlinkSelfieCameraDialog(
                                 ) {
                                     Icon(
                                         imageVector = if (completed) Icons.Rounded.CheckCircle else Icons.Rounded.RemoveRedEye,
-                                        contentDescription = "Blink $step",
+                                        contentDescription = strings.tr("Blink $step", "पलक $step"),
                                         tint = when {
                                             completed -> SawariEmeraldBright
                                             isActive -> SawariEmerald
@@ -853,7 +889,7 @@ private fun LiveBlinkSelfieCameraDialog(
                                     )
                                     Spacer(Modifier.width(5.dp))
                                     Text(
-                                        text = "Blink $step",
+                                        text = strings.tr("Blink $step", "पलक $step"),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = if (completed) SawariEmeraldBright else TextPrimary,
                                         fontWeight = if (completed || isActive) FontWeight.Bold else FontWeight.Medium,
@@ -904,10 +940,16 @@ private fun LiveBlinkSelfieCameraDialog(
                                         isVerifying -> if (mode == LiveSelfieMode.ON_DUTY_VERIFY) {
                                             strings.verifyingCaptainFace
                                         } else {
-                                            "Verifying Live Selfie..."
+                                            strings.tr("Verifying Live Selfie...", "लाइव सेल्फी जांची जा रही है...")
                                         }
-                                        isFaceLockedGreen -> "Hands-Free Auto-Capture Active (${blinkState.blinkCount}/$requiredBlinks blinks)"
-                                        else -> "Hands-Free Auto-Capture • No button click needed"
+                                        isFaceLockedGreen -> strings.tr(
+                                            "Hands-Free Auto-Capture Active (${blinkState.blinkCount}/$requiredBlinks blinks)",
+                                            "हैंड्स-फ़्री ऑटो-कैप्चर चालू (${blinkState.blinkCount}/$requiredBlinks पलक)"
+                                        )
+                                        else -> strings.tr(
+                                            "Hands-Free Auto-Capture • No button click needed",
+                                            "हैंड्स-फ़्री ऑटो-कैप्चर • बटन दबाने की ज़रूरत नहीं"
+                                        )
                                     },
                                     style = MaterialTheme.typography.labelLarge,
                                     color = if (isFaceLockedGreen) SawariEmeraldBright else TextPrimary,
@@ -917,9 +959,15 @@ private fun LiveBlinkSelfieCameraDialog(
                                 )
                                 Text(
                                     text = if (isVerifying) {
-                                        "Live blink liveness verified. Checking clarity & identity..."
+                                        strings.tr(
+                                            "Live blink liveness verified. Checking clarity & identity...",
+                                            "लाइव पलक जांच सफल। स्पष्टता और पहचान जांची जा रही है..."
+                                        )
                                     } else {
-                                        "Keep face inside green ring & blink $requiredBlinks times naturally. Photo captures automatically."
+                                        strings.tr(
+                                            "Keep face inside green ring & blink $requiredBlinks times naturally. Photo captures automatically.",
+                                            "चेहरा हरे घेरे में रखें और स्वाभाविक रूप से $requiredBlinks बार पलक झपकाएं। फ़ोटो अपने आप कैप्चर होगी।"
+                                        )
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,

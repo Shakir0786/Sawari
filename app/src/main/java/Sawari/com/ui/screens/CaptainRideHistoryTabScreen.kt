@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.google.android.gms.ads.nativead.NativeAd
 import Sawari.com.geo.BijnorGeoFence
+import Sawari.com.model.AdMobInterfaceSettings
 import Sawari.com.model.ParcelDeliveryOrder
 import Sawari.com.model.ParcelSettingsConfig
 import Sawari.com.model.RideStatus
@@ -63,9 +64,11 @@ import Sawari.com.model.SawariRide
 import Sawari.com.model.ServiceBookingStatus
 import Sawari.com.model.VehicleType
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.components.SawariAdMobBannerCard
 import Sawari.com.ui.components.SawariAdMobNativeAdCard
 import Sawari.com.ui.i18n.LocalSawariStrings
 import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -114,6 +117,7 @@ fun CaptainRideHistoryTabScreen(
     onOpenParcelOrders: () -> Unit = {},
     nativeAd: NativeAd? = null,
     nativeAdEnabled: Boolean = false,
+    adMobSettings: AdMobInterfaceSettings? = null,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalSawariStrings.current
@@ -231,7 +235,7 @@ fun CaptainRideHistoryTabScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Rides (${historyRides.size})",
+                                text = strings.tr("Rides (${historyRides.size})", "राइड्स (${historyRides.size})"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (ridesSelected) SawariAmberDark else TextSecondary,
                                 fontWeight = FontWeight.ExtraBold,
@@ -265,7 +269,7 @@ fun CaptainRideHistoryTabScreen(
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Parcels (${captainParcelHistory.size})",
+                                text = strings.tr("Parcels (${captainParcelHistory.size})", "पार्सल (${captainParcelHistory.size})"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (parcelsSelected) SawariEmeraldBright else TextSecondary,
                                 fontWeight = FontWeight.ExtraBold,
@@ -304,7 +308,7 @@ fun CaptainRideHistoryTabScreen(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = "Parcel Delivery History",
+                                text = strings.tr("Parcel Delivery History", "पार्सल डिलीवरी इतिहास"),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold
@@ -316,19 +320,19 @@ fun CaptainRideHistoryTabScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CaptainHistoryKpiTile(
-                                label = "Delivered",
+                                label = strings.tr("Delivered", "डिलीवर"),
                                 value = "${deliveredParcels.size}",
                                 accent = SawariEmerald,
                                 modifier = Modifier.weight(1f)
                             )
                             CaptainHistoryKpiTile(
-                                label = "Net Earned",
+                                label = strings.tr("Net Earned", "शुद्ध कमाई"),
                                 value = "₹$totalParcelNetEarnedInr",
                                 accent = SawariAmberDark,
                                 modifier = Modifier.weight(1f)
                             )
                             CaptainHistoryKpiTile(
-                                label = "Cash Collected",
+                                label = strings.tr("Cash Collected", "नकद लिया"),
                                 value = "₹$totalParcelCashCollectedInr",
                                 accent = SawariBlue,
                                 modifier = Modifier.weight(1f)
@@ -348,7 +352,7 @@ fun CaptainRideHistoryTabScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CaptainHistoryFilterPill(
-                        label = "All (${captainParcelHistory.size})",
+                        label = strings.tr("All (${captainParcelHistory.size})", "सभी (${captainParcelHistory.size})"),
                         selected = selectedFilter == CaptainHistoryFilter.ALL,
                         accentColor = SawariAmberDark,
                         accentSurface = SawariAmberSurface,
@@ -356,7 +360,7 @@ fun CaptainRideHistoryTabScreen(
                         testTag = "captain_parcel_history_filter_all"
                     )
                     CaptainHistoryFilterPill(
-                        label = "Delivered (${deliveredParcels.size})",
+                        label = strings.tr("Delivered (${deliveredParcels.size})", "डिलीवर (${deliveredParcels.size})"),
                         selected = selectedFilter == CaptainHistoryFilter.COMPLETED,
                         accentColor = SawariEmeraldBright,
                         accentSurface = SawariEmeraldSurface,
@@ -398,13 +402,16 @@ fun CaptainRideHistoryTabScreen(
                                 modifier = Modifier.size(36.dp)
                             )
                             Text(
-                                text = "No parcel deliveries yet",
+                                text = strings.tr("No parcel deliveries yet", "अभी कोई पार्सल डिलीवरी नहीं"),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Delivered and cancelled parcel orders with cash collection and net earnings will appear here.",
+                                text = strings.tr(
+                                    "Delivered and cancelled parcel orders with cash collection and net earnings will appear here.",
+                                    "नकद संग्रह और शुद्ध कमाई के साथ डिलीवर और रद्द किए गए पार्सल ऑर्डर यहाँ दिखेंगे।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -419,7 +426,7 @@ fun CaptainRideHistoryTabScreen(
                                     .height(48.dp)
                                     .testTag("captain_parcel_history_open_orders_button")
                             ) {
-                                Text("View Parcel Orders", fontWeight = FontWeight.ExtraBold)
+                                Text(strings.tr("View Parcel Orders", "पार्सल ऑर्डर देखें"), fontWeight = FontWeight.ExtraBold)
                             }
                         }
                     }
@@ -462,12 +469,12 @@ fun CaptainRideHistoryTabScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = if (ts > 0L) dateFmt.format(Date(ts)) else "Parcel Delivery",
+                                        text = if (ts > 0L) dateFmt.format(Date(ts)) else strings.tr("Parcel Delivery", "पार्सल डिलीवरी"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary
                                     )
                                     Text(
-                                        text = "${parcel.itemCategory} • ${parcel.effectiveVehicleDisplayName} • ${parcel.effectiveWeightLabel} • ${String.format(Locale.US, "%.1f", parcel.distanceKm)} km",
+                                        text = "${parcel.itemCategory} • ${VehicleType.fromRaw(parcel.vehicleType).localizedName(strings.language)} • ${parcel.effectiveWeightLabel} • ${String.format(Locale.US, "%.1f", parcel.distanceKm)} ${strings.tr("km", "किमी")}",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold
@@ -479,7 +486,7 @@ fun CaptainRideHistoryTabScreen(
                                     border = BorderStroke(1.dp, statusAccent.copy(alpha = 0.45f))
                                 ) {
                                     Text(
-                                        text = if (isCancelled) strings.cancelledStatus else "Delivered",
+                                        text = if (isCancelled) strings.cancelledStatus else strings.tr("Delivered", "डिलीवर"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = statusAccent,
                                         fontWeight = FontWeight.ExtraBold,
@@ -541,7 +548,7 @@ fun CaptainRideHistoryTabScreen(
                                         verticalArrangement = Arrangement.spacedBy(6.dp)
                                     ) {
                                         CaptainHistoryBadge(
-                                            text = if (parcel.isPaidOnline) parcel.paymentMethodDisplayLabel else "Cash",
+                                            text = if (parcel.isPaidOnline) strings.tr("Online Paid", "ऑनलाइन भुगतान") else strings.tr("Cash", "नकद"),
                                             color = if (parcel.isPaidOnline) SawariBlue else SawariAmberDark
                                         )
                                         val feeCut = if (parcel.isPaidOnline) {
@@ -550,7 +557,7 @@ fun CaptainRideHistoryTabScreen(
                                             baseFare.coerceAtLeast(0L)
                                         }
                                         if (feeCut > 0L) {
-                                            CaptainHistoryBadge("Fee -₹$feeCut", SawariCoral)
+                                            CaptainHistoryBadge(strings.tr("Fee -₹$feeCut", "शुल्क -₹$feeCut"), SawariCoral)
                                         }
                                     }
                                     Spacer(Modifier.width(8.dp))
@@ -563,7 +570,7 @@ fun CaptainRideHistoryTabScreen(
                                             fontWeight = FontWeight.ExtraBold
                                         )
                                         Text(
-                                            text = "Earned",
+                                            text = strings.tr("Earned", "कमाई"),
                                             style = MaterialTheme.typography.labelSmall,
                                             fontSize = 10.sp,
                                             color = TextSecondary
@@ -580,7 +587,10 @@ fun CaptainRideHistoryTabScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Sender: ${parcel.senderName.ifBlank { "Customer" }} • Receiver: ${parcel.receiverName.ifBlank { "Receiver" }}",
+                                    text = strings.tr(
+                                        "Sender: ${parcel.senderName.ifBlank { "Customer" }} • Receiver: ${parcel.receiverName.ifBlank { "Receiver" }}",
+                                        "भेजने वाला: ${parcel.senderName.ifBlank { "ग्राहक" }} • प्राप्तकर्ता: ${parcel.receiverName.ifBlank { "प्राप्तकर्ता" }}"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -671,25 +681,37 @@ fun CaptainRideHistoryTabScreen(
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             CaptainHistoryKpiTile(
-                                label = "Completed",
+                                label = strings.completedStatus,
                                 value = "${completedRides.size}",
                                 accent = SawariEmerald,
                                 modifier = Modifier.weight(1f)
                             )
                             CaptainHistoryKpiTile(
-                                label = "Total Earned",
+                                label = strings.tr("Total Earned", "कुल कमाई"),
                                 value = "₹$totalEarnedInr",
                                 accent = SawariAmberDark,
                                 modifier = Modifier.weight(1f)
                             )
                             CaptainHistoryKpiTile(
-                                label = "Tips Earned",
+                                label = strings.tr("Tips Earned", "टिप कमाई"),
                                 value = "₹$totalTipsInr",
                                 accent = SawariBlue,
                                 modifier = Modifier.weight(1f)
                             )
                         }
                     }
+                }
+            }
+
+            // Firebase-Gated Ride History Banner Ad below Past Rides card and above All/Completed/Cancelled tabs
+            if (adMobSettings?.canShowHistoryBanner == true) {
+                item(key = "captain_history_admob_banner") {
+                    SawariAdMobBannerCard(
+                        settings = adMobSettings,
+                        isEnabled = true,
+                        adUnitIdOverride = adMobSettings.effectiveHistoryBannerAdUnitId,
+                        testTagPrefix = "captain_history_admob_banner"
+                    )
                 }
             }
 
@@ -703,7 +725,7 @@ fun CaptainRideHistoryTabScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     CaptainHistoryFilterPill(
-                        label = "All (${historyRides.size})",
+                        label = strings.tr("All (${historyRides.size})", "सभी (${historyRides.size})"),
                         selected = selectedFilter == CaptainHistoryFilter.ALL,
                         accentColor = SawariAmberDark,
                         accentSurface = SawariAmberSurface,
@@ -759,7 +781,10 @@ fun CaptainRideHistoryTabScreen(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Completed and cancelled trips with earnings, tips, and settlement details will appear here.",
+                            text = strings.tr(
+                                "Completed and cancelled trips with earnings, tips, and settlement details will appear here.",
+                                "कमाई, टिप और सेटलमेंट विवरण के साथ पूरी और रद्द की गई राइड्स यहाँ दिखेंगी।"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -829,7 +854,7 @@ fun CaptainRideHistoryTabScreen(
                                     color = TextSecondary
                                 )
                                 Text(
-                                    text = "$vehicleLabel • ${String.format(Locale.US, "%.1f", ride.distanceKm)} km",
+                                    text = "$vehicleLabel • ${String.format(Locale.US, "%.1f", ride.distanceKm)} ${strings.tr("km", "किमी")}",
                                     style = MaterialTheme.typography.labelMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
@@ -935,23 +960,23 @@ fun CaptainRideHistoryTabScreen(
                                         color = statusAccent
                                     )
                                     CaptainHistoryBadge(
-                                        text = ride.paymentMethodDisplayLabel,
+                                        text = if (ride.isOnlinePaidRide) strings.tr("Online Paid", "ऑनलाइन भुगतान") else strings.tr("Cash", "नकद"),
                                         color = if (ride.isOnlinePaidRide) SawariBlue else SawariAmberDark
                                     )
                                     if (ride.captainCashDebitInr > 0L) {
                                         CaptainHistoryBadge(
-                                            text = "Fee -₹${ride.captainCashDebitInr}",
+                                            text = strings.tr("Fee -₹${ride.captainCashDebitInr}", "शुल्क -₹${ride.captainCashDebitInr}"),
                                             color = SawariCoral
                                         )
                                     } else if (!ride.isOnlinePaidRide && ride.platformFeeInr > 0L) {
                                         CaptainHistoryBadge(
-                                            text = "Fee ₹${ride.platformFeeInr}",
+                                            text = strings.tr("Fee ₹${ride.platformFeeInr}", "शुल्क ₹${ride.platformFeeInr}"),
                                             color = SawariAmberDark
                                         )
                                     }
                                     if (ride.tipInr > 0L) {
                                         CaptainHistoryBadge(
-                                            text = "Tip +₹${ride.tipInr}",
+                                            text = strings.tr("Tip +₹${ride.tipInr}", "टिप +₹${ride.tipInr}"),
                                             color = SawariBlue
                                         )
                                     }
@@ -966,7 +991,7 @@ fun CaptainRideHistoryTabScreen(
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                     Text(
-                                        text = "Earned",
+                                        text = strings.tr("Earned", "कमाई"),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontSize = 10.sp,
                                         color = TextSecondary
@@ -1004,7 +1029,10 @@ fun CaptainRideHistoryTabScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Rider: ${ride.passengerName.ifBlank { "Passenger" }}",
+                                text = strings.tr(
+                                    "Rider: ${ride.passengerName.ifBlank { "Passenger" }}",
+                                    "यात्री: ${ride.passengerName.ifBlank { "यात्री" }}"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
@@ -1019,7 +1047,7 @@ fun CaptainRideHistoryTabScreen(
                                 ) {
                                     Icon(
                                         imageVector = Icons.Rounded.Star,
-                                        contentDescription = "Rider Rating",
+                                        contentDescription = strings.tr("Rider Rating", "यात्री रेटिंग"),
                                         tint = SawariAmber,
                                         modifier = Modifier.size(14.dp)
                                     )

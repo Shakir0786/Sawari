@@ -73,7 +73,9 @@ import Sawari.com.model.calculateWalletPaymentSplit
 import Sawari.com.ui.components.TransparentFareBreakdownCard
 import Sawari.com.ui.theme.sawariTextFieldColors
 import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
 import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -231,7 +233,7 @@ fun RidePaymentPage(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Payment",
+                        text = userStrings.tr("Payment", "भुगतान"),
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
@@ -321,7 +323,7 @@ fun RidePaymentPage(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "PICKUP",
+                                text = userStrings.tr("PICKUP", "पिकअप"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariEmeraldBright,
                                 fontWeight = FontWeight.Bold
@@ -337,7 +339,7 @@ fun RidePaymentPage(
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "DROP",
+                                text = userStrings.tr("DROP", "ड्रॉप"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberBright,
                                 fontWeight = FontWeight.Bold
@@ -447,8 +449,9 @@ fun RidePaymentPage(
                                             color = if (isSelected) SawariEmerald else SawariAmberBright,
                                             fontWeight = FontWeight.ExtraBold
                                         )
+                                        val minLabel = userStrings.tr("Min", "न्यूनतम")
                                         Text(
-                                            text = promo.summaryLabel() + if (promo.minRideFare > 0L) " • Min ₹${promo.minRideFare}" else "",
+                                            text = promo.summaryLabel() + if (promo.minRideFare > 0L) " • $minLabel ₹${promo.minRideFare}" else "",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary
                                         )
@@ -496,14 +499,20 @@ fun RidePaymentPage(
                     if (selectedPromo != null) {
                         if (appliedDiscount > 0L) {
                             Text(
-                                text = "Code ${selectedPromo.code} applied! You save ₹$appliedDiscount on this ride.",
+                                text = userStrings.tr(
+                                    "Code ${selectedPromo.code} applied! You save ₹$appliedDiscount on this ride.",
+                                    "कोड ${selectedPromo.code} लागू हो गया! इस राइड पर ₹$appliedDiscount की बचत।"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariEmerald,
                                 fontWeight = FontWeight.SemiBold
                             )
                         } else if (originalFare < selectedPromo.minRideFare) {
                             Text(
-                                text = "Code ${selectedPromo.code} requires minimum ride fare of ₹${selectedPromo.minRideFare}.",
+                                text = userStrings.tr(
+                                    "Code ${selectedPromo.code} requires minimum ride fare of ₹${selectedPromo.minRideFare}.",
+                                    "कोड ${selectedPromo.code} के लिए न्यूनतम किराया ₹${selectedPromo.minRideFare} होना चाहिए।"
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberBright
                             )
@@ -550,7 +559,7 @@ fun RidePaymentPage(
                             )
                         }
                         Text(
-                            text = "Payment Method",
+                            text = userStrings.tr("Payment Method", "भुगतान का तरीका"),
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
@@ -582,7 +591,10 @@ fun RidePaymentPage(
                             )
                             if (user.bonusWalletBalance > 0L) {
                                 Text(
-                                    text = "Bonus Wallet: ₹${user.bonusWalletBalance} (Used First) • Main Wallet: ₹${user.walletBalance}",
+                                    text = userStrings.tr(
+                                        "Bonus Wallet: ₹${user.bonusWalletBalance} (Used First) • Main Wallet: ₹${user.walletBalance}",
+                                        "बोनस वॉलेट: ₹${user.bonusWalletBalance} (पहले उपयोग) • मुख्य वॉलेट: ₹${user.walletBalance}"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SawariAmberBright,
                                     fontWeight = FontWeight.SemiBold,
@@ -620,20 +632,32 @@ fun RidePaymentPage(
                             )
                             val walletSplitText = when {
                                 bonusMainBreakdown.bonusDeductedInr > 0L && bonusMainBreakdown.mainDeductedInr > 0L ->
-                                    "Bonus ₹${bonusMainBreakdown.bonusDeductedInr} + Main ₹${bonusMainBreakdown.mainDeductedInr}"
+                                    userStrings.tr(
+                                        "Bonus ₹${bonusMainBreakdown.bonusDeductedInr} + Main ₹${bonusMainBreakdown.mainDeductedInr}",
+                                        "बोनस ₹${bonusMainBreakdown.bonusDeductedInr} + मुख्य ₹${bonusMainBreakdown.mainDeductedInr}"
+                                    )
                                 bonusMainBreakdown.bonusDeductedInr > 0L ->
-                                    "Bonus Wallet ₹${bonusMainBreakdown.bonusDeductedInr}"
+                                    userStrings.tr(
+                                        "Bonus Wallet ₹${bonusMainBreakdown.bonusDeductedInr}",
+                                        "बोनस वॉलेट ₹${bonusMainBreakdown.bonusDeductedInr}"
+                                    )
                                 else ->
-                                    "Wallet ₹$walletPaidInr"
+                                    userStrings.tr("Wallet ₹$walletPaidInr", "वॉलेट ₹$walletPaidInr")
                             }
                             Text(
                                 text = when {
                                     walletPaidInr > 0L && cashToPayInr == 0L ->
-                                        "Full ₹$walletPaidInr via $walletSplitText"
+                                        userStrings.tr("Full ₹$walletPaidInr via $walletSplitText", "पूर्ण ₹$walletPaidInr ($walletSplitText)")
                                     walletPaidInr > 0L ->
-                                        "$walletSplitText • Cash / UPI to Captain: ₹$cashToPayInr"
+                                        userStrings.tr(
+                                            "$walletSplitText • Cash / UPI to Captain: ₹$cashToPayInr",
+                                            "$walletSplitText • कैप्टन को नकद / UPI: ₹$cashToPayInr"
+                                        )
                                     else ->
-                                        "Pay ₹$cashToPayInr via Cash / UPI directly to Captain"
+                                        userStrings.tr(
+                                            "Pay ₹$cashToPayInr via Cash / UPI directly to Captain",
+                                            "कैप्टन को सीधे नकद / UPI से ₹$cashToPayInr दें"
+                                        )
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
@@ -688,13 +712,13 @@ fun RidePaymentPage(
                             }
                             Column {
                                 Text(
-                                    text = "Add Extra Money (Faster Pickup)",
+                                    text = userStrings.tr("Add Extra Money (Faster Pickup)", "अतिरिक्त राशि जोड़ें (तेज़ पिकअप)"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "100% goes to your Captain for quick accept",
+                                    text = userStrings.tr("100% goes to your Captain for quick accept", "100% राशि जल्दी बुकिंग के लिए कैप्टन को जाती है"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -759,7 +783,11 @@ fun RidePaymentPage(
                         modifier = Modifier.testTag("prebook_extra_custom_toggle")
                     ) {
                         Text(
-                            text = if (showCustomExtraInput) "Hide Custom Amount" else "+ Enter Custom Extra (up to ₹$MAX_PASSENGER_TIP_INR)",
+                            text = if (showCustomExtraInput) {
+                                userStrings.tr("Hide Custom Amount", "कस्टम राशि छुपाएं")
+                            } else {
+                                userStrings.tr("+ Enter Custom Extra (up to ₹$MAX_PASSENGER_TIP_INR)", "+ कस्टम राशि दर्ज करें (अधिकतम ₹$MAX_PASSENGER_TIP_INR)")
+                            },
                             style = MaterialTheme.typography.labelMedium,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.Bold
@@ -775,7 +803,14 @@ fun RidePaymentPage(
                                 val parsed = (digits.toLongOrNull() ?: 0L).coerceIn(0L, MAX_PASSENGER_TIP_INR)
                                 onExtraTipChange(parsed)
                             },
-                            label = { Text("Custom Extra Amount (Max ₹$MAX_PASSENGER_TIP_INR)") },
+                            label = {
+                                Text(
+                                    userStrings.tr(
+                                        "Custom Extra Amount (Max ₹$MAX_PASSENGER_TIP_INR)",
+                                        "कस्टम अतिरिक्त राशि (अधिकतम ₹$MAX_PASSENGER_TIP_INR)"
+                                    )
+                                )
+                            },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

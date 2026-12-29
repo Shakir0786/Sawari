@@ -76,6 +76,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import Sawari.com.model.RideChatMessage
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -97,7 +100,7 @@ fun SawariPhoneMessageCircleButton(
     onClick: () -> Unit,
     testTag: String,
     modifier: Modifier = Modifier,
-    contentDescription: String = "Order Contact and Help"
+    contentDescription: String = LocalSawariStrings.current.tr("Order Contact and Help", "ऑर्डर संपर्क और सहायता")
 ) {
     IconButton(
         onClick = onClick,
@@ -143,6 +146,7 @@ fun CaptainOrderOptionsScreen(
     onGetHelp: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalSawariStrings.current
     BackHandler {
         onBack()
     }
@@ -178,13 +182,13 @@ fun CaptainOrderOptionsScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                         tint = TextPrimary
                     )
                 }
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "Order",
+                    text = strings.tr("Order", "ऑर्डर"),
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
@@ -201,14 +205,14 @@ fun CaptainOrderOptionsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
-                text = "Contact",
+                text = strings.tr("Contact", "संपर्क"),
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold
             )
 
             OrderOptionRowCard(
-                label = "Contact Customer",
+                label = strings.tr("Contact Customer", "ग्राहक से संपर्क करें"),
                 onClick = onContactCustomer,
                 testTag = "order_menu_contact_customer",
                 leadingIcon = {
@@ -237,21 +241,21 @@ fun CaptainOrderOptionsScreen(
             Spacer(Modifier.height(4.dp))
 
             Text(
-                text = "Need Help?",
+                text = strings.tr("Need Help?", "मदद चाहिए?"),
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold
             )
 
             Text(
-                text = "Cancel",
+                text = strings.cancel,
                 style = MaterialTheme.typography.titleSmall,
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold
             )
 
             OrderOptionRowCard(
-                label = if (canCancelOrder) "Cancel My order" else "Emergency End Trip",
+                label = if (canCancelOrder) strings.tr("Cancel My order", "मेरा ऑर्डर रद्द करें") else strings.tr("Emergency End Trip", "आपातकालीन ट्रिप समाप्त करें"),
                 onClick = onCancelOrder,
                 testTag = "order_menu_cancel_order",
                 leadingIcon = {
@@ -265,14 +269,14 @@ fun CaptainOrderOptionsScreen(
             )
 
             Text(
-                text = "Call Police",
+                text = strings.tr("Call Police", "पुलिस को कॉल करें"),
                 style = MaterialTheme.typography.titleSmall,
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold
             )
 
             OrderOptionRowCard(
-                label = "Call Police",
+                label = strings.tr("Call Police", "पुलिस को कॉल करें"),
                 onClick = onCallPolice,
                 testTag = "order_menu_call_police",
                 leadingIcon = {
@@ -302,7 +306,7 @@ fun CaptainOrderOptionsScreen(
                     .testTag("order_menu_get_help_button")
             ) {
                 Text(
-                    text = "Get help",
+                    text = strings.tr("Get help", "सहायता लें"),
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.SemiBold
@@ -366,20 +370,31 @@ fun CaptainCustomerChatScreen(
         onBack()
     }
 
+    val strings = LocalSawariStrings.current
     val context = LocalContext.current
     var draft by rememberSaveable { mutableStateOf("") }
     var quickChatExpanded by rememberSaveable { mutableStateOf(true) }
     val listState = rememberLazyListState()
     val timeFmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
 
-    val quickReplies = remember {
-        listOf(
-            "Hi, I have arrived \u2705",
-            "You're not reachable on call \uD83D\uDCDE",
-            "Pls come to pick up point \uD83D\uDCCD",
-            "Can't find pickup location \u2753",
-            "Are you at pickup point?"
-        )
+    val quickReplies = remember(strings.language) {
+        if (strings.language == SawariLanguage.HINDI) {
+            listOf(
+                "नमस्ते, मैं आ गया हूँ \u2705",
+                "आप कॉल पर उपलब्ध नहीं हैं \uD83D\uDCDE",
+                "कृपया पिकअप पॉइंट पर आएं \uD83D\uDCCD",
+                "पिकअप लोकेशन नहीं मिल रही है \u2753",
+                "क्या आप पिकअप पॉइंट पर हैं?"
+            )
+        } else {
+            listOf(
+                "Hi, I have arrived \u2705",
+                "You're not reachable on call \uD83D\uDCDE",
+                "Pls come to pick up point \uD83D\uDCCD",
+                "Can't find pickup location \u2753",
+                "Are you at pickup point?"
+            )
+        }
     }
 
     val voiceInputLauncher = rememberLauncherForActivityResult(
@@ -435,13 +450,13 @@ fun CaptainCustomerChatScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                         tint = TextPrimary
                     )
                 }
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = customerName.ifBlank { "Customer" },
+                    text = customerName.ifBlank { strings.tr("Customer", "ग्राहक") },
                     style = MaterialTheme.typography.titleLarge,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
@@ -458,7 +473,7 @@ fun CaptainCustomerChatScreen(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Call,
-                        contentDescription = "Call Customer",
+                        contentDescription = strings.tr("Call Customer", "ग्राहक को कॉल करें"),
                         tint = if (canCallPassenger) TextPrimary else TextSecondary.copy(alpha = 0.5f)
                     )
                 }
@@ -487,7 +502,7 @@ fun CaptainCustomerChatScreen(
                         border = BorderStroke(0.5.dp, GlassBorder)
                     ) {
                         Text(
-                            text = "Today",
+                            text = strings.tr("Today", "आज"),
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary,
                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
@@ -505,7 +520,10 @@ fun CaptainCustomerChatScreen(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = "Send a message or tap a Quick Chat below to contact the customer.",
+                            text = strings.tr(
+                                "Send a message or tap a Quick Chat below to contact the customer.",
+                                "ग्राहक से संपर्क करने के लिए संदेश भेजें या नीचे क्विक चैट पर टैप करें।"
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -560,7 +578,7 @@ fun CaptainCustomerChatScreen(
                                     if (isCaptain) {
                                         Icon(
                                             imageVector = Icons.Rounded.DoneAll,
-                                            contentDescription = "Sent",
+                                            contentDescription = strings.tr("Sent", "भेजा गया"),
                                             tint = SawariBlue,
                                             modifier = Modifier.size(14.dp)
                                         )
@@ -611,7 +629,7 @@ fun CaptainCustomerChatScreen(
                             )
                         }
                         Text(
-                            text = "Quick Chat",
+                            text = strings.tr("Quick Chat", "क्विक चैट"),
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
@@ -619,7 +637,7 @@ fun CaptainCustomerChatScreen(
                     }
                     Icon(
                         imageVector = if (quickChatExpanded) Icons.Rounded.KeyboardArrowUp else Icons.Rounded.KeyboardArrowDown,
-                        contentDescription = if (quickChatExpanded) "Collapse Quick Chat" else "Expand Quick Chat",
+                        contentDescription = if (quickChatExpanded) strings.tr("Collapse Quick Chat", "क्विक चैट बंद करें") else strings.tr("Expand Quick Chat", "क्विक चैट खोलें"),
                         tint = TextSecondary,
                         modifier = Modifier.size(22.dp)
                     )
@@ -652,7 +670,7 @@ fun CaptainCustomerChatScreen(
                                 )
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send quick reply",
+                                    contentDescription = strings.tr("Send quick reply", "त्वरित उत्तर भेजें"),
                                     tint = TextPrimary,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -700,7 +718,7 @@ fun CaptainCustomerChatScreen(
                         ) {
                             if (draft.isEmpty()) {
                                 Text(
-                                    text = "Type here",
+                                    text = strings.tr("Type here", "यहाँ लिखें"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = TextSecondary
                                 )
@@ -732,7 +750,7 @@ fun CaptainCustomerChatScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.Send,
-                                    contentDescription = "Send Message",
+                                    contentDescription = strings.tr("Send Message", "संदेश भेजें"),
                                     tint = SawariBlue,
                                     modifier = Modifier.size(18.dp)
                                 )
@@ -748,14 +766,20 @@ fun CaptainCustomerChatScreen(
                                 RecognizerIntent.EXTRA_LANGUAGE_MODEL,
                                 RecognizerIntent.LANGUAGE_MODEL_FREE_FORM
                             )
-                            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
-                            putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak your message")
+                            putExtra(
+                                RecognizerIntent.EXTRA_LANGUAGE,
+                                if (strings.language == SawariLanguage.HINDI) "hi-IN" else "en-IN"
+                            )
+                            putExtra(
+                                RecognizerIntent.EXTRA_PROMPT,
+                                strings.tr("Speak your message", "अपना संदेश बोलें")
+                            )
                         }
                         runCatching { voiceInputLauncher.launch(intent) }
                             .onFailure {
                                 Toast.makeText(
                                     context,
-                                    "Voice input not supported on this device",
+                                    strings.tr("Voice input not supported on this device", "इस डिवाइस पर वॉइस इनपुट समर्थित नहीं है"),
                                     Toast.LENGTH_SHORT
                                 ).show()
                             }
@@ -770,7 +794,7 @@ fun CaptainCustomerChatScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.Mic,
-                            contentDescription = "Voice Message",
+                            contentDescription = strings.tr("Voice Message", "वॉइस संदेश"),
                             tint = TextPrimary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -782,9 +806,15 @@ fun CaptainCustomerChatScreen(
                         val locMsg = if (captainLat != 0.0 && captainLng != 0.0) {
                             val latStr = String.format(Locale.US, "%.5f", captainLat)
                             val lngStr = String.format(Locale.US, "%.5f", captainLng)
-                            "I am at $cleanPickupLabel ($latStr, $lngStr) \uD83D\uDCCD"
+                            strings.tr(
+                                "I am at $cleanPickupLabel ($latStr, $lngStr) \uD83D\uDCCD",
+                                "मैं $cleanPickupLabel ($latStr, $lngStr) पर हूँ \uD83D\uDCCD"
+                            )
                         } else {
-                            "I am near $cleanPickupLabel \uD83D\uDCCD"
+                            strings.tr(
+                                "I am near $cleanPickupLabel \uD83D\uDCCD",
+                                "मैं $cleanPickupLabel के पास हूँ \uD83D\uDCCD"
+                            )
                         }
                         onSendMessage(locMsg)
                     },
@@ -798,7 +828,7 @@ fun CaptainCustomerChatScreen(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.LocationOn,
-                            contentDescription = "Share Current Location",
+                            contentDescription = strings.tr("Share Current Location", "वर्तमान लोकेशन साझा करें"),
                             tint = TextPrimary,
                             modifier = Modifier.size(20.dp)
                         )

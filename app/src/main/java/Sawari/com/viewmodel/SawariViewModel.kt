@@ -10,6 +10,7 @@ import android.content.SharedPreferences
 import android.graphics.Bitmap
 import android.net.Uri
 import android.os.BatteryManager
+import android.os.SystemClock
 import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModel
@@ -406,6 +407,17 @@ class SawariViewModel(
     private val _dropLocation = MutableStateFlow<BijnorLocation?>(null)
     val dropLocation: StateFlow<BijnorLocation?> = _dropLocation.asStateFlow()
 
+    private val _stopLocation = MutableStateFlow<BijnorLocation?>(null)
+    val stopLocation: StateFlow<BijnorLocation?> = _stopLocation.asStateFlow()
+
+    fun setStopLocation(location: BijnorLocation?) {
+        if (location != null && !BijnorGeoFence.isInsideBijnorBounds(location.lat, location.lng)) {
+            showMessage("Stop must be inside Bijnor District boundary.")
+            return
+        }
+        _stopLocation.value = location
+    }
+
     private val _selectedVehicle = MutableStateFlow(VehicleType.BIKE)
     val selectedVehicle: StateFlow<VehicleType> = _selectedVehicle.asStateFlow()
 
@@ -641,16 +653,30 @@ class SawariViewModel(
         .map { it.second }
         .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
 
-    // OSRM route state for booking pickup -> drop
+    // OSRM route state for booking pickup -> (optional stop) -> drop
     @OptIn(ExperimentalCoroutinesApi::class)
-    val bookingRoute: StateFlow<OsrmRouteResult?> = combine(_pickupLocation, _dropLocation) { p, d ->
-        p to d
-    }.flatMapLatest { (pickup, drop) ->
+    val bookingRoute: StateFlow<OsrmRouteResult?> = combine(_pickupLocation, _stopLocation, _dropLocation) { p, s, d ->
+        Triple(p, s, d)
+    }.flatMapLatest { (pickup, stop, drop) ->
         if (drop == null) {
             flowOf<OsrmRouteResult?>(null)
-        } else {
+        } else if (stop == null) {
             flow<OsrmRouteResult?> {
                 emit(routingService.fetchRoute(pickup.lat, pickup.lng, drop.lat, drop.lng))
+            }
+        } else {
+            flow<OsrmRouteResult?> {
+                val leg1 = routingService.fetchRoute(pickup.lat, pickup.lng, stop.lat, stop.lng)
+                val leg2 = routingService.fetchRoute(stop.lat, stop.lng, drop.lat, drop.lng)
+                val combinedKm = kotlin.math.round((leg1.distanceKm + leg2.distanceKm) * 10.0) / 10.0
+                emit(
+                    OsrmRouteResult(
+                        distanceKm = combinedKm,
+                        durationMinutes = leg1.durationMinutes + leg2.durationMinutes,
+                        points = leg1.points + leg2.points.drop(1),
+                        isOsrmRoute = leg1.isOsrmRoute && leg2.isOsrmRoute
+                    )
+                )
             }
         }
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
@@ -2360,6 +2386,10 @@ class SawariViewModel(
     }
 
     fun selectUserTab(tab: UserMainTab) {
+        if (tab == UserMainTab.RIDE_BOOKING) {
+            // Match Rapido entry: Pickup defaults to current GPS/area so Drop focuses right away
+            _pinMode.value = PinSelectionMode.DROP
+        }
         _activeUserTab.value = tab
         if (_currentRole.value != AppRole.USER_HOME) {
             _currentRole.value = AppRole.USER_HOME
@@ -3026,12 +3056,15 @@ class SawariViewModel(
 
     private fun startOtpResendCountdown() {
         otpResendTimerJob?.cancel()
+        val deadlineMs = SystemClock.elapsedRealtime() + AUTH_OTP_RESEND_COOLDOWN_SEC * 1000L
         otpResendTimerJob = viewModelScope.launch {
-            var remaining = AUTH_OTP_RESEND_COOLDOWN_SEC
-            while (remaining > 0) {
-                delay(1000L)
-                remaining -= 1
-                _phoneAuthState.update { it.copy(resendSecondsRemaining = remaining) }
+            while (true) {
+                val remainingMs = deadlineMs - SystemClock.elapsedRealtime()
+                val remainingSec = ((remainingMs + 999L) / 1000L).toInt().coerceAtLeast(0)
+                _phoneAuthState.update { it.copy(resendSecondsRemaining = remainingSec) }
+                if (remainingSec <= 0) break
+                val stepDelayMs = (remainingMs % 1000L).let { if (it == 0L) 1000L else it }.coerceIn(50L, 1000L)
+                delay(stepDelayMs)
             }
         }
     }
@@ -3348,7 +3381,8 @@ class SawariViewModel(
     ) {
         val remaining = _phoneAuthState.value.resendSecondsRemaining
         if (isResend && remaining > 0) {
-            showMessage("Please wait ${remaining}s before requesting a new OTP.")
+            val formattedWait = AuthOtpQueueHelper.formatOtpResendCountdown(remaining)
+            showMessage("Please wait $formattedWait before requesting a new OTP.")
             return
         }
         val role = if (isUser) "USER" else "CAPTAIN"
@@ -3736,7 +3770,34 @@ class SawariViewModel(
     fun onMapPinMoved(
         latLng: GeoPoint,
         targetMode: PinSelectionMode = _pinMode.value,
-        autoAdvanceToDrop: Boolean = true
+        autoAdvanceToDrop: Boolean = false
+    ) {
+        applyPinFromCoordinates(
+            latLng = latLng,
+            targetMode = targetMode,
+            autoAdvanceToDrop = autoAdvanceToDrop,
+            focusCamera = false
+        )
+    }
+
+    fun confirmCenterPin(
+        latLng: GeoPoint,
+        mode: PinSelectionMode = _pinMode.value
+    ) {
+        val activeMode = if (mode == PinSelectionMode.NONE) PinSelectionMode.DROP else mode
+        applyPinFromCoordinates(
+            latLng = latLng,
+            targetMode = activeMode,
+            autoAdvanceToDrop = (activeMode == PinSelectionMode.PICKUP),
+            focusCamera = true
+        )
+    }
+
+    private fun applyPinFromCoordinates(
+        latLng: GeoPoint,
+        targetMode: PinSelectionMode,
+        autoAdvanceToDrop: Boolean,
+        focusCamera: Boolean
     ) {
         if (!BijnorGeoFence.isInsideBijnorBounds(latLng.latitude, latLng.longitude)) {
             showMessage("Outside Bijnor District! Select locations strictly within Bijnor boundary.")
@@ -3744,7 +3805,7 @@ class SawariViewModel(
         }
         val mode = if (targetMode == PinSelectionMode.NONE) PinSelectionMode.DROP else targetMode
         val isPickup = mode == PinSelectionMode.PICKUP
-        val tempLabel = BijnorGeoFence.resolveNearestAreaName(latLng.latitude, latLng.longitude, isPickup)
+        val tempLabel = BijnorGeoFence.resolveNearestProminentLocality(latLng.latitude, latLng.longitude, isPickup)
         val initialLoc = BijnorLocation(tempLabel, latLng.latitude, latLng.longitude)
         if (isPickup) {
             _pickupLocation.value = initialLoc
@@ -3754,19 +3815,21 @@ class SawariViewModel(
         } else {
             _dropLocation.value = initialLoc
         }
-        focusMapOn(latLng.latitude, latLng.longitude, zoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
+        if (focusCamera) {
+            focusMapOn(latLng.latitude, latLng.longitude, zoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
+        }
         viewModelScope.launch {
             val resolvedRaw = geocodingService.reverseGeocodeInsideBijnor(latLng.latitude, latLng.longitude)
-            val resolved = BijnorGeoFence.sanitizeLocationLabel(
-                rawLabel = resolvedRaw,
+            val resolved = BijnorGeoFence.formatProminentLocalLabel(
+                candidates = listOf(resolvedRaw),
                 lat = latLng.latitude,
                 lng = latLng.longitude,
                 isPickup = isPickup
             )
             val updated = BijnorLocation(resolved, latLng.latitude, latLng.longitude)
-            if (isPickup && _pickupLocation.value.lat == latLng.latitude) {
+            if (isPickup && _pickupLocation.value.lat == latLng.latitude && _pickupLocation.value.lng == latLng.longitude) {
                 _pickupLocation.value = updated
-            } else if (!isPickup && _dropLocation.value?.lat == latLng.latitude) {
+            } else if (!isPickup && _dropLocation.value?.lat == latLng.latitude && _dropLocation.value?.lng == latLng.longitude) {
                 _dropLocation.value = updated
             }
         }
@@ -3797,8 +3860,12 @@ class SawariViewModel(
                 )
             }
         } else {
-            onMapPinMoved(GeoPoint(lat, lng), PinSelectionMode.PICKUP, autoAdvanceToDrop = false)
-            focusMapOn(lat, lng, zoom = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM)
+            applyPinFromCoordinates(
+                latLng = GeoPoint(lat, lng),
+                targetMode = PinSelectionMode.PICKUP,
+                autoAdvanceToDrop = false,
+                focusCamera = true
+            )
         }
     }
 
@@ -3885,6 +3952,13 @@ class SawariViewModel(
             usableWalletBalanceInr = passenger.totalRideUsableWalletBalance,
             useWallet = wantWallet
         )
+        val stop = _stopLocation.value
+        val resolvedDropAddress = if (stop != null) {
+            val cleanStop = BijnorGeoFence.sanitizeLocationLabel(stop.displayName, stop.lat, stop.lng, isPickup = false)
+            "${drop.displayName} (via $cleanStop)"
+        } else {
+            drop.displayName
+        }
         viewModelScope.launch {
             _isBusy.value = true
             val res = repository.createDispatchRequest(
@@ -3893,7 +3967,7 @@ class SawariViewModel(
                 pickupAddress = pickup.displayName,
                 pickupLat = pickup.lat,
                 pickupLng = pickup.lng,
-                dropAddress = drop.displayName,
+                dropAddress = resolvedDropAddress,
                 dropLat = drop.lat,
                 dropLng = drop.lng,
                 routeDistanceKm = osrmDistKm,
@@ -3910,6 +3984,7 @@ class SawariViewModel(
                 _selectedUserPromo.value = null
                 _useWalletForBooking.value = false
                 _bookingExtraTipInr.value = 0L
+                _stopLocation.value = null
                 val walletMsg = if (expectedWalletPaid > 0L) " (₹$expectedWalletPaid will be deducted from Wallet on OTP verification)" else ""
                 val extraMsg = if (estimatedExtraTip > 0L) " with +₹$estimatedExtraTip Extra" else ""
                 val seatNote = if (selectedCategory.isSharing) " ($effectiveSeats ${if (effectiveSeats == 1) "Seat" else "Seats"})" else ""

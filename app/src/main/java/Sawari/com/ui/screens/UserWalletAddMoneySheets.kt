@@ -76,6 +76,7 @@ fun UserWalletAddMoneySheet(
     onPayWithRazorpay: (Long) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val isHindi = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     val parsedAmount = amountInput.filter { it.isDigit() }.toLongOrNull() ?: 0L
     val isValidAmount = parsedAmount in MIN_USER_WALLET_TOPUP_INR..MAX_USER_WALLET_TOPUP_INR
@@ -122,13 +123,17 @@ fun UserWalletAddMoneySheet(
                     }
                     Column {
                         Text(
-                            text = "Add Money via Razorpay",
+                            text = if (isHindi) "रेज़रपे से पैसे जोड़ें" else "Add Money via Razorpay",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Instant credit • Min ₹$MIN_USER_WALLET_TOPUP_INR • Max ₹$MAX_USER_WALLET_TOPUP_INR",
+                            text = if (isHindi) {
+                                "तुरंत क्रेडिट • न्यूनतम ₹$MIN_USER_WALLET_TOPUP_INR • अधिकतम ₹$MAX_USER_WALLET_TOPUP_INR"
+                            } else {
+                                "Instant credit • Min ₹$MIN_USER_WALLET_TOPUP_INR • Max ₹$MAX_USER_WALLET_TOPUP_INR"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -176,8 +181,8 @@ fun UserWalletAddMoneySheet(
             OutlinedTextField(
                 value = amountInput,
                 onValueChange = { raw -> onAmountChange(raw.filter { it.isDigit() }.take(5)) },
-                label = { Text("Enter Amount (₹)") },
-                placeholder = { Text("e.g. 200") },
+                label = { Text(if (isHindi) "राशि डालें (₹)" else "Enter Amount (₹)") },
+                placeholder = { Text(if (isHindi) "जैसे 200" else "e.g. 200") },
                 prefix = { Text("₹ ", fontWeight = FontWeight.Bold, color = SawariEmeraldBright) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
@@ -194,9 +199,9 @@ fun UserWalletAddMoneySheet(
             if (amountInput.isNotBlank() && !isValidAmount) {
                 Text(
                     text = if (parsedAmount < MIN_USER_WALLET_TOPUP_INR) {
-                        "Minimum Add Money amount is ₹$MIN_USER_WALLET_TOPUP_INR."
+                        if (isHindi) "न्यूनतम राशि ₹$MIN_USER_WALLET_TOPUP_INR है।" else "Minimum Add Money amount is ₹$MIN_USER_WALLET_TOPUP_INR."
                     } else {
-                        "Maximum Add Money amount is ₹$MAX_USER_WALLET_TOPUP_INR."
+                        if (isHindi) "अधिकतम राशि ₹$MAX_USER_WALLET_TOPUP_INR है।" else "Maximum Add Money amount is ₹$MAX_USER_WALLET_TOPUP_INR."
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = SawariCoral,
@@ -225,13 +230,17 @@ fun UserWalletAddMoneySheet(
                     )
                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Instant Wallet Credit",
+                            text = if (isHindi) "तुरंत वॉलेट क्रेडिट" else "Instant Wallet Credit",
                             style = MaterialTheme.typography.labelLarge,
                             color = SawariEmeraldBright,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Pay securely via UPI, Debit/Credit Card, or NetBanking on Razorpay. Balance credits immediately.",
+                            text = if (isHindi) {
+                                "रेज़रपे पर UPI, डेबिट/क्रेडिट कार्ड या नेटबैंकिंग से सुरक्षित भुगतान करें। बैलेंस तुरंत जुड़ जाएगा।"
+                            } else {
+                                "Pay securely via UPI, Debit/Credit Card, or NetBanking on Razorpay. Balance credits immediately."
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextPrimary
                         )
@@ -272,7 +281,11 @@ fun UserWalletAddMoneySheet(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = if (isValidAmount) "Pay ₹$parsedAmount via Razorpay" else "Pay via Razorpay",
+                        text = if (isValidAmount) {
+                            if (isHindi) "रेज़रपे से ₹$parsedAmount दें" else "Pay ₹$parsedAmount via Razorpay"
+                        } else {
+                            if (isHindi) "रेज़रपे से भुगतान करें" else "Pay via Razorpay"
+                        },
                         style = MaterialTheme.typography.titleSmall,
                         fontWeight = FontWeight.ExtraBold
                     )

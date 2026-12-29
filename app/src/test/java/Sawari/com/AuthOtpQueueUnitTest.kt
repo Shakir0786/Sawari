@@ -36,7 +36,7 @@ class AuthOtpQueueUnitTest {
         assertEquals(now + AUTH_OTP_TTL_MS, authPayload["expiresAt"])
         assertEquals(false, authPayload["verified"])
         assertEquals(300_000L, AUTH_OTP_TTL_MS)
-        assertEquals(30, AUTH_OTP_RESEND_COOLDOWN_SEC)
+        assertEquals(300, AUTH_OTP_RESEND_COOLDOWN_SEC)
 
         val smsPayload = AuthOtpQueueHelper.buildSmsGatewayQueuePayload(
             normalizedPhone = "+91 98765-43210",
@@ -119,5 +119,15 @@ class AuthOtpQueueUnitTest {
         assertEquals(4, rideOtp.length)
         assertTrue(validateFourDigitPickupOtp(rideOtp, rideOtp))
         assertFalse(validateFourDigitPickupOtp(rideOtp, "0000"))
+    }
+
+    @Test
+    fun formatOtpResendCountdown_formatsFiveMinuteCountdownCleanly() {
+        assertEquals("05:00", AuthOtpQueueHelper.formatOtpResendCountdown(300))
+        assertEquals("04:59", AuthOtpQueueHelper.formatOtpResendCountdown(299))
+        assertEquals("01:05", AuthOtpQueueHelper.formatOtpResendCountdown(65))
+        assertEquals("00:09", AuthOtpQueueHelper.formatOtpResendCountdown(9))
+        assertEquals("00:00", AuthOtpQueueHelper.formatOtpResendCountdown(0))
+        assertEquals("00:00", AuthOtpQueueHelper.formatOtpResendCountdown(-5))
     }
 }

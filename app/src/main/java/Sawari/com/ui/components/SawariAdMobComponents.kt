@@ -69,13 +69,16 @@ import Sawari.com.util.SawariAdMobSdkInitializer
 fun SawariAdMobBannerCard(
     settings: AdMobInterfaceSettings?,
     testTagPrefix: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isEnabled: Boolean = settings?.canShowHomeBanner == true,
+    adUnitIdOverride: String? = null
 ) {
-    if (settings == null || !settings.canShowHomeBanner) return
+    val adUnitId = adUnitIdOverride?.trim()?.takeIf { it.isNotBlank() }
+        ?: settings?.effectiveBannerAdUnitId.orEmpty()
+    if (settings == null || !isEnabled || adUnitId.isBlank()) return
 
     val context = LocalContext.current
     val appId = settings.effectiveAppId
-    val adUnitId = settings.effectiveBannerAdUnitId
 
     var isSdkReady by remember(appId) {
         mutableStateOf(SawariAdMobSdkInitializer.isInitializedFor(appId))
@@ -115,12 +118,13 @@ fun SawariAdMobBannerCard(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val isHindi = Sawari.com.ui.i18n.LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                     Surface(
                         shape = RoundedCornerShape(6.dp),
                         color = SawariAmberSurface
                     ) {
                         Text(
-                            text = "Ad",
+                            text = if (isHindi) "विज्ञापन" else "Ad",
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariAmberDark,
                             fontWeight = FontWeight.ExtraBold,
@@ -128,7 +132,11 @@ fun SawariAdMobBannerCard(
                         )
                     }
                     Text(
-                        text = if (isBannerLoaded) "Sponsored" else "Loading Sponsored Ad...",
+                        text = if (isBannerLoaded) {
+                            if (isHindi) "प्रायोजित" else "Sponsored"
+                        } else {
+                            if (isHindi) "विज्ञापन लोड हो रहा है..." else "Loading Sponsored Ad..."
+                        },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )

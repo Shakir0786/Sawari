@@ -53,12 +53,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import Sawari.com.model.AdMobInterfaceSettings
 import Sawari.com.model.ReferralSettings
 import Sawari.com.model.SawariUser
 import Sawari.com.model.UserWalletTopUpRequest
 import Sawari.com.model.UserWalletTransaction
 import Sawari.com.model.formatWalletInr
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.components.SawariAdMobBannerCard
 import Sawari.com.ui.i18n.LocalSawariStrings
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
@@ -127,6 +129,7 @@ fun LockedWelcomeBonusBannerCard(
 
     val remainingMs = user.lockedBonusRemainingMs(nowMillis)
     val countdownLabel = formatWalletCountdown(remainingMs)
+    val isHindi = LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
 
     Sawari3DGlassCard(
         highlighted = true,
@@ -152,12 +155,12 @@ fun LockedWelcomeBonusBannerCard(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Lock,
-                        contentDescription = "Locked Welcome Bonus",
+                        contentDescription = if (isHindi) "लॉक्ड वेलकम बोनस" else "Locked Welcome Bonus",
                         tint = SawariAmber,
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Locked Welcome Bonus",
+                        text = if (isHindi) "लॉक्ड वेलकम बोनस" else "Locked Welcome Bonus",
                         style = MaterialTheme.typography.titleSmall,
                         color = SawariAmberBright,
                         fontWeight = FontWeight.Bold
@@ -190,13 +193,21 @@ fun LockedWelcomeBonusBannerCard(
                 }
             }
             Text(
-                text = "₹${user.lockedBonusBalance} Welcome Bonus Locked — Complete your 1st ride in $countdownLabel to unlock!",
+                text = if (isHindi) {
+                    "₹${user.lockedBonusBalance} वेलकम बोनस लॉक है — इसे अनलॉक करने के लिए $countdownLabel के अंदर अपनी पहली सवारी पूरी करें!"
+                } else {
+                    "₹${user.lockedBonusBalance} Welcome Bonus Locked — Complete your 1st ride in $countdownLabel to unlock!"
+                },
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextPrimary,
                 fontWeight = FontWeight.SemiBold
             )
             Text(
-                text = "Usable Wallet Balance cannot draw from locked bonus until your 1st ride is completed before the timer expires.",
+                text = if (isHindi) {
+                    "जब तक टाइमर खत्म होने से पहले आपकी पहली सवारी पूरी नहीं होती, लॉक्ड बोनस का उपयोग नहीं किया जा सकता।"
+                } else {
+                    "Usable Wallet Balance cannot draw from locked bonus until your 1st ride is completed before the timer expires."
+                },
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )
@@ -227,6 +238,7 @@ fun UserWalletTabContent(
     transactions: List<UserWalletTransaction>,
     topUpRequests: List<UserWalletTopUpRequest> = emptyList(),
     referralSettings: ReferralSettings = ReferralSettings(),
+    adMobSettings: AdMobInterfaceSettings? = null,
     isBusy: Boolean = false,
     onWelcomeBonusExpired: () -> Unit = {},
     onPayAddMoneyWithRazorpay: (amount: Long, onDone: () -> Unit) -> Unit = { _, _ -> },
@@ -238,6 +250,7 @@ fun UserWalletTabContent(
     @Suppress("UNUSED_EXPRESSION")
     onShowMessage
 
+    val isHindi = LocalSawariStrings.current.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
     val fmt = remember { SimpleDateFormat("dd MMM yyyy, hh:mm a", Locale.getDefault()) }
     var selectedFilter by remember { mutableStateOf(WalletLedgerFilter.ALL) }
 
@@ -294,7 +307,7 @@ fun UserWalletTabContent(
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(1.dp)) {
                             Text(
-                                text = "Main Sawari Wallet",
+                                text = if (isHindi) "मुख्य सवारी वॉलेट" else "Main Sawari Wallet",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary,
                                 fontWeight = FontWeight.SemiBold
@@ -314,7 +327,7 @@ fun UserWalletTabContent(
                         border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f))
                     ) {
                         Text(
-                            text = "Razorpay Instant",
+                            text = if (isHindi) "रेज़रपे इंस्टेंट" else "Razorpay Instant",
                             style = MaterialTheme.typography.labelSmall,
                             color = SawariEmeraldBright,
                             fontWeight = FontWeight.Bold,
@@ -342,7 +355,7 @@ fun UserWalletTabContent(
                     )
                     Spacer(Modifier.width(6.dp))
                     Text(
-                        text = "Add Money (Razorpay)",
+                        text = if (isHindi) "पैसे जोड़ें" else "Add Money",
                         style = MaterialTheme.typography.labelLarge,
                         fontWeight = FontWeight.ExtraBold
                     )
@@ -386,13 +399,13 @@ fun UserWalletTabContent(
                     }
                     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(
-                            text = "Bonus Wallet",
+                            text = if (isHindi) "बोनस वॉलेट" else "Bonus Wallet",
                             style = MaterialTheme.typography.titleSmall,
                             color = SawariAmberBright,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Ride booking only • Non-withdrawable",
+                            text = if (isHindi) "केवल राइड बुकिंग के लिए • निकासी नहीं" else "Ride booking only • Non-withdrawable",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -429,7 +442,7 @@ fun UserWalletTabContent(
                                 modifier = Modifier.size(10.dp)
                             )
                             Text(
-                                text = "No Withdraw",
+                                text = if (isHindi) "निकासी नहीं" else "No Withdraw",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberBright,
                                 fontWeight = FontWeight.Bold
@@ -438,6 +451,16 @@ fun UserWalletTabContent(
                     }
                 }
             }
+        }
+
+        // Firebase-Gated Wallet Banner Ad directly below Bonus Wallet card
+        if (adMobSettings?.canShowWalletBanner == true) {
+            SawariAdMobBannerCard(
+                settings = adMobSettings,
+                isEnabled = true,
+                adUnitIdOverride = adMobSettings.effectiveWalletBannerAdUnitId,
+                testTagPrefix = "user_wallet_admob_banner"
+            )
         }
 
         // Time-Limited Locked Welcome Bonus Card (strictly auto-hidden once unlocked or expired)
@@ -480,13 +503,17 @@ fun UserWalletTabContent(
                         verticalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
                         Text(
-                            text = "Your Referral Mobile ID: ${user.phone}",
+                            text = if (isHindi) "आपका रेफरल मोबाइल ID: ${user.phone}" else "Your Referral Mobile ID: ${user.phone}",
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "Share your 10-digit mobile number with friends signing up on Sawari to earn ₹${referralSettings.effectivePassengerRewardInr} Bonus Wallet reward when they finish their 1st ride.",
+                            text = if (isHindi) {
+                                "सवारी पर साइन अप करने वाले दोस्तों के साथ अपना 10-अंकों का मोबाइल नंबर शेयर करें और उनकी पहली सवारी पूरी होने पर ₹${referralSettings.effectivePassengerRewardInr} बोनस वॉलेट इनाम पाएं।"
+                            } else {
+                                "Share your 10-digit mobile number with friends signing up on Sawari to earn ₹${referralSettings.effectivePassengerRewardInr} Bonus Wallet reward when they finish their 1st ride."
+                            },
                             style = MaterialTheme.typography.bodySmall,
                             color = TextSecondary
                         )
@@ -505,7 +532,11 @@ fun UserWalletTabContent(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "Wallet Transaction Ledger (${filteredTransactions.size})",
+                text = if (isHindi) {
+                    "वॉलेट लेन-देन इतिहास (${filteredTransactions.size})"
+                } else {
+                    "Wallet Transaction Ledger (${filteredTransactions.size})"
+                },
                 style = MaterialTheme.typography.titleMedium,
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold
@@ -519,13 +550,13 @@ fun UserWalletTabContent(
             FilterChip(
                 selected = selectedFilter == WalletLedgerFilter.ALL,
                 onClick = { selectedFilter = WalletLedgerFilter.ALL },
-                label = { Text("All", fontWeight = FontWeight.Bold) },
+                label = { Text(if (isHindi) "सभी" else "All", fontWeight = FontWeight.Bold) },
                 modifier = Modifier.testTag("wallet_filter_all")
             )
             FilterChip(
                 selected = selectedFilter == WalletLedgerFilter.CREDITS,
                 onClick = { selectedFilter = WalletLedgerFilter.CREDITS },
-                label = { Text("Credits", fontWeight = FontWeight.Bold) },
+                label = { Text(if (isHindi) "जमा (Credits)" else "Credits", fontWeight = FontWeight.Bold) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = SawariEmeraldSurface,
                     selectedLabelColor = SawariEmeraldBright
@@ -535,7 +566,7 @@ fun UserWalletTabContent(
             FilterChip(
                 selected = selectedFilter == WalletLedgerFilter.DEBITS,
                 onClick = { selectedFilter = WalletLedgerFilter.DEBITS },
-                label = { Text("Debits", fontWeight = FontWeight.Bold) },
+                label = { Text(if (isHindi) "कटे (Debits)" else "Debits", fontWeight = FontWeight.Bold) },
                 colors = FilterChipDefaults.filterChipColors(
                     selectedContainerColor = SawariCoralSurface,
                     selectedLabelColor = SawariCoral
@@ -554,7 +585,11 @@ fun UserWalletTabContent(
                     .testTag("wallet_ledger_empty")
             ) {
                 Text(
-                    text = "No wallet entries match this filter yet. Razorpay deposits, welcome bonuses, referral credits, and ride payments appear here.",
+                    text = if (isHindi) {
+                        "इस फ़िल्टर में अभी कोई वॉलेट एंट्री नहीं है। रेज़रपे डिपॉजिट, वेलकम बोनस, रेफरल क्रेडिट और राइड पेमेंट यहाँ दिखेंगे।"
+                    } else {
+                        "No wallet entries match this filter yet. Razorpay deposits, welcome bonuses, referral credits, and ride payments appear here."
+                    },
                     style = MaterialTheme.typography.bodyMedium,
                     color = TextSecondary,
                     modifier = Modifier.padding(16.dp)
@@ -623,7 +658,7 @@ fun UserWalletTabContent(
                             verticalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             Text(
-                                text = tx.title.ifBlank { "Wallet Transaction" },
+                                text = tx.title.ifBlank { if (isHindi) "वॉलेट लेन-देन" else "Wallet Transaction" },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -682,6 +717,7 @@ fun UserWalletScreen(
     transactions: List<UserWalletTransaction>,
     topUpRequests: List<UserWalletTopUpRequest> = emptyList(),
     referralSettings: ReferralSettings = ReferralSettings(),
+    adMobSettings: AdMobInterfaceSettings? = null,
     isBusy: Boolean = false,
     onWelcomeBonusExpired: () -> Unit,
     onPayAddMoneyWithRazorpay: (amount: Long, onDone: () -> Unit) -> Unit = { _, _ -> },
@@ -730,6 +766,7 @@ fun UserWalletScreen(
             transactions = transactions,
             topUpRequests = topUpRequests,
             referralSettings = referralSettings,
+            adMobSettings = adMobSettings,
             isBusy = isBusy,
             onWelcomeBonusExpired = onWelcomeBonusExpired,
             onPayAddMoneyWithRazorpay = onPayAddMoneyWithRazorpay,

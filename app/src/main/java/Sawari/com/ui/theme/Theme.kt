@@ -10,8 +10,11 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import Sawari.com.model.SawariAppTheme
 
@@ -147,10 +150,18 @@ fun SawariTheme(
     val palette = paletteFor(appTheme)
     val colorScheme = buildColorScheme(palette)
     val shapes = buildShapes(palette)
+    val baseDensity = LocalDensity.current
+    val refinedTextDensity = remember(baseDensity.density, baseDensity.fontScale) {
+        Density(
+            density = baseDensity.density,
+            fontScale = baseDensity.fontScale * 0.93f
+        )
+    }
 
     CompositionLocalProvider(
         LocalSawariAppTheme provides appTheme,
-        LocalSawariPalette provides palette
+        LocalSawariPalette provides palette,
+        LocalDensity provides refinedTextDensity
     ) {
         MaterialTheme(
             colorScheme = colorScheme,

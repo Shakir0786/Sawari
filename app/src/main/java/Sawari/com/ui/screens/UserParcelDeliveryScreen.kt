@@ -107,6 +107,9 @@ import Sawari.com.model.parseParcelWeightToGrams
 import Sawari.com.model.resolveParcelVehicleTier
 import Sawari.com.ui.components.BijnorDistrictMapView
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -189,6 +192,8 @@ fun UserParcelDeliveryScreen(
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val strings = LocalSawariStrings.current
+    val isHindi = strings.language == SawariLanguage.HINDI
     val scope = rememberCoroutineScope()
     val geocodingService = remember(context) { BijnorGeocodingService(context) }
     val routingService = remember { BijnorRoutingService() }
@@ -271,7 +276,12 @@ fun UserParcelDeliveryScreen(
 
     fun applyPickupGps(lat: Double, lng: Double) {
         if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) {
-            onShowMessage("Your GPS is outside Bijnor District. Select pickup on Bijnor map.")
+            onShowMessage(
+                strings.tr(
+                    "Your GPS is outside Bijnor District. Select pickup on Bijnor map.",
+                    "आपका GPS बिजनौर जिले से बाहर है। बिजनौर मैप पर पिकअप चुनें।"
+                )
+            )
             return
         }
         val gp = GeoPoint(lat, lng)
@@ -319,7 +329,12 @@ fun UserParcelDeliveryScreen(
                 context = context,
                 onResult = { lat, lng -> applyPickupGps(lat, lng) },
                 onUnavailable = {
-                    onShowMessage("Turn on device GPS to auto-pin your current location.")
+                    onShowMessage(
+                        strings.tr(
+                            "Turn on device GPS to auto-pin your current location.",
+                            "अपनी वर्तमान लोकेशन पिन करने के लिए GPS चालू करें।"
+                        )
+                    )
                 }
             )
         } else {
@@ -344,49 +359,82 @@ fun UserParcelDeliveryScreen(
         }
     }
 
-    fun handleMapPinMoved(tapped: GeoPoint, targetMode: PinSelectionMode) {
-        if (!BijnorGeoFence.isInsideBijnorBounds(tapped.latitude, tapped.longitude)) {
-            onShowMessage("Outside Bijnor District! Pin locations inside Bijnor boundary.")
+    fun applyParcelPinFromCoordinates(
+        point: GeoPoint,
+        targetMode: PinSelectionMode,
+        autoAdvanceToDrop: Boolean,
+        focusCamera: Boolean
+    ) {
+        if (!BijnorGeoFence.isInsideBijnorBounds(point.latitude, point.longitude)) {
+            onShowMessage(
+                strings.tr(
+                    "Outside Bijnor District! Pin locations inside Bijnor boundary.",
+                    "बिजनौर जिले से बाहर! कृपया बिजनौर सीमा के अंदर लोकेशन पिन करें।"
+                )
+            )
             return
         }
         val mode = if (targetMode == PinSelectionMode.NONE) parcelPinMode else targetMode
         val isPickup = mode == PinSelectionMode.PICKUP
-        val tempLabel = BijnorGeoFence.resolveNearestAreaName(tapped.latitude, tapped.longitude, isPickup)
+        val tempLabel = BijnorGeoFence.resolveNearestProminentLocality(point.latitude, point.longitude, isPickup)
         if (isPickup) {
-            pickupPoint = tapped
+            pickupPoint = point
             pickupSuggestions = emptyList()
             suppressPickupSearchText = tempLabel
             pickupAddress = tempLabel
-            parcelPinMode = PinSelectionMode.DROP
-            if (!isFullMapMode) {
-                scope.launch {
-                    delay(80L)
-                    runCatching { dropFocusRequester.requestFocus() }
+            if (autoAdvanceToDrop) {
+                parcelPinMode = PinSelectionMode.DROP
+                if (!isFullMapMode) {
+                    scope.launch {
+                        delay(80L)
+                        runCatching { dropFocusRequester.requestFocus() }
+                    }
                 }
             }
         } else {
-            dropPoint = tapped
+            dropPoint = point
             dropSuggestions = emptyList()
             suppressDropSearchText = tempLabel
             dropAddress = tempLabel
         }
-        focusParcelMap(tapped, zoom = MercatorMapProjection.DETAIL_PIN_ZOOM)
+        if (focusCamera) {
+            focusParcelMap(point, zoom = MercatorMapProjection.DETAIL_PIN_ZOOM)
+        }
         scope.launch {
-            val resolvedRaw = geocodingService.reverseGeocodeInsideBijnor(tapped.latitude, tapped.longitude)
-            val resolved = BijnorGeoFence.sanitizeLocationLabel(
-                rawLabel = resolvedRaw,
-                lat = tapped.latitude,
-                lng = tapped.longitude,
+            val resolvedRaw = geocodingService.reverseGeocodeInsideBijnor(point.latitude, point.longitude)
+            val resolved = BijnorGeoFence.formatProminentLocalLabel(
+                candidates = listOf(resolvedRaw),
+                lat = point.latitude,
+                lng = point.longitude,
                 isPickup = isPickup
             )
-            if (isPickup && pickupPoint?.latitude == tapped.latitude && pickupPoint?.longitude == tapped.longitude) {
+            if (isPickup && pickupPoint?.latitude == point.latitude && pickupPoint?.longitude == point.longitude) {
                 suppressPickupSearchText = resolved
                 pickupAddress = resolved
-            } else if (!isPickup && dropPoint?.latitude == tapped.latitude && dropPoint?.longitude == tapped.longitude) {
+            } else if (!isPickup && dropPoint?.latitude == point.latitude && dropPoint?.longitude == point.longitude) {
                 suppressDropSearchText = resolved
                 dropAddress = resolved
             }
         }
+    }
+
+    fun handleMapPinMoved(tapped: GeoPoint, targetMode: PinSelectionMode) {
+        applyParcelPinFromCoordinates(
+            point = tapped,
+            targetMode = targetMode,
+            autoAdvanceToDrop = false,
+            focusCamera = false
+        )
+    }
+
+    fun handleCenterPinConfirmed(point: GeoPoint, mode: PinSelectionMode) {
+        val activeMode = if (mode == PinSelectionMode.NONE) parcelPinMode else mode
+        applyParcelPinFromCoordinates(
+            point = point,
+            targetMode = activeMode,
+            autoAdvanceToDrop = (activeMode == PinSelectionMode.PICKUP),
+            focusCamera = true
+        )
     }
 
     // Live Pickup text typing -> immediately jump map to area + show suggestions so user can zoom & pin exact spot
@@ -463,9 +511,9 @@ fun UserParcelDeliveryScreen(
             parcelRoutePoints = route.points
             calculatedDistanceKm = maxOf(1.0, route.distanceKm)
             distanceSourceLabel = if (route.isOsrmRoute) {
-                "Pinned OSRM road route"
+                strings.tr("Pinned OSRM road route", "पिन किया गया सड़क मार्ग")
             } else {
-                "Pinned Bijnor route"
+                strings.tr("Pinned Bijnor route", "पिन किया गया बिजनौर मार्ग")
             }
             isCalculatingDistance = false
         } else {
@@ -560,17 +608,20 @@ fun UserParcelDeliveryScreen(
                         .size(48.dp)
                         .testTag("parcel_back_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Send Parcel / Cargo",
+                        text = strings.tr("Send Parcel / Cargo", "पार्सल / सामान भेजें"),
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Pin exact Pickup & Drop on map • Captain navigates via map",
+                        text = strings.tr(
+                            "Pin exact Pickup & Drop on map • Captain navigates via map",
+                            "मैप पर सही पिकअप और ड्रॉप पिन करें • कैप्टन मैप से आएगा"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -601,6 +652,26 @@ fun UserParcelDeliveryScreen(
                 cameraFocusTarget = focusTarget,
                 cameraFocusZoom = focusZoom,
                 cameraFocusSeq = focusSeq,
+                onCenterPinConfirmed = ::handleCenterPinConfirmed,
+                centerPinTooltipText = if (parcelPinMode == PinSelectionMode.PICKUP) {
+                    pickupAddress.takeIf { it.isNotBlank() }?.let {
+                        BijnorGeoFence.formatProminentLocalLabel(
+                            candidates = listOf(it),
+                            lat = pickupPoint?.latitude,
+                            lng = pickupPoint?.longitude,
+                            isPickup = true
+                        )
+                    } ?: strings.tr("Pick up here", "यहाँ से उठाएं")
+                } else {
+                    dropAddress.takeIf { it.isNotBlank() }?.let {
+                        BijnorGeoFence.formatProminentLocalLabel(
+                            candidates = listOf(it),
+                            lat = dropPoint?.latitude,
+                            lng = dropPoint?.longitude,
+                            isPickup = false
+                        )
+                    } ?: strings.tr("Drop here", "यहाँ पहुंचाएं")
+                },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -622,12 +693,12 @@ fun UserParcelDeliveryScreen(
                 ) {
                     Icon(
                         imageVector = if (isFullMapMode) Icons.Rounded.ExpandLess else Icons.Rounded.Fullscreen,
-                        contentDescription = if (isFullMapMode) "Show Form" else "Full Map",
+                        contentDescription = if (isFullMapMode) strings.tr("Show Form", "फ़ॉर्म दिखाएं") else strings.tr("Full Map", "पूरा मैप"),
                         tint = SawariAmberBright,
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = if (isFullMapMode) "Show Form" else "Full Map",
+                        text = if (isFullMapMode) strings.tr("Show Form", "फ़ॉर्म दिखाएं") else strings.tr("Full Map", "पूरा मैप"),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold
@@ -664,7 +735,7 @@ fun UserParcelDeliveryScreen(
                                 ) {
                                     Icon(Icons.Rounded.LocalShipping, contentDescription = null, tint = SawariEmerald)
                                     Text(
-                                        text = "Parcel Pickup & Drop Pins",
+                                        text = strings.tr("Parcel Pickup & Drop Pins", "पार्सल पिकअप और ड्रॉप पिन"),
                                         style = MaterialTheme.typography.titleMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.ExtraBold
@@ -698,9 +769,9 @@ fun UserParcelDeliveryScreen(
                                         ) {
                                             Icon(Icons.Rounded.MyLocation, contentDescription = null, tint = SawariEmerald, modifier = Modifier.size(16.dp))
                                             Column {
-                                                Text("Pickup Pin (P)", style = MaterialTheme.typography.labelSmall, color = SawariEmeraldBright, fontWeight = FontWeight.ExtraBold)
+                                                Text(strings.tr("Pickup Pin (P)", "पिकअप पिन (P)"), style = MaterialTheme.typography.labelSmall, color = SawariEmeraldBright, fontWeight = FontWeight.ExtraBold)
                                                 Text(
-                                                    text = if (pickupPoint != null) "Pinned on map" else "Tap map",
+                                                    text = if (pickupPoint != null) strings.tr("Pinned on map", "मैप पर पिन है") else strings.tr("Drag map", "मैप खिसकाएं"),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = TextSecondary
                                                 )
@@ -729,9 +800,9 @@ fun UserParcelDeliveryScreen(
                                         ) {
                                             Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = SawariAmberDark, modifier = Modifier.size(16.dp))
                                             Column {
-                                                Text("Drop Pin (D)", style = MaterialTheme.typography.labelSmall, color = SawariAmberDark, fontWeight = FontWeight.ExtraBold)
+                                                Text(strings.tr("Drop Pin (D)", "ड्रॉप पिन (D)"), style = MaterialTheme.typography.labelSmall, color = SawariAmberDark, fontWeight = FontWeight.ExtraBold)
                                                 Text(
-                                                    text = if (dropPoint != null) "Pinned on map" else "Tap map or type",
+                                                    text = if (dropPoint != null) strings.tr("Pinned on map", "मैप पर पिन है") else strings.tr("Drag map or type", "मैप खिसकाएं या लिखें"),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = TextSecondary
                                                 )
@@ -747,10 +818,20 @@ fun UserParcelDeliveryScreen(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     parcelCategories.forEach { cat ->
+                                        val catLabel = if (isHindi) {
+                                            when (cat) {
+                                                "Documents" -> "दस्तावेज़"
+                                                "Medicine" -> "दवाई"
+                                                "Food / Tiffin" -> "खाना / टिफ़िन"
+                                                "Shop Parcel" -> "दुकान का सामान"
+                                                "Small Box" -> "छोटा बॉक्स"
+                                                else -> cat
+                                            }
+                                        } else cat
                                         FilterChip(
                                             selected = selectedCategory == cat,
                                             onClick = { selectedCategory = cat },
-                                            label = { Text(cat, fontWeight = FontWeight.Bold) },
+                                            label = { Text(catLabel, fontWeight = FontWeight.Bold) },
                                             colors = FilterChipDefaults.filterChipColors(
                                                 selectedContainerColor = SawariEmeraldSurface,
                                                 selectedLabelColor = SawariEmeraldBright
@@ -768,14 +849,14 @@ fun UserParcelDeliveryScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Pickup Address *",
+                                            text = strings.tr("Pickup Address *", "पिकअप पता *"),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.Bold
                                         )
                                         if (pickupPoint != null) {
                                             Text(
-                                                text = "✓ Map Pin Set",
+                                                text = strings.tr("✓ Map Pin Set", "✓ मैप पिन सेट"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = SawariEmeraldBright,
                                                 fontWeight = FontWeight.Bold
@@ -790,7 +871,10 @@ fun UserParcelDeliveryScreen(
                                         },
                                         placeholder = {
                                             Text(
-                                                text = "Type pickup area or tap GPS / map pin",
+                                                text = strings.tr(
+                                                    "Type pickup area or tap GPS / map pin",
+                                                    "पिकअप क्षेत्र लिखें या GPS / मैप पिन चुनें"
+                                                ),
                                                 color = TextSecondary.copy(alpha = 0.72f)
                                             )
                                         },
@@ -804,7 +888,7 @@ fun UserParcelDeliveryScreen(
                                                             },
                                                             modifier = Modifier.size(48.dp)
                                                         ) {
-                                                            Icon(Icons.Rounded.Close, contentDescription = "Clear Pickup", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                                            Icon(Icons.Rounded.Close, contentDescription = strings.tr("Clear Pickup", "पिकअप हटाएं"), tint = TextSecondary, modifier = Modifier.size(18.dp))
                                                         }
                                                     }
                                                     IconButton(
@@ -815,7 +899,7 @@ fun UserParcelDeliveryScreen(
                                                     ) {
                                                         Icon(
                                                             imageVector = Icons.Rounded.MyLocation,
-                                                            contentDescription = "Use current GPS pickup address",
+                                                            contentDescription = strings.tr("Use current GPS pickup address", "वर्तमान GPS पिकअप पता उपयोग करें"),
                                                             tint = SawariEmerald
                                                         )
                                                     }
@@ -867,14 +951,14 @@ fun UserParcelDeliveryScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = "Delivery Drop Address *",
+                                            text = strings.tr("Delivery Drop Address *", "डिलीवरी ड्रॉप पता *"),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.Bold
                                         )
                                         if (dropPoint != null) {
                                             Text(
-                                                text = "✓ Map Pin Set",
+                                                text = strings.tr("✓ Map Pin Set", "✓ मैप पिन सेट"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = SawariAmberBright,
                                                 fontWeight = FontWeight.Bold
@@ -889,7 +973,10 @@ fun UserParcelDeliveryScreen(
                                         },
                                         placeholder = {
                                             Text(
-                                                text = "Type drop area to view on map, then zoom & pin",
+                                                text = strings.tr(
+                                                    "Type drop area to view on map, then zoom & pin",
+                                                    "ड्रॉप क्षेत्र लिखें, फिर मैप ज़ूम करके पिन सेट करें"
+                                                ),
                                                 color = TextSecondary.copy(alpha = 0.72f)
                                             )
                                         },
@@ -903,7 +990,7 @@ fun UserParcelDeliveryScreen(
                                                     },
                                                     modifier = Modifier.size(48.dp)
                                                 ) {
-                                                    Icon(Icons.Rounded.Close, contentDescription = "Clear Drop", tint = TextSecondary, modifier = Modifier.size(18.dp))
+                                                    Icon(Icons.Rounded.Close, contentDescription = strings.tr("Clear Drop", "ड्रॉप हटाएं"), tint = TextSecondary, modifier = Modifier.size(18.dp))
                                                 }
                                             }
                                         },
@@ -939,7 +1026,10 @@ fun UserParcelDeliveryScreen(
                                         )
                                     }
                                     Text(
-                                        text = "Tip: Type area above -> map jumps there -> zoom in & tap map (or 'Pin Here') to mark exact location.",
+                                        text = strings.tr(
+                                            "Tip: Type area above -> map jumps there -> zoom in & tap map (or 'Pin Here') to mark exact location.",
+                                            "सुझाव: ऊपर क्षेत्र लिखें -> मैप वहाँ जाएगा -> ज़ूम करके सटीक जगह पिन करें।"
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary
                                     )
@@ -954,7 +1044,7 @@ fun UserParcelDeliveryScreen(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "Receiver Name *",
+                                            text = strings.tr("Receiver Name *", "प्राप्तकर्ता का नाम *"),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.Bold
@@ -964,7 +1054,7 @@ fun UserParcelDeliveryScreen(
                                             onValueChange = { receiverName = it },
                                             placeholder = {
                                                 Text(
-                                                    text = "e.g. Rahul Sharma",
+                                                    text = strings.tr("e.g. Rahul Sharma", "जैसे राहुल शर्मा"),
                                                     color = TextSecondary.copy(alpha = 0.72f)
                                                 )
                                             },
@@ -980,7 +1070,7 @@ fun UserParcelDeliveryScreen(
                                         verticalArrangement = Arrangement.spacedBy(4.dp)
                                     ) {
                                         Text(
-                                            text = "Receiver Phone *",
+                                            text = strings.tr("Receiver Phone *", "प्राप्तकर्ता का फ़ोन *"),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.Bold
@@ -990,7 +1080,7 @@ fun UserParcelDeliveryScreen(
                                             onValueChange = { receiverPhone = it.filter { ch -> ch.isDigit() }.take(10) },
                                             placeholder = {
                                                 Text(
-                                                    text = "10-digit mobile",
+                                                    text = strings.tr("10-digit mobile", "10 अंकों का मोबाइल"),
                                                     color = TextSecondary.copy(alpha = 0.72f)
                                                 )
                                             },
@@ -1024,22 +1114,28 @@ fun UserParcelDeliveryScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Route,
-                                            contentDescription = "Auto-calculated distance",
+                                            contentDescription = strings.tr("Auto-calculated distance", "स्वचालित दूरी"),
                                             tint = if (calculatedDistanceKm != null) SawariBlue else TextSecondary,
                                             modifier = Modifier.size(22.dp)
                                         )
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = "Distance (Auto-Calculated)",
+                                                text = strings.tr("Distance (Auto-Calculated)", "दूरी (स्वचालित गणना)"),
                                                 style = MaterialTheme.typography.labelMedium,
                                                 color = TextPrimary,
                                                 fontWeight = FontWeight.Bold
                                             )
                                             Text(
                                                 text = when {
-                                                    isCalculatingDistance -> "Calculating road distance between pinned spots..."
+                                                    isCalculatingDistance -> strings.tr(
+                                                        "Calculating road distance between pinned spots...",
+                                                        "पिन किए गए स्थानों के बीच सड़क की दूरी मापी जा रही है..."
+                                                    )
                                                     calculatedDistanceKm != null -> distanceSourceLabel
-                                                    else -> "Pin Pickup & Drop on map to calculate distance automatically"
+                                                    else -> strings.tr(
+                                                        "Pin Pickup & Drop on map to calculate distance automatically",
+                                                        "दूरी की गणना के लिए मैप पर पिकअप और ड्रॉप पिन करें"
+                                                    )
                                                 },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TextSecondary
@@ -1064,7 +1160,10 @@ fun UserParcelDeliveryScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "Parcel Weight * (Grams or Kg — No Upper Limit)",
+                                        text = strings.tr(
+                                            "Parcel Weight * (Grams or Kg — No Upper Limit)",
+                                            "पार्सल का वजन * (ग्राम या किग्रा — कोई सीमा नहीं)"
+                                        ),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold
@@ -1074,10 +1173,16 @@ fun UserParcelDeliveryScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         ParcelWeightUnit.entries.forEach { unit ->
+                                            val unitLabel = if (isHindi) {
+                                                when (unit) {
+                                                    ParcelWeightUnit.GRAMS -> "ग्राम (g)"
+                                                    ParcelWeightUnit.KILOGRAMS -> "किलोग्राम (kg)"
+                                                }
+                                            } else unit.displayLabel
                                             FilterChip(
                                                 selected = weightUnit == unit,
                                                 onClick = { weightUnit = unit },
-                                                label = { Text(unit.displayLabel, fontWeight = FontWeight.Bold) },
+                                                label = { Text(unitLabel, fontWeight = FontWeight.Bold) },
                                                 colors = FilterChipDefaults.filterChipColors(
                                                     selectedContainerColor = SawariAmberSurface,
                                                     selectedLabelColor = SawariAmberDark
@@ -1094,9 +1199,15 @@ fun UserParcelDeliveryScreen(
                                         placeholder = {
                                             Text(
                                                 text = if (weightUnit == ParcelWeightUnit.GRAMS) {
-                                                    "Enter weight in grams (e.g. 250, 500, 1500)"
+                                                    strings.tr(
+                                                        "Enter weight in grams (e.g. 250, 500, 1500)",
+                                                        "ग्राम में वजन लिखें (जैसे 250, 500, 1500)"
+                                                    )
                                                 } else {
-                                                    "Enter weight in kg (e.g. 0.5, 15, 85)"
+                                                    strings.tr(
+                                                        "Enter weight in kg (e.g. 0.5, 15, 85)",
+                                                        "किलोग्राम में वजन लिखें (जैसे 0.5, 15, 85)"
+                                                    )
                                                 },
                                                 color = TextSecondary.copy(alpha = 0.72f)
                                             )
@@ -1110,24 +1221,27 @@ fun UserParcelDeliveryScreen(
                                         },
                                         isError = isWeightInvalid,
                                         supportingText = {
-                                            val weightGuide = remember(parcelSettings) {
+                                            val weightGuide = remember(parcelSettings, isHindi) {
                                                 buildList {
-                                                    add("Starts from 1 g")
+                                                    add(if (isHindi) "1 ग्राम से शुरू" else "Starts from 1 g")
                                                     if (parcelSettings.bike.enabled) {
-                                                        add("Bike ${parcelSettings.bike.formatMaxWeightLabel()}")
+                                                        add("${if (isHindi) "बाइक" else "Bike"} ${parcelSettings.bike.formatMaxWeightLabel()}")
                                                     }
                                                     if (parcelSettings.eRickshaw.enabled) {
-                                                        add("E-Ricksha ${parcelSettings.eRickshaw.formatMaxWeightLabel()}")
+                                                        add("${if (isHindi) "ई-रिक्शा" else "E-Ricksha"} ${parcelSettings.eRickshaw.formatMaxWeightLabel()}")
                                                     }
                                                     if (parcelSettings.miniTruck.enabled) {
-                                                        add("Mini-Truck ${parcelSettings.miniTruck.formatMaxWeightLabel()}")
+                                                        add("${if (isHindi) "मिनी-ट्रक" else "Mini-Truck"} ${parcelSettings.miniTruck.formatMaxWeightLabel()}")
                                                     }
                                                 }.joinToString(" • ")
                                             }
                                             Text(
                                                 text = when {
-                                                    isWeightInvalid -> "Please enter a valid positive weight starting from 1 gram."
-                                                    parsedWeightGrams != null -> "Weight: ${formatParcelWeightLabel(parsedWeightGrams)}"
+                                                    isWeightInvalid -> strings.tr(
+                                                        "Please enter a valid positive weight starting from 1 gram.",
+                                                        "कृपया कम से कम 1 ग्राम से अधिक मान्य वजन दर्ज करें।"
+                                                    )
+                                                    parsedWeightGrams != null -> "${strings.tr("Weight", "वजन")}: ${formatParcelWeightLabel(parsedWeightGrams)}"
                                                     else -> weightGuide
                                                 },
                                                 color = if (isWeightInvalid) SawariCoral else TextSecondary
@@ -1154,7 +1268,10 @@ fun UserParcelDeliveryScreen(
                                             modifier = Modifier.size(18.dp)
                                         )
                                         Text(
-                                            text = "Parcel Dimensions * (Length × Width × Height)",
+                                            text = strings.tr(
+                                                "Parcel Dimensions * (Length × Width × Height)",
+                                                "पार्सल का आकार * (लंबाई × चौड़ाई × ऊंचाई)"
+                                            ),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.Bold
@@ -1165,10 +1282,16 @@ fun UserParcelDeliveryScreen(
                                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         ParcelDimensionUnit.entries.forEach { unit ->
+                                            val unitLabel = if (isHindi) {
+                                                when (unit) {
+                                                    ParcelDimensionUnit.CM -> "सेमी (cm)"
+                                                    ParcelDimensionUnit.INCHES -> "इंच (in)"
+                                                }
+                                            } else unit.displayLabel
                                             FilterChip(
                                                 selected = dimensionUnit == unit,
                                                 onClick = { dimensionUnit = unit },
-                                                label = { Text(unit.displayLabel, fontWeight = FontWeight.Bold) },
+                                                label = { Text(unitLabel, fontWeight = FontWeight.Bold) },
                                                 colors = FilterChipDefaults.filterChipColors(
                                                     selectedContainerColor = SawariEmeraldSurface,
                                                     selectedLabelColor = SawariEmeraldBright
@@ -1188,7 +1311,7 @@ fun UserParcelDeliveryScreen(
                                             onValueChange = { lengthInput = sanitizeDecimalInput(it) },
                                             placeholder = {
                                                 Text(
-                                                    text = "L (${dimensionUnit.shortLabel})",
+                                                    text = "${strings.tr("L", "लं")} (${dimensionUnit.shortLabel})",
                                                     color = TextSecondary.copy(alpha = 0.72f)
                                                 )
                                             },
@@ -1205,7 +1328,7 @@ fun UserParcelDeliveryScreen(
                                             onValueChange = { widthInput = sanitizeDecimalInput(it) },
                                             placeholder = {
                                                 Text(
-                                                    text = "W (${dimensionUnit.shortLabel})",
+                                                    text = "${strings.tr("W", "चौ")} (${dimensionUnit.shortLabel})",
                                                     color = TextSecondary.copy(alpha = 0.72f)
                                                 )
                                             },
@@ -1222,7 +1345,7 @@ fun UserParcelDeliveryScreen(
                                             onValueChange = { heightInput = sanitizeDecimalInput(it) },
                                             placeholder = {
                                                 Text(
-                                                    text = "H (${dimensionUnit.shortLabel})",
+                                                    text = "${strings.tr("H", "ऊं")} (${dimensionUnit.shortLabel})",
                                                     color = TextSecondary.copy(alpha = 0.72f)
                                                 )
                                             },
@@ -1235,25 +1358,39 @@ fun UserParcelDeliveryScreen(
                                                 .testTag("parcel_dim_height_input")
                                         )
                                     }
-                                    val dimensionGuide = remember(parcelSettings, dimensionUnit) {
+                                    val dimensionGuide = remember(parcelSettings, dimensionUnit, isHindi) {
                                         buildList {
                                             if (parcelSettings.bike.enabled) {
-                                                add("Bike max: ${parcelSettings.bike.formatMaxDimensionsLabel(dimensionUnit)}")
+                                                add("${if (isHindi) "बाइक अधिकतम" else "Bike max"}: ${parcelSettings.bike.formatMaxDimensionsLabel(dimensionUnit)}")
                                             }
                                             if (parcelSettings.eRickshaw.enabled) {
-                                                add("E-Ricksha max: ${parcelSettings.eRickshaw.formatMaxDimensionsLabel(dimensionUnit)}")
+                                                add("${if (isHindi) "ई-रिक्शा अधिकतम" else "E-Ricksha max"}: ${parcelSettings.eRickshaw.formatMaxDimensionsLabel(dimensionUnit)}")
                                             }
                                             if (parcelSettings.miniTruck.enabled) {
                                                 val truckDims = parcelSettings.miniTruck.formatMaxDimensionsLabel(dimensionUnit)
-                                                add(if (truckDims == "No size cap") "Larger: Mini-Truck" else "Mini-Truck max: $truckDims")
+                                                add(
+                                                    if (truckDims == "No size cap") {
+                                                        if (isHindi) "बड़े पार्सल: मिनी-ट्रक" else "Larger: Mini-Truck"
+                                                    } else {
+                                                        "${if (isHindi) "मिनी-ट्रक अधिकतम" else "Mini-Truck max"}: $truckDims"
+                                                    }
+                                                )
                                             }
-                                        }.joinToString(" • ").ifBlank { "Vehicle capacity limits synced from Admin" }
+                                        }.joinToString(" • ").ifBlank {
+                                            if (isHindi) "वाहन क्षमता सीमा एडमिन से सिंक की गई है" else "Vehicle capacity limits synced from Admin"
+                                        }
                                     }
                                     Text(
                                         text = when {
-                                            isDimensionInvalid -> "Please enter positive numbers for Length, Width, and Height."
-                                            parsedDimensions != null -> "Size: ${parsedDimensions.formatLabel()}"
-                                            hasAnyDimensionInput -> "Enter all three dimensions (Length, Width, Height) to match vehicle capacity."
+                                            isDimensionInvalid -> strings.tr(
+                                                "Please enter positive numbers for Length, Width, and Height.",
+                                                "कृपया लंबाई, चौड़ाई और ऊंचाई के लिए सही संख्या दर्ज करें।"
+                                            )
+                                            parsedDimensions != null -> "${strings.tr("Size", "आकार")}: ${parsedDimensions.formatLabel()}"
+                                            hasAnyDimensionInput -> strings.tr(
+                                                "Enter all three dimensions (Length, Width, Height) to match vehicle capacity.",
+                                                "सही वाहन चुनने के लिए लंबाई, चौड़ाई और ऊंचाई तीनों दर्ज करें।"
+                                            )
                                             else -> dimensionGuide
                                         },
                                         style = MaterialTheme.typography.labelSmall,
@@ -1263,7 +1400,7 @@ fun UserParcelDeliveryScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                     Text(
-                                        text = "Eligible Delivery Vehicle *",
+                                        text = strings.tr("Eligible Delivery Vehicle *", "उपयुक्त डिलीवरी वाहन *"),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold
@@ -1278,7 +1415,10 @@ fun UserParcelDeliveryScreen(
                                                 .testTag("parcel_vehicle_pending_card")
                                         ) {
                                             Text(
-                                                text = "Enter parcel weight and dimensions (L × W × H) to display your eligible vehicle based on live Admin capacity rules.",
+                                                text = strings.tr(
+                                                    "Enter parcel weight and dimensions (L × W × H) to display your eligible vehicle based on live Admin capacity rules.",
+                                                    "नियमों के अनुसार उपयुक्त डिलीवरी वाहन देखने के लिए पार्सल का वजन और आकार (L × W × H) दर्ज करें।"
+                                                ),
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = TextSecondary,
                                                 modifier = Modifier.padding(14.dp)
@@ -1349,7 +1489,7 @@ fun UserParcelDeliveryScreen(
                                                             color = SawariEmerald.copy(alpha = 0.22f)
                                                         ) {
                                                             Text(
-                                                                text = "MATCHED TIER",
+                                                                text = strings.tr("MATCHED TIER", "उपयुक्त श्रेणी"),
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = SawariEmeraldBright,
                                                                 fontWeight = FontWeight.Bold,
@@ -1358,7 +1498,7 @@ fun UserParcelDeliveryScreen(
                                                         }
                                                     }
                                                     Text(
-                                                        text = "Base ₹${tierConfig.baseFareInr} • ₹${tierConfig.perKmInr}/km • ${tierResult.tierReason}",
+                                                        text = "${strings.tr("Base", "बेस")} ₹${tierConfig.baseFareInr} • ₹${tierConfig.perKmInr}/km • ${tierResult.tierReason}",
                                                         style = MaterialTheme.typography.labelSmall,
                                                         color = TextSecondary
                                                     )
@@ -1376,7 +1516,7 @@ fun UserParcelDeliveryScreen(
 
                                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                     Text(
-                                        text = "Delivery Instructions (Optional)",
+                                        text = strings.tr("Delivery Instructions (Optional)", "डिलीवरी निर्देश (वैकल्पिक)"),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold
@@ -1386,7 +1526,10 @@ fun UserParcelDeliveryScreen(
                                         onValueChange = { instructions = it },
                                         placeholder = {
                                             Text(
-                                                text = "e.g. Call at gate, handle fragile items carefully",
+                                                text = strings.tr(
+                                                    "e.g. Call at gate, handle fragile items carefully",
+                                                    "जैसे गेट पर कॉल करें, नाज़ुक सामान ध्यान से लाएं"
+                                                ),
                                                 color = TextSecondary.copy(alpha = 0.72f)
                                             )
                                         },
@@ -1413,10 +1556,10 @@ fun UserParcelDeliveryScreen(
                                     ) {
                                         Column(modifier = Modifier.weight(1f)) {
                                             val summaryParts = buildList {
-                                                add(eligibleVehicle?.displayName ?: "Select size & weight")
+                                                add(eligibleVehicle?.displayName ?: strings.tr("Select size & weight", "आकार और वजन दर्ज करें"))
                                                 calculatedDistanceKm?.let {
                                                     add("${String.format(Locale.US, "%.1f", it)} km")
-                                                } ?: add("Auto distance")
+                                                } ?: add(strings.tr("Auto distance", "स्वचालित दूरी"))
                                                 parsedWeightGrams?.let { add(formatParcelWeightLabel(it)) }
                                                 parsedDimensions?.let { add(it.formatLabel()) }
                                             }
@@ -1428,9 +1571,15 @@ fun UserParcelDeliveryScreen(
                                             )
                                             val formulaSubtitle = if (eligibleVehicle != null && calculatedDistanceKm != null) {
                                                 val cfg = parcelSettings.configFor(eligibleVehicle)
-                                                "Base ₹${cfg.baseFareInr} + ${String.format(Locale.US, "%.1f", calculatedDistanceKm)} km × ₹${cfg.perKmInr}/km • OTP delivery"
+                                                strings.tr(
+                                                    "Base ₹${cfg.baseFareInr} + ${String.format(Locale.US, "%.1f", calculatedDistanceKm)} km × ₹${cfg.perKmInr}/km • OTP delivery",
+                                                    "बेस ₹${cfg.baseFareInr} + ${String.format(Locale.US, "%.1f", calculatedDistanceKm)} km × ₹${cfg.perKmInr}/km • OTP डिलीवरी"
+                                                )
                                             } else {
-                                                "Live Admin rates (Base + Per-km) • OTP verified delivery"
+                                                strings.tr(
+                                                    "Live Admin rates (Base + Per-km) • OTP verified delivery",
+                                                    "लाइव दरें (बेस + प्रति किमी) • OTP सत्यापित डिलीवरी"
+                                                )
                                             }
                                             Text(
                                                 text = formulaSubtitle,
@@ -1500,9 +1649,12 @@ fun UserParcelDeliveryScreen(
                                     Spacer(Modifier.width(8.dp))
                                     Text(
                                         text = if (eligibleVehicle != null && fareInr != null) {
-                                            "Book ${eligibleVehicle.displayName} Parcel • ₹$fareInr"
+                                            strings.tr(
+                                                "Book ${eligibleVehicle.displayName} Parcel • ₹$fareInr",
+                                                "${eligibleVehicle.displayName} पार्सल बुक करें • ₹$fareInr"
+                                            )
                                         } else {
-                                            "Enter Details to Book Parcel"
+                                            strings.tr("Enter Details to Book Parcel", "पार्सल बुक करने के लिए विवरण दर्ज करें")
                                         },
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.ExtraBold
@@ -1514,7 +1666,7 @@ fun UserParcelDeliveryScreen(
 
                     item(key = "my_parcels_header") {
                         Text(
-                            text = "My Parcel Deliveries (${myParcels.size})",
+                            text = strings.tr("My Parcel Deliveries (${myParcels.size})", "मेरी पार्सल डिलीवरी (${myParcels.size})"),
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
@@ -1537,8 +1689,20 @@ fun UserParcelDeliveryScreen(
                                     verticalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(Icons.Rounded.Inventory2, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(28.dp))
-                                    Text("No parcel orders yet", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
-                                    Text("Send medicines, tiffin, documents or shop packages safely across Bijnor.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                                    Text(
+                                        strings.tr("No parcel orders yet", "अभी कोई पार्सल ऑर्डर नहीं है"),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        strings.tr(
+                                            "Send medicines, tiffin, documents or shop packages safely across Bijnor.",
+                                            "बिजनौर में दवाइयां, टिफ़िन, दस्तावेज़ या दुकान का सामान सुरक्षित भेजें।"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = TextSecondary
+                                    )
                                 }
                             }
                         }
@@ -1578,8 +1742,16 @@ fun UserParcelDeliveryScreen(
                                             modifier = Modifier.weight(1f)
                                         )
                                         Surface(shape = CircleShape, color = accent.copy(alpha = 0.16f)) {
+                                            val parcelStatusLabel = when (parcel.status) {
+                                                ServiceBookingStatus.OPEN.wireValue -> strings.tr("OPEN", "सक्रिय")
+                                                ServiceBookingStatus.ACCEPTED.wireValue -> strings.tr("ACCEPTED", "स्वीकृत")
+                                                ServiceBookingStatus.PICKED_UP.wireValue -> strings.tr("PICKED UP", "उठा लिया")
+                                                ServiceBookingStatus.DELIVERED.wireValue -> strings.tr("DELIVERED", "पहुँचा दिया")
+                                                ServiceBookingStatus.CANCELLED.wireValue -> strings.tr("CANCELLED", "रद्द")
+                                                else -> parcel.status.replace('_', ' ').uppercase(Locale.getDefault())
+                                            }
                                             Text(
-                                                text = parcel.status.replace('_', ' ').uppercase(Locale.getDefault()),
+                                                text = parcelStatusLabel,
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = accent,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -1587,8 +1759,8 @@ fun UserParcelDeliveryScreen(
                                             )
                                         }
                                     }
-                                    Text("Pickup: ${parcel.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                    Text("Drop: ${parcel.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${strings.tr("Pickup", "पिकअप")}: ${parcel.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${strings.tr("Drop", "ड्रॉप")}: ${parcel.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     if (parcel.hasExactPickupPin() && parcel.hasExactDropPin()) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
@@ -1596,7 +1768,7 @@ fun UserParcelDeliveryScreen(
                                         ) {
                                             Icon(Icons.Rounded.CheckCircle, contentDescription = null, tint = SawariEmeraldBright, modifier = Modifier.size(14.dp))
                                             Text(
-                                                text = "Exact Pickup & Drop Map Pins Saved",
+                                                text = strings.tr("Exact Pickup & Drop Map Pins Saved", "सटीक पिकअप और ड्रॉप मैप पिन सहेजे गए"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = SawariEmeraldBright,
                                                 fontWeight = FontWeight.SemiBold
@@ -1605,16 +1777,16 @@ fun UserParcelDeliveryScreen(
                                     }
                                     Text(
                                         text = buildString {
-                                            append("Distance: ${String.format(Locale.US, "%.1f", parcel.distanceKm)} km")
+                                            append("${strings.tr("Distance", "दूरी")}: ${String.format(Locale.US, "%.1f", parcel.distanceKm)} km")
                                             if (parcel.dimensionsLabel.isNotBlank()) {
-                                                append(" • Size: ${parcel.dimensionsLabel}")
+                                                append(" • ${strings.tr("Size", "आकार")}: ${parcel.dimensionsLabel}")
                                             }
                                         },
                                         style = MaterialTheme.typography.labelMedium,
                                         color = SawariBlue,
                                         fontWeight = FontWeight.SemiBold
                                     )
-                                    Text("Receiver: ${parcel.receiverName} (${parcel.receiverPhone})", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
+                                    Text("${strings.tr("Receiver", "प्राप्तकर्ता")}: ${parcel.receiverName} (${parcel.receiverPhone})", style = MaterialTheme.typography.labelMedium, color = TextSecondary)
 
                                     when (parcel.status) {
                                         ServiceBookingStatus.ACCEPTED.wireValue -> {
@@ -1634,13 +1806,16 @@ fun UserParcelDeliveryScreen(
                                                     ) {
                                                         Column(modifier = Modifier.weight(1f)) {
                                                             Text(
-                                                                text = "PARCEL PICKUP OTP",
+                                                                text = strings.tr("PARCEL PICKUP OTP", "पार्सल पिकअप OTP"),
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = SawariAmberBright,
                                                                 fontWeight = FontWeight.ExtraBold
                                                             )
                                                             Text(
-                                                                text = "Pickup par Captain ko ye OTP batayein",
+                                                                text = strings.tr(
+                                                                    "Share this OTP with Captain at pickup",
+                                                                    "पिकअप पर कैप्टन को यह OTP बताएं"
+                                                                ),
                                                                 style = MaterialTheme.typography.bodySmall,
                                                                 color = TextSecondary
                                                             )
@@ -1664,7 +1839,10 @@ fun UserParcelDeliveryScreen(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    text = "Captain accept karne par 4-digit Pickup OTP notification & screen par dikhega.",
+                                                    text = strings.tr(
+                                                        "When a Captain accepts, a 4-digit Pickup OTP will appear here and in notifications.",
+                                                        "कैप्टन के स्वीकार करने पर 4-अंकीय पिकअप OTP स्क्रीन और सूचना में दिखेगा।"
+                                                    ),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = TextSecondary,
                                                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
@@ -1679,7 +1857,10 @@ fun UserParcelDeliveryScreen(
                                                 modifier = Modifier.fillMaxWidth()
                                             ) {
                                                 Text(
-                                                    text = "OTP Verified • Parcel In Progress (On the way to Drop)",
+                                                    text = strings.tr(
+                                                        "OTP Verified • Parcel In Progress (On the way to Drop)",
+                                                        "OTP सत्यापित • पार्सल डिलीवरी के रास्ते में है"
+                                                    ),
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = SawariEmeraldBright,
                                                     fontWeight = FontWeight.Bold,
@@ -1703,7 +1884,10 @@ fun UserParcelDeliveryScreen(
                                         if (pickupBmp != null || dropBmp != null) {
                                             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                                 Text(
-                                                    text = "Parcel Proof Photos (auto-deleted after 24h • bill stays saved)",
+                                                    text = strings.tr(
+                                                        "Parcel Proof Photos (auto-deleted after 24h • bill stays saved)",
+                                                        "पार्सल प्रमाण फ़ोटो (24 घंटे बाद स्वतः हट जाते हैं • बिल सुरक्षित रहता है)"
+                                                    ),
                                                     style = MaterialTheme.typography.labelSmall,
                                                     color = TextSecondary
                                                 )
@@ -1717,14 +1901,14 @@ fun UserParcelDeliveryScreen(
                                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                                         ) {
                                                             Text(
-                                                                text = "Pickup Photo",
+                                                                text = strings.tr("Pickup Photo", "पिकअप फ़ोटो"),
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = SawariEmeraldBright,
                                                                 fontWeight = FontWeight.Bold
                                                             )
                                                             Image(
                                                                 bitmap = pickupBmp.asImageBitmap(),
-                                                                contentDescription = "Parcel Pickup Photo",
+                                                                contentDescription = strings.tr("Parcel Pickup Photo", "पार्सल पिकअप फ़ोटो"),
                                                                 contentScale = ContentScale.Crop,
                                                                 modifier = Modifier
                                                                     .fillMaxWidth()
@@ -1739,14 +1923,14 @@ fun UserParcelDeliveryScreen(
                                                             verticalArrangement = Arrangement.spacedBy(4.dp)
                                                         ) {
                                                             Text(
-                                                                text = "Drop Photo",
+                                                                text = strings.tr("Drop Photo", "ड्रॉप फ़ोटो"),
                                                                 style = MaterialTheme.typography.labelSmall,
                                                                 color = SawariBlue,
                                                                 fontWeight = FontWeight.Bold
                                                             )
                                                             Image(
                                                                 bitmap = dropBmp.asImageBitmap(),
-                                                                contentDescription = "Parcel Drop Photo",
+                                                                contentDescription = strings.tr("Parcel Drop Photo", "पार्सल ड्रॉप फ़ोटो"),
                                                                 contentScale = ContentScale.Crop,
                                                                 modifier = Modifier
                                                                     .fillMaxWidth()
@@ -1769,7 +1953,7 @@ fun UserParcelDeliveryScreen(
                                         ) {
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
-                                                    text = "Delivery Captain: ${parcel.captainName}",
+                                                    text = "${strings.tr("Delivery Captain", "डिलीवरी कैप्टन")}: ${parcel.captainName}",
                                                     style = MaterialTheme.typography.labelMedium,
                                                     color = SawariEmeraldBright,
                                                     fontWeight = FontWeight.Bold
@@ -1793,7 +1977,7 @@ fun UserParcelDeliveryScreen(
                                                         .clip(CircleShape)
                                                         .background(SawariEmeraldSurface)
                                                 ) {
-                                                    Icon(Icons.Rounded.Call, contentDescription = "Call Delivery Captain", tint = SawariEmerald)
+                                                    Icon(Icons.Rounded.Call, contentDescription = strings.tr("Call Delivery Captain", "डिलीवरी कैप्टन को कॉल करें"), tint = SawariEmerald)
                                                 }
                                             }
                                         }
@@ -1807,7 +1991,10 @@ fun UserParcelDeliveryScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             Text(
-                                                text = "✓ Paid Online ₹${parcel.onlinePaidAmount.coerceAtLeast(parcel.fareInr)} (${parcel.paymentMethodDisplayLabel}) • Cash payment not required",
+                                                text = strings.tr(
+                                                    "✓ Paid Online ₹${parcel.onlinePaidAmount.coerceAtLeast(parcel.fareInr)} (${parcel.paymentMethodDisplayLabel}) • Cash payment not required",
+                                                    "✓ ऑनलाइन भुगतान पूर्ण ₹${parcel.onlinePaidAmount.coerceAtLeast(parcel.fareInr)} (${parcel.paymentMethodDisplayLabel}) • नकद देने की आवश्यकता नहीं"
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.Bold,
                                                 color = SawariEmeraldBright,
@@ -1830,7 +2017,10 @@ fun UserParcelDeliveryScreen(
                                                 .testTag("pay_parcel_online_${parcel.id}")
                                         ) {
                                             Text(
-                                                text = "Pay ₹${parcel.fareInr} Online (Razorpay / UPI)",
+                                                text = strings.tr(
+                                                    "Pay ₹${parcel.fareInr} Online (Razorpay / UPI)",
+                                                    "₹${parcel.fareInr} ऑनलाइन दें (Razorpay / UPI)"
+                                                ),
                                                 fontWeight = FontWeight.ExtraBold
                                             )
                                         }
@@ -1851,7 +2041,7 @@ fun UserParcelDeliveryScreen(
                                         ) {
                                             Icon(Icons.Rounded.Close, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(6.dp))
-                                            Text("Cancel Parcel", color = SawariCoral, fontWeight = FontWeight.Bold)
+                                            Text(strings.tr("Cancel Parcel", "पार्सल रद्द करें"), color = SawariCoral, fontWeight = FontWeight.Bold)
                                         }
                                     }
                                 }

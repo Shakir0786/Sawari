@@ -47,6 +47,8 @@ import coil.compose.AsyncImage
 import Sawari.com.model.BannerAd
 import Sawari.com.model.filterActiveBannerAdsForScreen
 import Sawari.com.model.resolveSafeBannerActionUri
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.GlassBorder
 import Sawari.com.ui.theme.SawariAmber
@@ -72,6 +74,7 @@ fun SawariBannerAdSlot(
     }
     if (activeAds.isEmpty()) return
 
+    val strings = LocalSawariStrings.current
     val context = LocalContext.current
     var currentIndex by remember(activeAds.size) { mutableIntStateOf(0) }
     LaunchedEffect(activeAds) {
@@ -116,7 +119,11 @@ fun SawariBannerAdSlot(
                         runCatching {
                             context.startActivity(Intent(action, Uri.parse(safeUriString)))
                         }.onFailure {
-                            Toast.makeText(context, "No app found to open this link.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(
+                                context,
+                                strings.tr("No app found to open this link.", "इस लिंक को खोलने के लिए कोई ऐप नहीं मिला।"),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
                 } else {
@@ -130,7 +137,7 @@ fun SawariBannerAdSlot(
                 decodedBitmap != null -> {
                     Image(
                         bitmap = decodedBitmap.asImageBitmap(),
-                        contentDescription = currentAd.title.ifBlank { "Sponsored local banner" },
+                        contentDescription = currentAd.title.ifBlank { strings.tr("Sponsored local banner", "प्रायोजित स्थानीय बैनर") },
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -138,7 +145,7 @@ fun SawariBannerAdSlot(
                 currentAd.imageUrl.isNotBlank() -> {
                     AsyncImage(
                         model = currentAd.imageUrl,
-                        contentDescription = currentAd.title.ifBlank { "Sponsored local banner" },
+                        contentDescription = currentAd.title.ifBlank { strings.tr("Sponsored local banner", "प्रायोजित स्थानीय बैनर") },
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
@@ -154,7 +161,7 @@ fun SawariBannerAdSlot(
                     .padding(8.dp)
             ) {
                 Text(
-                    text = "Ad",
+                    text = strings.tr("Ad", "विज्ञापन"),
                     style = MaterialTheme.typography.labelSmall,
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
@@ -202,7 +209,11 @@ fun SawariBannerAdSlot(
                 ) {
                     Text(
                         text = currentAd.title.ifBlank {
-                            if (safeUriString?.startsWith("tel:") == true) "Tap to Call" else "Tap to Learn More"
+                            if (safeUriString?.startsWith("tel:") == true) {
+                                strings.tr("Tap to Call", "कॉल करने के लिए टैप करें")
+                            } else {
+                                strings.tr("Tap to Learn More", "अधिक जानने के लिए टैप करें")
+                            }
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = Color.White,
@@ -214,7 +225,7 @@ fun SawariBannerAdSlot(
                     if (safeUriString != null) {
                         Icon(
                             imageVector = if (safeUriString.startsWith("tel:")) Icons.Rounded.Call else Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open Banner Link",
+                            contentDescription = strings.tr("Open Banner Link", "बैनर लिंक खोलें"),
                             tint = Color.White,
                             modifier = Modifier.size(16.dp)
                         )

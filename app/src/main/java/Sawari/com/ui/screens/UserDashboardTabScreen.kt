@@ -241,9 +241,9 @@ fun UserDashboardTabScreen(
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = activeRide?.dropAddress?.ifBlank { "Tap to view live map" }
-                                        ?: activeDispatch?.dropAddress?.ifBlank { "Tap to view live map" }
-                                        ?: "Tap to view live map",
+                                    text = activeRide?.dropAddress?.ifBlank { if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "लाइव मैप देखने के लिए टैप करें" else "Tap to view live map" }
+                                        ?: activeDispatch?.dropAddress?.ifBlank { if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "लाइव मैप देखने के लिए टैप करें" else "Tap to view live map" }
+                                        ?: if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "लाइव मैप देखने के लिए टैप करें" else "Tap to view live map",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -475,7 +475,7 @@ fun UserDashboardTabScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Usable for rides",
+                            text = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "सवारी के लिए उपयोगी" else "Usable for rides",
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
@@ -521,197 +521,24 @@ fun UserDashboardTabScreen(
                             )
                         }
                         Text(
-                            text = "${user.totalRides} Rides",
+                            text = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                                "${user.totalRides} सवारियाँ"
+                            } else {
+                                "${user.totalRides} Rides"
+                            },
                             style = MaterialTheme.typography.headlineSmall,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "Tap for trip receipts",
+                            text = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                                "रसीद देखने के लिए टैप करें"
+                            } else {
+                                "Tap for trip receipts"
+                            },
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
-                    }
-                }
-            }
-        }
-
-        // 3a. More Sawari Services (Schedule • Parcel • Rentals)
-        // Strictly checks Firebase states: schedule_ride_enabled, parcel_booking_enabled, and rentals_enabled.
-        // Hides individual disabled cards, and completely collapses both the header and parent container when all three are false.
-        val isScheduleRideEnabled = featureConfig.scheduledRidesEnabled
-        val isParcelBookingEnabled = featureConfig.parcelDeliveryEnabled
-        val isRentalsEnabled = featureConfig.rentalsOutstationEnabled
-        if (featureConfig.hasAnyMoreSawariServiceEnabled) {
-            item(key = "more_sawari_services") {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("more_sawari_services_section"),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "More Sawari Services",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = TextPrimary,
-                        fontWeight = FontWeight.ExtraBold,
-                        modifier = Modifier.testTag("more_sawari_services_header")
-                    )
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = ElevatedCard.copy(alpha = 0.55f),
-                        border = BorderStroke(1.dp, GlassBorder),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("more_sawari_services_container")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(12.dp),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            if (isScheduleRideEnabled) {
-                                Surface(
-                                    onClick = onOpenScheduledRides,
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = CharcoalSurface,
-                                    border = BorderStroke(1.dp, GlassBorder),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("home_service_scheduled_ride")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(SawariAmberSurface),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Schedule,
-                                                contentDescription = "Schedule Ride",
-                                                tint = SawariAmberBright,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = "Schedule",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (activeScheduledCount > 0) "$activeScheduledCount active" else "Book ahead",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (activeScheduledCount > 0) SawariAmberBright else TextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (isParcelBookingEnabled) {
-                                Surface(
-                                    onClick = onOpenParcelDelivery,
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = CharcoalSurface,
-                                    border = BorderStroke(1.dp, GlassBorder),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("home_service_parcel_delivery")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(SawariEmeraldSurface),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.LocalShipping,
-                                                contentDescription = "Send Parcel",
-                                                tint = SawariEmeraldBright,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = "Parcel",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (activeParcelCount > 0) "$activeParcelCount active" else "Fast drop",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (activeParcelCount > 0) SawariEmeraldBright else TextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-
-                            if (isRentalsEnabled) {
-                                Surface(
-                                    onClick = onOpenRentalOutstation,
-                                    shape = RoundedCornerShape(16.dp),
-                                    color = CharcoalSurface,
-                                    border = BorderStroke(1.dp, GlassBorder),
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .testTag("home_service_rental_outstation")
-                                ) {
-                                    Column(
-                                        modifier = Modifier.padding(14.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .background(SawariBlueSurface),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                Icons.Rounded.Commute,
-                                                contentDescription = "Rentals and Outstation",
-                                                tint = SawariBlue,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                        Text(
-                                            text = "Rentals",
-                                            style = MaterialTheme.typography.titleSmall,
-                                            color = TextPrimary,
-                                            fontWeight = FontWeight.Bold,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Text(
-                                            text = if (activeRentalCount > 0) "$activeRentalCount active" else "Outstation",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = if (activeRentalCount > 0) SawariBlue else TextSecondary,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                }
-                            }
-                        }
                     }
                 }
             }
@@ -778,18 +605,28 @@ fun UserDashboardTabScreen(
                                         tint = Color(0xFFFDE047),
                                         modifier = Modifier.size(15.dp)
                                     )
+                                    val isHindiSpin = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                                     Text(
-                                        text = "Spin & Win Cash!",
+                                        text = if (isHindiSpin) "स्पिन करें और कैश जीतें!" else "Spin & Win Cash!",
                                         style = MaterialTheme.typography.titleMedium,
                                         color = Color.White,
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
+                                val isHindiSpinSub = strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI
                                 Text(
                                     text = if (freeSpinsRemaining > 0) {
-                                        "$freeSpinsRemaining Free Spins ready • Win up to ₹20 straight to your Wallet!"
+                                        if (isHindiSpinSub) {
+                                            "$freeSpinsRemaining फ्री स्पिन तैयार • सीधे वॉलेट में ₹20 तक जीतें!"
+                                        } else {
+                                            "$freeSpinsRemaining Free Spins ready • Win up to ₹20 straight to your Wallet!"
+                                        }
                                     } else {
-                                        "Spin for ₹2 from Wallet & win up to ₹20 instant cash!"
+                                        if (isHindiSpinSub) {
+                                            "वॉलेट से ₹2 में स्पिन करें और तुरंत ₹20 तक कैश जीतें!"
+                                        } else {
+                                            "Spin for ₹2 from Wallet & win up to ₹20 instant cash!"
+                                        }
                                     },
                                     style = MaterialTheme.typography.labelMedium,
                                     color = Color(0xFFFEF3C7),
@@ -808,7 +645,7 @@ fun UserDashboardTabScreen(
                                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                                 ) {
                                     Text(
-                                        text = "SPIN",
+                                        text = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "स्पिन" else "SPIN",
                                         style = MaterialTheme.typography.labelLarge,
                                         color = Color(0xFF0F172A),
                                         fontWeight = FontWeight.Black
@@ -881,7 +718,11 @@ fun UserDashboardTabScreen(
                             color = SawariAmberSurface
                         ) {
                             Text(
-                                text = "${activeUserBanners.size} Live",
+                                text = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                                    "${activeUserBanners.size} लाइव"
+                                } else {
+                                    "${activeUserBanners.size} Live"
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberBright,
                                 fontWeight = FontWeight.Bold,
@@ -930,13 +771,17 @@ fun UserDashboardTabScreen(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Offers & Announcements",
+                                    text = strings.promoBannersTitle,
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Latest Sawari offers and local ride updates will appear here.",
+                                    text = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) {
+                                        "सवारी के नए ऑफ़र और लोकल अपडेट यहाँ दिखाई देंगे।"
+                                    } else {
+                                        "Latest Sawari offers and local ride updates will appear here."
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary
                                 )

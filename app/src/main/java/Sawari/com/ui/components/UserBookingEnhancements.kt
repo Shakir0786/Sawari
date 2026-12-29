@@ -741,7 +741,10 @@ fun PassengerAddTipSection(
                         val parsed = (digits.toLongOrNull() ?: 0L).coerceIn(0L, MAX_PASSENGER_TIP_INR)
                         onTipChange(parsed)
                     },
-                    label = { Text("${strings.customTipLabel} (Max ₹$MAX_PASSENGER_TIP_INR)") },
+                    label = {
+                        val maxLabel = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "अधिकतम" else "Max"
+                        Text("${strings.customTipLabel} ($maxLabel ₹$MAX_PASSENGER_TIP_INR)")
+                    },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),

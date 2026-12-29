@@ -88,6 +88,8 @@ import Sawari.com.ui.components.Sawari3DGlassCard
 import Sawari.com.ui.components.SawariAdMobBannerCard
 import Sawari.com.ui.components.SawariBannerAdSlot
 import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -255,7 +257,7 @@ fun CaptainDashboardTabScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DirectionsCar,
-                                    contentDescription = "Active Ride",
+                                    contentDescription = strings.tr("Active Ride", "सक्रिय राइड"),
                                     tint = SawariEmerald,
                                     modifier = Modifier.size(22.dp)
                                 )
@@ -268,7 +270,7 @@ fun CaptainDashboardTabScreen(
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "${activeRide.passengerName.ifBlank { "Passenger" }} • Tap to open live trip map",
+                                    text = "${activeRide.passengerName.ifBlank { strings.tr("Passenger", "यात्री") }} • ${strings.tr("Tap to open live trip map", "लाइव ट्रिप मैप खोलने के लिए टैप करें")}",
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary,
                                     maxLines = 1,
@@ -283,7 +285,7 @@ fun CaptainDashboardTabScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                contentDescription = "Open Active Ride",
+                                contentDescription = strings.tr("Open Active Ride", "सक्रिय राइड खोलें"),
                                 tint = Color.White,
                                 modifier = Modifier
                                     .padding(8.dp)
@@ -347,7 +349,7 @@ fun CaptainDashboardTabScreen(
                         ) {
                             Text(
                                 text = if (nearbyOpenRequestsCount > 0) {
-                                    "$nearbyOpenRequestsCount Live"
+                                    strings.tr("$nearbyOpenRequestsCount Live", "$nearbyOpenRequestsCount लाइव")
                                 } else if (captain.onlineActive) {
                                     strings.captainOnDuty
                                 } else {
@@ -377,7 +379,7 @@ fun CaptainDashboardTabScreen(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.LocationOn,
-                                contentDescription = "Captain Live Location",
+                                contentDescription = strings.tr("Captain Live Location", "कैप्टन लाइव लोकेशन"),
                                 tint = if (captain.onlineActive) SawariEmerald else SawariAmberDark,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -528,23 +530,32 @@ fun CaptainDashboardTabScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.VerifiedUser,
-                                    contentDescription = "KYC Status",
+                                    contentDescription = strings.tr("KYC Status", "केवाईसी स्थिति"),
                                     tint = kycAccent,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                 Text(
-                                    text = "KYC & Documents",
+                                    text = strings.tr("KYC & Documents", "केवाईसी और दस्तावेज़"),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
                                     text = if (kycSummary.showReUploadButton) {
-                                        "Admin requested ${kycSummary.requestedDocs.size} document(s) — Tap to upload"
+                                        strings.tr(
+                                            "Admin requested ${kycSummary.requestedDocs.size} document(s) — Tap to upload",
+                                            "एडमिन ने ${kycSummary.requestedDocs.size} दस्तावेज़ मांगे हैं — अपलोड करने के लिए टैप करें"
+                                        )
                                     } else {
-                                        kycSummary.headline
+                                        when (kycSummary.status) {
+                                            CaptainKycUiStatus.VERIFIED -> strings.tr("KYC Verified", "केवाईसी सत्यापित")
+                                            CaptainKycUiStatus.PENDING -> strings.tr("Verification in progress", "सत्यापन प्रक्रिया में है")
+                                            CaptainKycUiStatus.RE_KYC_SUBMITTED -> strings.tr("Re-KYC under review", "री-केवाईसी समीक्षा में है")
+                                            CaptainKycUiStatus.RE_KYC_REQUESTED -> strings.tr("Re-KYC requested", "री-केवाईसी आवश्यक है")
+                                            CaptainKycUiStatus.REJECTED -> strings.tr("KYC Rejected", "केवाईसी अस्वीकृत")
+                                        }
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = if (kycSummary.showReUploadButton) SawariCoral else TextSecondary,
@@ -560,7 +571,13 @@ fun CaptainDashboardTabScreen(
                             border = BorderStroke(1.dp, kycAccent.copy(alpha = 0.45f))
                         ) {
                             Text(
-                                text = kycSummary.badgeLabel,
+                                text = when (kycSummary.status) {
+                                    CaptainKycUiStatus.VERIFIED -> strings.tr("VERIFIED", "सत्यापित")
+                                    CaptainKycUiStatus.PENDING -> strings.tr("PENDING", "पेंडिंग")
+                                    CaptainKycUiStatus.RE_KYC_SUBMITTED -> strings.tr("REVIEW", "समीक्षा")
+                                    CaptainKycUiStatus.RE_KYC_REQUESTED -> strings.tr("RE-KYC", "री-केवाईसी")
+                                    CaptainKycUiStatus.REJECTED -> strings.tr("REJECTED", "अस्वीकृत")
+                                },
                                 style = MaterialTheme.typography.labelSmall,
                                 color = kycAccent,
                                 fontWeight = FontWeight.ExtraBold,
@@ -601,9 +618,9 @@ fun CaptainDashboardTabScreen(
                         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
                                 text = if (captain.onlineActive) {
-                                    "${strings.captainOnDuty} • Seeking Rides"
+                                    "${strings.captainOnDuty} • ${strings.tr("Seeking Rides", "राइड खोज रहे हैं")}"
                                 } else {
-                                    "${strings.captainOffline} • Not Receiving Rides"
+                                    "${strings.captainOffline} • ${strings.tr("Not Receiving Rides", "राइड नहीं मिल रही")}"
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = if (captain.onlineActive) SawariEmeraldBright else TextPrimary,
@@ -613,7 +630,10 @@ fun CaptainDashboardTabScreen(
                             )
                             Text(
                                 text = if (captain.onlineActive) {
-                                    "Live on the dispatch radar across Bijnor District."
+                                    strings.tr(
+                                        "Live on the dispatch radar across Bijnor District.",
+                                        "बिजनौर ज़िले के डिस्पैच रडार पर लाइव।"
+                                    )
                                 } else {
                                     strings.goOnDutyPrompt
                                 },
@@ -691,13 +711,20 @@ fun CaptainDashboardTabScreen(
                                     modifier = Modifier.size(17.dp)
                                 )
                                 val queuedCount = captain.queuedDutyPasses.size
-                                val queuedSuffix = if (queuedCount > 0) " • +$queuedCount Standby" else ""
+                                val queuedSuffix = if (queuedCount > 0) {
+                                    strings.tr(" • +$queuedCount Standby", " • +$queuedCount स्टैंडबाय")
+                                } else {
+                                    ""
+                                }
                                 Text(
                                     text = when {
-                                        isPassPausedByAdmin -> "${strings.dutyPassTitle} PAUSED ($passRemainingText)$queuedSuffix"
-                                        isCampaignActive -> "${globalFreePassCampaign.title}: 0% Commission!"
-                                        hasValidPass -> "${strings.dutyPassTitle}: $passRemainingText • Platform Fee Only$queuedSuffix"
-                                        queuedCount > 0 -> "Activating standby pass ($queuedCount queued)…"
+                                        isPassPausedByAdmin -> "${strings.dutyPassTitle} ${strings.tr("PAUSED", "पॉज़")} ($passRemainingText)$queuedSuffix"
+                                        isCampaignActive -> "${globalFreePassCampaign.title}: ${strings.tr("0% Commission!", "0% कमीशन!")}"
+                                        hasValidPass -> "${strings.dutyPassTitle}: $passRemainingText • ${strings.tr("Platform Fee Only", "केवल प्लेटफ़ॉर्म शुल्क")}$queuedSuffix"
+                                        queuedCount > 0 -> strings.tr(
+                                            "Activating standby pass ($queuedCount queued)…",
+                                            "स्टैंडबाय पास चालू हो रहा है ($queuedCount कतार में)…"
+                                        )
                                         else -> strings.dutyPassInactiveBanner
                                     },
                                     style = MaterialTheme.typography.labelMedium,
@@ -715,7 +742,7 @@ fun CaptainDashboardTabScreen(
                                 Text(
                                     text = when {
                                         isPassPausedByAdmin -> strings.supportAction
-                                        isCampaignActive -> "FREE"
+                                        isCampaignActive -> strings.tr("FREE", "मुफ़्त")
                                         hasValidPass -> strings.renewAction
                                         else -> strings.getPassAction
                                     },
@@ -786,7 +813,10 @@ fun CaptainDashboardTabScreen(
                             ) {
                                 Icon(Icons.Rounded.Warning, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(18.dp))
                                 Text(
-                                    text = "Account Suspended — Finish your active ride safely. Your Duty Pass is paused.",
+                                    text = strings.tr(
+                                        "Account Suspended — Finish your active ride safely. Your Duty Pass is paused.",
+                                        "खाता निलंबित — अपनी सक्रिय राइड सुरक्षित पूरी करें। आपका ड्यूटी पास रोका गया है।"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SawariCoral
                                 )
@@ -866,7 +896,7 @@ fun CaptainDashboardTabScreen(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Casino,
-                                    contentDescription = "Captain Spin and Win",
+                                    contentDescription = strings.tr("Captain Spin and Win", "कैप्टन स्पिन एंड विन"),
                                     tint = Color(0xFFFDE047),
                                     modifier = Modifier.size(23.dp)
                                 )
@@ -887,7 +917,7 @@ fun CaptainDashboardTabScreen(
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = "Spin & Win Cash!",
+                                        text = strings.tr("Spin & Win Cash!", "स्पिन करें और कैश जीतें!"),
                                         style = MaterialTheme.typography.titleSmall,
                                         color = Color.White,
                                         fontWeight = FontWeight.ExtraBold,
@@ -897,9 +927,15 @@ fun CaptainDashboardTabScreen(
                                 }
                                 Text(
                                     text = if (freeSpinsRemaining > 0) {
-                                        "$freeSpinsRemaining Free Spins ready • Win up to ₹20!"
+                                        strings.tr(
+                                            "$freeSpinsRemaining Free Spins ready • Win up to ₹20!",
+                                            "$freeSpinsRemaining मुफ़्त स्पिन उपलब्ध • ₹20 तक जीतें!"
+                                        )
                                     } else {
-                                        "Spin for ₹2 & win up to ₹20 instant cash!"
+                                        strings.tr(
+                                            "Spin for ₹2 & win up to ₹20 instant cash!",
+                                            "₹2 में स्पिन करें और तुरंत ₹20 तक कैश जीतें!"
+                                        )
                                     },
                                     style = MaterialTheme.typography.labelSmall,
                                     color = Color(0xFFFEF3C7),
@@ -918,7 +954,7 @@ fun CaptainDashboardTabScreen(
                                     horizontalArrangement = Arrangement.spacedBy(3.dp)
                                 ) {
                                     Text(
-                                        text = "SPIN",
+                                        text = strings.tr("SPIN", "स्पिन"),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = Color(0xFF0F172A),
                                         fontWeight = FontWeight.Black,
@@ -927,7 +963,7 @@ fun CaptainDashboardTabScreen(
                                     )
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                        contentDescription = "Open Captain Spin and Win",
+                                        contentDescription = strings.tr("Open Captain Spin and Win", "कैप्टन स्पिन एंड विन खोलें"),
                                         tint = Color(0xFF0F172A),
                                         modifier = Modifier.size(14.dp)
                                     )
@@ -983,7 +1019,7 @@ fun CaptainDashboardTabScreen(
                             color = SawariAmberSurface
                         ) {
                             Text(
-                                text = "${activeCaptainBanners.size} Live",
+                                text = strings.tr("${activeCaptainBanners.size} Live", "${activeCaptainBanners.size} लाइव"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberDark,
                                 fontWeight = FontWeight.Bold,
@@ -1032,13 +1068,16 @@ fun CaptainDashboardTabScreen(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Captain Offers & Announcements",
+                                    text = strings.tr("Captain Offers & Announcements", "कैप्टन ऑफ़र और सूचनाएं"),
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = "Promotional banners and bonus announcements from Sawari Admin appear here automatically.",
+                                    text = strings.tr(
+                                        "Promotional banners and bonus announcements from Sawari Admin appear here automatically.",
+                                        "सवारी एडमिन के प्रमोशनल बैनर और बोनस सूचनाएं यहां अपने आप दिखेंगी।"
+                                    ),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextSecondary
                                 )
@@ -1065,6 +1104,7 @@ private fun CaptainHomeLatestChallengeCard(
     onAcceptChallenge: (RideChallenge) -> Unit,
     onOpenAllChallenges: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
     when {
         // Accepted Challenge: show live status with a slim progress bar line
         joinedProgress != null -> {
@@ -1083,19 +1123,28 @@ private fun CaptainHomeLatestChallengeCard(
                 else -> SawariAmberSurface
             }
             val statusLabel = when {
-                isCompleted -> "COMPLETED"
-                isExpired -> "EXPIRED"
-                else -> "IN PROGRESS"
+                isCompleted -> strings.tr("COMPLETED", "पूर्ण")
+                isExpired -> strings.tr("EXPIRED", "समाप्त")
+                else -> strings.tr("IN PROGRESS", "जारी है")
             }
             val timeCaption = when {
-                isCompleted -> "+${joinedProgress.rewardHours}h Free Pass Unlocked"
-                isExpired -> "Challenge Expired"
+                isCompleted -> strings.tr(
+                    "+${joinedProgress.rewardHours}h Free Pass Unlocked",
+                    "+${joinedProgress.rewardHours} घंटे का मुफ़्त पास अनलॉक"
+                )
+                isExpired -> strings.tr("Challenge Expired", "चैलेंज समाप्त हो गया")
                 remainingMs > 0L -> {
                     val hrs = remainingMs / 3_600_000L
                     val mins = (remainingMs % 3_600_000L) / 60_000L
-                    "${hrs}h ${mins}m left • +${joinedProgress.rewardHours}h Pass"
+                    strings.tr(
+                        "${hrs}h ${mins}m left • +${joinedProgress.rewardHours}h Pass",
+                        "${hrs}घं ${mins}मि शेष • +${joinedProgress.rewardHours}घं पास"
+                    )
                 }
-                else -> "+${joinedProgress.rewardHours}h Free Pass"
+                else -> strings.tr(
+                    "+${joinedProgress.rewardHours}h Free Pass",
+                    "+${joinedProgress.rewardHours}घं मुफ़्त पास"
+                )
             }
 
             Sawari3DGlassCard(
@@ -1131,21 +1180,21 @@ private fun CaptainHomeLatestChallengeCard(
                             ) {
                                 Icon(
                                     imageVector = if (isCompleted) Icons.Rounded.CheckCircle else Icons.Rounded.EmojiEvents,
-                                    contentDescription = "Active Challenge",
+                                    contentDescription = strings.tr("Active Challenge", "सक्रिय चैलेंज"),
                                     tint = accentColor,
                                     modifier = Modifier.size(17.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Latest Challenge",
+                                    text = strings.tr("Latest Challenge", "नवीनतम चैलेंज"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = accentColor,
                                     fontWeight = FontWeight.Bold,
                                     maxLines = 1
                                 )
                                 Text(
-                                    text = joinedProgress.title.ifBlank { "Captain Ride Challenge" },
+                                    text = joinedProgress.title.ifBlank { strings.tr("Captain Ride Challenge", "कैप्टन राइड चैलेंज") },
                                     style = MaterialTheme.typography.titleSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
@@ -1180,7 +1229,10 @@ private fun CaptainHomeLatestChallengeCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "${joinedProgress.completedRides} / ${joinedProgress.targetRides} rides completed",
+                                text = strings.tr(
+                                    "${joinedProgress.completedRides} / ${joinedProgress.targetRides} rides completed",
+                                    "${joinedProgress.completedRides} / ${joinedProgress.targetRides} राइड पूरी"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold,
@@ -1230,7 +1282,7 @@ private fun CaptainHomeLatestChallengeCard(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "All Challenges →",
+                                text = strings.tr("All Challenges →", "सभी चैलेंज →"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariBlue,
                                 fontWeight = FontWeight.Bold,
@@ -1277,20 +1329,20 @@ private fun CaptainHomeLatestChallengeCard(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.EmojiEvents,
-                                    contentDescription = "Latest Challenge",
+                                    contentDescription = strings.tr("Latest Challenge", "नवीनतम चैलेंज"),
                                     tint = SawariAmberBright,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Latest Challenge",
+                                    text = strings.tr("Latest Challenge", "नवीनतम चैलेंज"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = SawariAmberBright,
                                     fontWeight = FontWeight.Bold
                                 )
                                 Text(
-                                    text = latestChallenge.title.ifBlank { "Captain Ride Challenge" },
+                                    text = latestChallenge.title.ifBlank { strings.tr("Captain Ride Challenge", "कैप्टन राइड चैलेंज") },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
@@ -1305,7 +1357,7 @@ private fun CaptainHomeLatestChallengeCard(
                             border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.65f))
                         ) {
                             Text(
-                                text = "LIVE",
+                                text = strings.tr("LIVE", "लाइव"),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberBright,
                                 fontWeight = FontWeight.ExtraBold,
@@ -1338,9 +1390,9 @@ private fun CaptainHomeLatestChallengeCard(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("Target", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(strings.tr("Target", "लक्ष्य"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                 Text(
-                                    text = "${latestChallenge.targetRides} Rides",
+                                    text = strings.tr("${latestChallenge.targetRides} Rides", "${latestChallenge.targetRides} राइड्स"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold
@@ -1357,9 +1409,9 @@ private fun CaptainHomeLatestChallengeCard(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("Time", style = MaterialTheme.typography.labelSmall, color = TextSecondary)
+                                Text(strings.tr("Time", "समय"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                 Text(
-                                    text = "${latestChallenge.durationHours}h",
+                                    text = strings.tr("${latestChallenge.durationHours}h", "${latestChallenge.durationHours}घं"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold
@@ -1376,9 +1428,9 @@ private fun CaptainHomeLatestChallengeCard(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Text("Reward", style = MaterialTheme.typography.labelSmall, color = SawariEmeraldBright)
+                                Text(strings.tr("Reward", "इनाम"), style = MaterialTheme.typography.labelSmall, color = SawariEmeraldBright)
                                 Text(
-                                    text = "+${latestChallenge.rewardHours}h Pass",
+                                    text = strings.tr("+${latestChallenge.rewardHours}h Pass", "+${latestChallenge.rewardHours}घं पास"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = SawariEmeraldBright,
                                     fontWeight = FontWeight.ExtraBold
@@ -1407,7 +1459,11 @@ private fun CaptainHomeLatestChallengeCard(
                         )
                         Spacer(Modifier.width(7.dp))
                         Text(
-                            text = if (isCaptainOnDuty) "Accept & Join Challenge" else "Go On-Duty to Accept",
+                            text = if (isCaptainOnDuty) {
+                                strings.tr("Accept & Join Challenge", "स्वीकार करें और जुड़ें")
+                            } else {
+                                strings.tr("Go On-Duty to Accept", "स्वीकारने के लिए ऑन-ड्यूटी हों")
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.ExtraBold
                         )
@@ -1443,27 +1499,30 @@ private fun CaptainHomeLatestChallengeCard(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.EmojiEvents,
-                            contentDescription = "Captain Challenges",
+                            contentDescription = strings.tr("Captain Challenges", "कैप्टन चैलेंज"),
                             tint = SawariAmberBright,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Latest Challenge",
+                            text = strings.tr("Latest Challenge", "नवीनतम चैलेंज"),
                             style = MaterialTheme.typography.titleSmall,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "No active challenge right now. New ride targets will appear here.",
+                            text = strings.tr(
+                                "No active challenge right now. New ride targets will appear here.",
+                                "अभी कोई सक्रिय चैलेंज नहीं है। नए राइड लक्ष्य यहां दिखेंगे।"
+                            ),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
                     }
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                        contentDescription = "Open Challenges",
+                        contentDescription = strings.tr("Open Challenges", "चैलेंज खोलें"),
                         tint = TextSecondary,
                         modifier = Modifier.size(16.dp)
                     )

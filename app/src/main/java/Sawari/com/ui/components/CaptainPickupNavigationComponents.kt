@@ -100,6 +100,9 @@ import Sawari.com.geo.OsrmRouteResult
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariRide
 import Sawari.com.model.VehicleType
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -148,8 +151,13 @@ fun CaptainGoToPickupZoneView(
     fareBreakdownContent: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalSawariStrings.current
+    val defaultQuickMsg = strings.tr(
+        "I'll be there soon. Kindly wait for me",
+        "मैं जल्द ही पहुँच रहा हूँ। कृपया प्रतीक्षा करें"
+    )
     var quickMessageDraft by rememberSaveable(ride.id) {
-        mutableStateOf("I'll be there soon. Kindly wait for me")
+        mutableStateOf(defaultQuickMsg)
     }
     var showExtraRideDetails by rememberSaveable(ride.id) { mutableStateOf(false) }
     var recenterSeq by remember { mutableIntStateOf(0) }
@@ -197,14 +205,18 @@ fun CaptainGoToPickupZoneView(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Menu,
-                        contentDescription = "Open Captain Menu",
+                        contentDescription = strings.tr("Open Captain Menu", "कैप्टन मेनू खोलें"),
                         tint = TextPrimary,
                         modifier = Modifier.size(24.dp)
                     )
                 }
 
                 Text(
-                    text = if (isWithinPickupProximity) "Inside the Pickup Zone" else "Go to Pickup Zone",
+                    text = if (isWithinPickupProximity) {
+                        strings.tr("Inside the Pickup Zone", "पिकअप ज़ोन के अंदर")
+                    } else {
+                        strings.tr("Go to Pickup Zone", "पिकअप ज़ोन पर जाएं")
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
@@ -279,7 +291,7 @@ fun CaptainGoToPickupZoneView(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = "Center on Captain Location",
+                            contentDescription = strings.tr("Center on Captain Location", "कैप्टन लोकेशन पर केंद्रित करें"),
                             tint = SawariBlue,
                             modifier = Modifier.size(22.dp)
                         )
@@ -299,7 +311,7 @@ fun CaptainGoToPickupZoneView(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = "Emergency SOS Alert",
+                            contentDescription = strings.tr("Emergency SOS Alert", "आपातकालीन SOS अलर्ट"),
                             tint = SawariCoral,
                             modifier = Modifier.size(22.dp)
                         )
@@ -331,7 +343,7 @@ fun CaptainGoToPickupZoneView(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Go to pickup",
+                        text = strings.tr("Go to pickup", "पिकअप पर जाएं"),
                         style = MaterialTheme.typography.titleSmall,
                         color = PickupActionYellowInk,
                         fontWeight = FontWeight.ExtraBold,
@@ -379,14 +391,14 @@ fun CaptainGoToPickupZoneView(
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.ChatBubble,
-                                    contentDescription = "Customer Quick Message",
+                                    contentDescription = strings.tr("Customer Quick Message", "ग्राहक त्वरित संदेश"),
                                     tint = Color.White,
                                     modifier = Modifier.size(22.dp)
                                 )
                             }
 
                             Text(
-                                text = "Send message to customer",
+                                text = strings.tr("Send message to customer", "ग्राहक को संदेश भेजें"),
                                 style = MaterialTheme.typography.titleLarge,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -427,7 +439,7 @@ fun CaptainGoToPickupZoneView(
                                 Surface(
                                     onClick = {
                                         val finalMsg = quickMessageDraft.trim()
-                                            .ifBlank { "I'll be there soon. Kindly wait for me" }
+                                            .ifBlank { defaultQuickMsg }
                                         onSendQuickMessage(finalMsg)
                                         onDismissQuickMessage()
                                     },
@@ -441,7 +453,7 @@ fun CaptainGoToPickupZoneView(
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.AutoMirrored.Rounded.Send,
-                                            contentDescription = "Send quick message to customer",
+                                            contentDescription = strings.tr("Send quick message to customer", "ग्राहक को त्वरित संदेश भेजें"),
                                             tint = PickupActionYellowInk,
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -467,7 +479,7 @@ fun CaptainGoToPickupZoneView(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Close quick message prompt",
+                                contentDescription = strings.tr("Close quick message prompt", "त्वरित संदेश बंद करें"),
                                 tint = TextPrimary,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -500,7 +512,7 @@ fun CaptainGoToPickupZoneView(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = ride.passengerName.ifBlank { "Passenger" },
+                                    text = ride.passengerName.ifBlank { strings.tr("Passenger", "यात्री") },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
@@ -519,7 +531,10 @@ fun CaptainGoToPickupZoneView(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     Text(
-                                        text = "$formattedDistanceAway away • ₹${ride.effectiveCaptainEarningInr}",
+                                        text = strings.tr(
+                                            "$formattedDistanceAway away • ₹${ride.effectiveCaptainEarningInr}",
+                                            "$formattedDistanceAway दूर • ₹${ride.effectiveCaptainEarningInr}"
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = SawariEmerald,
                                         fontWeight = FontWeight.Bold
@@ -530,7 +545,7 @@ fun CaptainGoToPickupZoneView(
                                             color = SawariEmerald.copy(alpha = 0.14f)
                                         ) {
                                             Text(
-                                                text = "Extra +₹${ride.extraTipInr}",
+                                                text = strings.tr("Extra +₹${ride.extraTipInr}", "अतिरिक्त +₹${ride.extraTipInr}"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = SawariEmerald,
                                                 fontWeight = FontWeight.ExtraBold,
@@ -563,13 +578,13 @@ fun CaptainGoToPickupZoneView(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.LocationOn,
-                                            contentDescription = "Toggle ride details",
+                                            contentDescription = strings.tr("Toggle ride details", "राइड विवरण देखें/छुपाएं"),
                                             tint = SawariEmerald,
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Text(
-                                                text = if (showExtraRideDetails) "Hide" else "Info",
+                                                text = if (showExtraRideDetails) strings.tr("Hide", "छुपाएं") else strings.tr("Info", "विवरण"),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TextPrimary,
                                                 fontWeight = FontWeight.Bold
@@ -611,7 +626,7 @@ fun CaptainGoToPickupZoneView(
                                     ) {
                                         Icon(Icons.Rounded.Pin, contentDescription = null, tint = SawariAmberDark, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
-                                        Text("Enter OTP", color = TextPrimary, fontWeight = FontWeight.Bold)
+                                        Text(strings.tr("Enter OTP", "ओटीपी दर्ज करें"), color = TextPrimary, fontWeight = FontWeight.Bold)
                                     }
                                     OutlinedButton(
                                         onClick = onOpenCancelDialog,
@@ -623,7 +638,7 @@ fun CaptainGoToPickupZoneView(
                                             .height(48.dp)
                                             .testTag("captain_cancel_ride_button")
                                     ) {
-                                        Text("Cancel Ride", color = SawariCoral, fontWeight = FontWeight.Bold)
+                                        Text(strings.tr("Cancel Ride", "राइड रद्द करें"), color = SawariCoral, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
@@ -648,7 +663,11 @@ fun CaptainGoToPickupZoneView(
                             )
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = if (activeMessagesCount > 0) "Message customer ($activeMessagesCount)" else "Message customer",
+                                text = if (activeMessagesCount > 0) {
+                                    strings.tr("Message customer ($activeMessagesCount)", "ग्राहक को संदेश भेजें ($activeMessagesCount)")
+                                } else {
+                                    strings.tr("Message customer", "ग्राहक को संदेश भेजें")
+                                },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold
@@ -658,9 +677,9 @@ fun CaptainGoToPickupZoneView(
                         // Full-Width Slide-to-Confirm "➔ Arrived" Slider
                         SawariSwipeActionSlider(
                             text = if (isWithinPickupProximity) {
-                                "Arrived"
+                                strings.tr("Arrived", "पिकअप पर पहुंचे")
                             } else {
-                                "Arrived ($formattedDistanceAway)"
+                                strings.tr("Arrived ($formattedDistanceAway)", "पहुंचे ($formattedDistanceAway)")
                             },
                             enabled = isWithinPickupProximity && !isBusy,
                             trackColor = PickupArrivedBlue,
@@ -821,6 +840,12 @@ fun CaptainInAppNavigationOverlay(
     }
 
     val context = LocalContext.current
+    val strings = LocalSawariStrings.current
+    val resolvedArrivalBanner = if (arrivalBannerText == "You have reached the location \uD83D\uDE4C" && strings.language == SawariLanguage.HINDI) {
+        "आप लोकेशन पर पहुँच गए हैं \uD83D\uDE4C"
+    } else {
+        arrivalBannerText
+    }
     var isVoiceMuted by rememberSaveable { mutableStateOf(false) }
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember(context) {
@@ -958,7 +983,7 @@ fun CaptainInAppNavigationOverlay(
                     showTileAttribution = false,
                     useRedDestinationPinForPickup = true,
                     dashedRoute = false,
-                    routeZeroMinTag = if (isWithinPickupProximity) "0 min" else null,
+                    routeZeroMinTag = if (isWithinPickupProximity) strings.tr("0 min", "0 मि") else null,
                     modifier = Modifier.fillMaxSize()
                 )
 
@@ -1039,7 +1064,7 @@ fun CaptainInAppNavigationOverlay(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isVoiceMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                            contentDescription = if (isVoiceMuted) "Unmute Voice Guidance" else "Mute Voice Guidance",
+                            contentDescription = if (isVoiceMuted) strings.tr("Unmute Voice Guidance", "वॉइस गाइडेंस चालू करें") else strings.tr("Mute Voice Guidance", "वॉइस गाइडेंस बंद करें"),
                             tint = TextPrimary,
                             modifier = Modifier.size(22.dp)
                         )
@@ -1077,7 +1102,7 @@ fun CaptainInAppNavigationOverlay(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Re-centre",
+                                text = strings.tr("Re-centre", "पुनः केंद्रित करें"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = NavReCentreBlue,
                                 fontWeight = FontWeight.Bold
@@ -1102,7 +1127,7 @@ fun CaptainInAppNavigationOverlay(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = "Emergency SOS Alert",
+                            contentDescription = strings.tr("Emergency SOS Alert", "आपातकालीन SOS अलर्ट"),
                             tint = SawariCoral,
                             modifier = Modifier.size(22.dp)
                         )
@@ -1136,7 +1161,7 @@ fun CaptainInAppNavigationOverlay(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = "$etaMinutes min",
+                                    text = strings.tr("$etaMinutes min", "$etaMinutes मिनट"),
                                     style = MaterialTheme.typography.titleLarge,
                                     color = SawariAmberDark,
                                     fontWeight = FontWeight.Bold,
@@ -1167,7 +1192,7 @@ fun CaptainInAppNavigationOverlay(
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.ChatBubble,
-                                            contentDescription = "Message Customer",
+                                            contentDescription = strings.tr("Message Customer", "ग्राहक को संदेश भेजें"),
                                             tint = Color.White,
                                             modifier = Modifier.size(20.dp)
                                         )
@@ -1186,7 +1211,7 @@ fun CaptainInAppNavigationOverlay(
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
                                             imageVector = Icons.Rounded.Close,
-                                            contentDescription = "Exit Navigation",
+                                            contentDescription = strings.tr("Exit Navigation", "नेविगेशन बंद करें"),
                                             tint = TextPrimary,
                                             modifier = Modifier.size(22.dp)
                                         )
@@ -1205,7 +1230,7 @@ fun CaptainInAppNavigationOverlay(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = arrivalBannerText,
+                                text = resolvedArrivalBanner,
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
@@ -1228,7 +1253,7 @@ fun CaptainInAppNavigationOverlay(
                                     .testTag("captain_nav_close_maps_button")
                             ) {
                                 Text(
-                                    text = "Close Maps",
+                                    text = strings.tr("Close Maps", "मैप बंद करें"),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.ExtraBold,
                                     maxLines = 1,

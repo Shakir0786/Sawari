@@ -31,6 +31,7 @@ import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ElectricRickshaw
 import androidx.compose.material.icons.rounded.LocalShipping
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,9 +76,15 @@ import Sawari.com.ui.i18n.LocalSawariStrings
 import Sawari.com.ui.i18n.SawariLanguage
 import Sawari.com.ui.i18n.localizedName
 import Sawari.com.ui.i18n.localizedTagline
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
+import androidx.compose.ui.text.style.TextDecoration
+import androidx.compose.ui.text.style.TextOverflow
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import Sawari.com.ui.theme.LocalSawariPalette
 import Sawari.com.ui.theme.ObsidianBg
 import Sawari.com.ui.theme.OnAmberText
@@ -293,17 +300,30 @@ fun BookingCategoryFareCard(
     etaMinutes: Long?,
     selected: Boolean,
     seatsCount: Int = 1,
+    originalFareInr: Long? = null,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalSawariStrings.current
     val isHi = strings.language == SawariLanguage.HINDI
-    val seatBadgeLabel = if (category.isSharing) {
-        if (selected && seatsCount > 1) "$seatsCount ${strings.seatsLabel}" else "1-${category.maxSeats} ${strings.seatsLabel}"
-    } else if (isHi) {
-        category.seatsLabel.replace("Seats", strings.seatsLabel).replace("Seat", strings.seatLabel)
+    val seatCountDisplay = if (category.isSharing) {
+        if (selected && seatsCount > 1) "$seatsCount" else "1-${category.maxSeats}"
     } else {
-        category.seatsLabel
+        "${category.maxSeats}"
+    }
+    val arrivalTimeText = remember(etaMinutes) {
+        etaMinutes?.let { mins ->
+            val arrivalMillis = System.currentTimeMillis() + (mins.coerceAtLeast(1L) * 60_000L)
+            SimpleDateFormat("h:mm a", Locale.ENGLISH).format(Date(arrivalMillis)).lowercase(Locale.ENGLISH)
+        }
+    }
+    val pickupWaitMins = remember(category) {
+        when (category) {
+            BookingCategory.BIKE_TAXI -> 2
+            BookingCategory.AUTO_SHARING, BookingCategory.AUTO_FULL -> 3
+            BookingCategory.E_RICKSHAW_SHARING, BookingCategory.E_RICKSHAW_FULL -> 3
+            BookingCategory.CAR_TAXI -> 4
+        }
     }
     Sawari3DGlassCard(
         modifier = modifier
@@ -316,14 +336,14 @@ fun BookingCategoryFareCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Vehicle3DAvatar(
                 vehicleType = category.captainVehicleType,
-                modifier = Modifier.size(60.dp)
+                modifier = Modifier.size(58.dp)
             )
-            Spacer(Modifier.width(14.dp))
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -333,41 +353,64 @@ fun BookingCategoryFareCard(
                         text = category.localizedName(strings.language),
                         style = MaterialTheme.typography.titleMedium,
                         color = TextPrimary,
-                        fontWeight = FontWeight.Bold
+                        fontWeight = FontWeight.Bold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f, fill = false)
                     )
-                    if (selected) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
                         Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Selected",
-                            tint = SawariAmberBright,
-                            modifier = Modifier.size(16.dp)
+                            imageVector = Icons.Rounded.Person,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(13.dp)
                         )
+                        Text(
+                            text = seatCountDisplay,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = TextSecondary,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    if (category == BookingCategory.BIKE_TAXI) {
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = SawariEmerald.copy(alpha = 0.16f)
+                        ) {
+                            Text(
+                                text = strings.tr("FASTEST", "सबसे तेज़"),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = SawariEmeraldBright,
+                                fontWeight = FontWeight.ExtraBold,
+                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp),
+                                maxLines = 1
+                            )
+                        }
                     }
                 }
-                Spacer(Modifier.height(5.dp))
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Surface(
-                        shape = CircleShape,
-                        color = if (category.isSharing) SawariAmber.copy(alpha = 0.16f) else SawariEmerald.copy(alpha = 0.15f)
-                    ) {
-                        Text(
-                            text = seatBadgeLabel,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (category.isSharing) SawariAmberBright else SawariEmeraldBright,
-                            fontWeight = FontWeight.Bold,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.5.dp)
-                        )
-                    }
-                    val taglineText = category.localizedTagline(strings.language)
-                    val minSuffix = if (isHi) "मि." else "min"
+                Spacer(Modifier.height(3.dp))
+                Text(
+                    text = category.localizedTagline(strings.language),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = TextSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (etaMinutes != null && arrivalTimeText != null) {
+                    Spacer(Modifier.height(2.dp))
                     Text(
-                        text = if (etaMinutes != null) "$etaMinutes $minSuffix • $taglineText" else taglineText,
-                        style = MaterialTheme.typography.bodySmall,
+                        text = if (isHi) {
+                            "$pickupWaitMins मि. दूर • ड्रॉप $arrivalTimeText"
+                        } else {
+                            "$pickupWaitMins mins away • Drop $arrivalTimeText"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary,
-                        maxLines = 1
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -375,10 +418,19 @@ fun BookingCategoryFareCard(
             Column(horizontalAlignment = Alignment.End) {
                 Text(
                     text = if (fareInr != null) "₹$fareInr" else "—",
-                    style = MaterialTheme.typography.headlineSmall,
+                    style = MaterialTheme.typography.titleLarge,
                     color = if (selected) SawariAmberBright else TextPrimary,
                     fontWeight = FontWeight.ExtraBold
                 )
+                if (fareInr != null && originalFareInr != null && originalFareInr > fareInr) {
+                    Text(
+                        text = "₹$originalFareInr",
+                        style = MaterialTheme.typography.labelSmall.copy(
+                            textDecoration = TextDecoration.LineThrough
+                        ),
+                        color = TextSecondary
+                    )
+                }
                 if (fareInr != null && category.isSharing && selected) {
                     Text(
                         text = if (isHi) {
@@ -387,7 +439,7 @@ fun BookingCategoryFareCard(
                             if (seatsCount == 1) "1 seat total" else "$seatsCount seats total"
                         },
                         style = MaterialTheme.typography.labelSmall,
-                        color = TextSecondary
+                        color = SawariAmberBright
                     )
                 }
             }
@@ -514,8 +566,9 @@ fun Base64ImageThumbnail(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
+            val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
             Text(
-                text = "No Photo",
+                text = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "फ़ोटो नहीं" else "No Photo",
                 style = MaterialTheme.typography.labelSmall,
                 color = TextSecondary
             )
@@ -549,8 +602,13 @@ fun FullScreenBase64ViewerDialog(
                         color = TextPrimary,
                         fontWeight = FontWeight.Bold
                     )
+                    val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
                     IconButton(onClick = onDismiss) {
-                        Icon(Icons.Rounded.Close, contentDescription = "Close Preview", tint = TextPrimary)
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "प्रीव्यू बंद करें" else "Close Preview",
+                            tint = TextPrimary
+                        )
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -570,7 +628,11 @@ fun FullScreenBase64ViewerDialog(
                             modifier = Modifier.fillMaxSize()
                         )
                     } else {
-                        Text("Image unavailable", color = TextSecondary)
+                        val strings = Sawari.com.ui.i18n.LocalSawariStrings.current
+                        Text(
+                            if (strings.language == Sawari.com.ui.i18n.SawariLanguage.HINDI) "इमेज उपलब्ध नहीं है" else "Image unavailable",
+                            color = TextSecondary
+                        )
                     }
                 }
             }
@@ -659,7 +721,9 @@ fun SosEmergencyDialog(
 
                 Button(
                     onClick = {
-                        context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:112")))
+                        }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = SawariCoral, contentColor = Color.White),
                     shape = RoundedCornerShape(14.dp),
@@ -676,7 +740,9 @@ fun SosEmergencyDialog(
                 if (cleanHelpline.isNotBlank()) {
                     Button(
                         onClick = {
-                            context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanHelpline")))
+                            runCatching {
+                                context.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse("tel:$cleanHelpline")))
+                            }
                         },
                         colors = ButtonDefaults.buttonColors(containerColor = SawariAmber, contentColor = OnAmberText),
                         shape = RoundedCornerShape(14.dp),

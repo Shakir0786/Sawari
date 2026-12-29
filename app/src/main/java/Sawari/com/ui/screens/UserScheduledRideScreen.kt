@@ -68,6 +68,10 @@ import Sawari.com.model.FareSettings
 import Sawari.com.model.ScheduledRideBooking
 import Sawari.com.model.ServiceBookingStatus
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -135,6 +139,8 @@ fun UserScheduledRideScreen(
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val strings = LocalSawariStrings.current
+    val isHindi = strings.language == SawariLanguage.HINDI
     val dateFmt = remember { SimpleDateFormat("EEE, dd MMM • hh:mm a", Locale.getDefault()) }
 
     var pickupAddress by remember(currentPickup.displayName) {
@@ -198,19 +204,22 @@ fun UserScheduledRideScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                         tint = TextPrimary
                     )
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Schedule a Ride",
+                        text = strings.tr("Schedule a Ride", "राइड शेड्यूल करें"),
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Pre-book early morning trains, bus & hospital rides",
+                        text = strings.tr(
+                            "Pre-book early morning trains, bus & hospital rides",
+                            "सुबह की ट्रेन, बस और अस्पताल के लिए पहले से राइड बुक करें"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -239,7 +248,7 @@ fun UserScheduledRideScreen(
                         ) {
                             Icon(Icons.Rounded.CalendarMonth, contentDescription = null, tint = SawariAmberDark)
                             Text(
-                                text = "Trip Details",
+                                text = strings.tr("Trip Details", "यात्रा विवरण"),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold
@@ -249,7 +258,7 @@ fun UserScheduledRideScreen(
                         OutlinedTextField(
                             value = pickupAddress,
                             onValueChange = { pickupAddress = it },
-                            label = { Text("Pickup Location") },
+                            label = { Text(strings.tr("Pickup Location", "पिकअप स्थान")) },
                             singleLine = true,
                             colors = sawariTextFieldColors(focusedBorderColor = SawariAmberDark),
                             modifier = Modifier
@@ -260,7 +269,7 @@ fun UserScheduledRideScreen(
                         OutlinedTextField(
                             value = dropAddress,
                             onValueChange = { dropAddress = it },
-                            label = { Text("Drop Location (e.g. Railway Station)") },
+                            label = { Text(strings.tr("Drop Location (e.g. Railway Station)", "ड्रॉप स्थान (जैसे रेलवे स्टेशन)")) },
                             singleLine = true,
                             colors = sawariTextFieldColors(focusedBorderColor = SawariAmberDark),
                             modifier = Modifier
@@ -289,7 +298,7 @@ fun UserScheduledRideScreen(
                         }
 
                         Text(
-                            text = "Select Vehicle",
+                            text = strings.tr("Select Vehicle", "वाहन चुनें"),
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
@@ -304,7 +313,7 @@ fun UserScheduledRideScreen(
                                 FilterChip(
                                     selected = selectedCategory == category,
                                     onClick = { selectedCategory = category },
-                                    label = { Text(category.displayName, fontWeight = FontWeight.Bold) },
+                                    label = { Text(category.localizedName(strings.language), fontWeight = FontWeight.Bold) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = SawariEmeraldSurface,
                                         selectedLabelColor = SawariEmeraldBright
@@ -315,7 +324,7 @@ fun UserScheduledRideScreen(
                         }
 
                         Text(
-                            text = "Pickup Date & Time",
+                            text = strings.tr("Pickup Date & Time", "पिकअप की तारीख और समय"),
                             style = MaterialTheme.typography.labelLarge,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
@@ -324,7 +333,12 @@ fun UserScheduledRideScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("Today" to 0, "Tomorrow" to 1, "+2 Days" to 2).forEach { (label, offset) ->
+                            val dayOptions = if (isHindi) {
+                                listOf("आज" to 0, "कल" to 1, "+2 दिन" to 2)
+                            } else {
+                                listOf("Today" to 0, "Tomorrow" to 1, "+2 Days" to 2)
+                            }
+                            dayOptions.forEach { (label, offset) ->
                                 FilterChip(
                                     selected = selectedDayOffset == offset,
                                     onClick = { selectedDayOffset = offset },
@@ -362,7 +376,7 @@ fun UserScheduledRideScreen(
                         OutlinedTextField(
                             value = notes,
                             onValueChange = { notes = it },
-                            label = { Text("Notes (Optional: luggage, train time)") },
+                            label = { Text(strings.tr("Notes (Optional: luggage, train time)", "नोट्स (वैकल्पिक: सामान, ट्रेन का समय)")) },
                             singleLine = true,
                             colors = sawariTextFieldColors(focusedBorderColor = SawariAmberDark),
                             modifier = Modifier.fillMaxWidth()
@@ -389,13 +403,13 @@ fun UserScheduledRideScreen(
                                         fontWeight = FontWeight.Bold
                                     )
                                     Text(
-                                        text = "Pay directly on ride completion",
+                                        text = strings.tr("Pay directly on ride completion", "राइड पूरी होने पर सीधे भुगतान करें"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextSecondary
                                     )
                                 }
                                 Text(
-                                    text = "Est. ₹$estimatedFareInr",
+                                    text = "${strings.tr("Est.", "अनुमानित")} ₹$estimatedFareInr",
                                     style = MaterialTheme.typography.titleMedium,
                                     color = SawariEmerald,
                                     fontWeight = FontWeight.ExtraBold
@@ -439,7 +453,7 @@ fun UserScheduledRideScreen(
                             Icon(Icons.Rounded.Schedule, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(
-                                text = "Confirm Scheduled Ride",
+                                text = strings.tr("Confirm Scheduled Ride", "शेड्यूल राइड पक्की करें"),
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold
                             )
@@ -450,7 +464,7 @@ fun UserScheduledRideScreen(
 
             item(key = "my_scheduled_header") {
                 Text(
-                    text = "My Scheduled Rides (${myScheduledRides.size})",
+                    text = strings.tr("My Scheduled Rides (${myScheduledRides.size})", "मेरी शेड्यूल की गई राइड्स (${myScheduledRides.size})"),
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold
@@ -473,8 +487,20 @@ fun UserScheduledRideScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Rounded.DirectionsCar, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(28.dp))
-                            Text("No scheduled rides yet", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text("Book ahead for guaranteed Captain pickup at your chosen time.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text(
+                                strings.tr("No scheduled rides yet", "अभी कोई शेड्यूल राइड नहीं है"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                strings.tr(
+                                    "Book ahead for guaranteed Captain pickup at your chosen time.",
+                                    "अपनी चुनी हुई टाइमिंग पर सुनिश्चित कैप्टन पिकअप के लिए पहले से बुक करें।"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
                         }
                     }
                 }
@@ -506,7 +532,7 @@ fun UserScheduledRideScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (booking.scheduledForMillis > 0L) dateFmt.format(Date(booking.scheduledForMillis)) else "Scheduled",
+                                    text = if (booking.scheduledForMillis > 0L) dateFmt.format(Date(booking.scheduledForMillis)) else strings.tr("Scheduled", "शेड्यूल की गई"),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = SawariAmberDark,
                                     fontWeight = FontWeight.ExtraBold
@@ -515,8 +541,15 @@ fun UserScheduledRideScreen(
                                     shape = CircleShape,
                                     color = statusColor.copy(alpha = 0.16f)
                                 ) {
+                                    val localizedStatus = when (booking.status) {
+                                        ServiceBookingStatus.SCHEDULED.wireValue -> strings.tr("SCHEDULED", "शेड्यूल्ड")
+                                        ServiceBookingStatus.ACCEPTED.wireValue -> strings.tr("ACCEPTED", "स्वीकृत")
+                                        ServiceBookingStatus.COMPLETED.wireValue -> strings.tr("COMPLETED", "पूर्ण")
+                                        ServiceBookingStatus.CANCELLED.wireValue -> strings.tr("CANCELLED", "रद्द")
+                                        else -> booking.status.uppercase(Locale.getDefault())
+                                    }
                                     Text(
-                                        text = booking.status.uppercase(Locale.getDefault()),
+                                        text = localizedStatus,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = statusColor,
                                         fontWeight = FontWeight.ExtraBold,
@@ -525,14 +558,14 @@ fun UserScheduledRideScreen(
                                 }
                             }
                             Text(
-                                text = "From: ${booking.pickupAddress}",
+                                text = "${strings.tr("From", "पिकअप")}: ${booking.pickupAddress}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextPrimary,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "To: ${booking.dropAddress}",
+                                text = "${strings.tr("To", "ड्रॉप")}: ${booking.dropAddress}",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold,
@@ -540,7 +573,7 @@ fun UserScheduledRideScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             Text(
-                                text = "${BookingCategory.fromRaw(booking.bookingCategory, booking.vehicleType).displayName} • Est. ₹${booking.estimatedFareInr}",
+                                text = "${BookingCategory.fromRaw(booking.bookingCategory, booking.vehicleType).localizedName(strings.language)} • ${strings.tr("Est.", "अनुमानित")} ₹${booking.estimatedFareInr}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextSecondary
                             )
@@ -554,7 +587,7 @@ fun UserScheduledRideScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Assigned Captain: ${booking.assignedCaptainName}",
+                                            text = "${strings.tr("Assigned Captain", "नियुक्त कैप्टन")}: ${booking.assignedCaptainName}",
                                             style = MaterialTheme.typography.labelMedium,
                                             color = SawariEmeraldBright,
                                             fontWeight = FontWeight.Bold
@@ -582,7 +615,7 @@ fun UserScheduledRideScreen(
                                                 .clip(CircleShape)
                                                 .background(SawariEmeraldSurface)
                                         ) {
-                                            Icon(Icons.Rounded.Call, contentDescription = "Call Captain", tint = SawariEmerald)
+                                            Icon(Icons.Rounded.Call, contentDescription = strings.tr("Call Captain", "कैप्टन को कॉल करें"), tint = SawariEmerald)
                                         }
                                     }
                                 }
@@ -596,7 +629,10 @@ fun UserScheduledRideScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "✓ Paid Online ₹${booking.onlinePaidAmount.coerceAtLeast(booking.estimatedFareInr)} (${booking.paymentMethodDisplayLabel}) • Do not pay cash",
+                                        text = strings.tr(
+                                            "✓ Paid Online ₹${booking.onlinePaidAmount.coerceAtLeast(booking.estimatedFareInr)} (${booking.paymentMethodDisplayLabel}) • Do not pay cash",
+                                            "✓ ऑनलाइन भुगतान पूर्ण ₹${booking.onlinePaidAmount.coerceAtLeast(booking.estimatedFareInr)} (${booking.paymentMethodDisplayLabel}) • नकद न दें"
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = SawariEmeraldBright,
@@ -618,7 +654,10 @@ fun UserScheduledRideScreen(
                                         .testTag("pay_scheduled_online_${booking.id}")
                                 ) {
                                     Text(
-                                        text = "Pay ₹${booking.estimatedFareInr} Online (Razorpay / UPI)",
+                                        text = strings.tr(
+                                            "Pay ₹${booking.estimatedFareInr} Online (Razorpay / UPI)",
+                                            "₹${booking.estimatedFareInr} ऑनलाइन दें (Razorpay / UPI)"
+                                        ),
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
@@ -639,7 +678,7 @@ fun UserScheduledRideScreen(
                                 ) {
                                     Icon(Icons.Rounded.Close, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Cancel Booking", color = SawariCoral, fontWeight = FontWeight.Bold)
+                                    Text(strings.tr("Cancel Booking", "बुकिंग रद्द करें"), color = SawariCoral, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

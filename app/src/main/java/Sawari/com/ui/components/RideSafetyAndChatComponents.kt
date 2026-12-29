@@ -56,6 +56,9 @@ import Sawari.com.model.FareSettings
 import Sawari.com.model.RideChatMessage
 import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariRide
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -82,6 +85,14 @@ val USER_CANCEL_REASONS = listOf(
     "Captain unreachable"
 )
 
+val USER_CANCEL_REASONS_HI = listOf(
+    "बहुत समय लग रहा है",
+    "प्लान बदल गया",
+    "गलती से बुक हो गया",
+    "कैप्टन ने रद्द करने को कहा",
+    "कैप्टन से संपर्क नहीं हो रहा"
+)
+
 val CAPTAIN_CANCEL_REASONS = listOf(
     "User unreachable",
     "Taking too long",
@@ -90,11 +101,26 @@ val CAPTAIN_CANCEL_REASONS = listOf(
     "Plan changed"
 )
 
+val CAPTAIN_CANCEL_REASONS_HI = listOf(
+    "यात्री से संपर्क नहीं हो रहा",
+    "बहुत समय लग रहा है",
+    "पिकअप लोकेशन बहुत दूर है",
+    "वाहन में समस्या है",
+    "प्लान बदल गया"
+)
+
 val QUICK_RIDE_CHAT_PRESETS = listOf(
     "I have arrived",
     "Coming in 2 mins",
     "Please call me",
     "Where are you?"
+)
+
+val QUICK_RIDE_CHAT_PRESETS_HI = listOf(
+    "मैं पहुँच गया हूँ",
+    "2 मिनट में आ रहा हूँ",
+    "कृपया मुझे कॉल करें",
+    "आप कहाँ हैं?"
 )
 
 private fun formatMmSs(totalSeconds: Long): String {
@@ -115,6 +141,7 @@ fun PickupWaitingTimerBanner(
     modifier: Modifier = Modifier
 ) {
     if (ride.arrivedAtPickupAt <= 0L) return
+    val strings = LocalSawariStrings.current
 
     var nowMillis by remember(ride.id, ride.arrivedAtPickupAt) {
         mutableLongStateOf(System.currentTimeMillis())
@@ -146,7 +173,7 @@ fun PickupWaitingTimerBanner(
                     Icon(Icons.Rounded.Timer, contentDescription = null, tint = SawariAmber, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "Waiting Charge Included",
+                        text = strings.tr("Waiting Charge Included", "वेटिंग शुल्क शामिल"),
                         style = MaterialTheme.typography.labelLarge,
                         color = SawariAmberBright,
                         fontWeight = FontWeight.Bold
@@ -189,9 +216,9 @@ fun PickupWaitingTimerBanner(
                 Column {
                     Text(
                         text = if (inOvertime) {
-                            "Paid Waiting (+${formatMmSs(overtimeSecs)})"
+                            strings.tr("Paid Waiting (+${formatMmSs(overtimeSecs)})", "पेड वेटिंग (+${formatMmSs(overtimeSecs)})")
                         } else {
-                            "Captain Arrived • Free Waiting"
+                            strings.tr("Captain Arrived • Free Waiting", "कैप्टन पहुँच गए • मुफ़्त प्रतीक्षा")
                         },
                         style = MaterialTheme.typography.labelLarge,
                         color = accent,
@@ -199,9 +226,15 @@ fun PickupWaitingTimerBanner(
                     )
                     Text(
                         text = if (inOvertime) {
-                            "Auto-adding ₹$ratePerMin/min until OTP starts ride"
+                            strings.tr(
+                                "Auto-adding ₹$ratePerMin/min until OTP starts ride",
+                                "OTP से राइड शुरू होने तक ₹$ratePerMin/मिनट जुड़ रहा है"
+                            )
                         } else {
-                            "₹$ratePerMin/min applies after ${freeMinutes}m free window"
+                            strings.tr(
+                                "₹$ratePerMin/min applies after ${freeMinutes}m free window",
+                                "${freeMinutes} मिनट बाद ₹$ratePerMin/मिनट वेटिंग शुल्क लगेगा"
+                            )
                         },
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
@@ -237,8 +270,14 @@ fun CancelRideReasonDialog(
     onDismiss: () -> Unit,
     onConfirmCancel: (String) -> Unit
 ) {
-    val reasons = if (isCaptain) CAPTAIN_CANCEL_REASONS else USER_CANCEL_REASONS
-    var selectedReason by remember { mutableStateOf(reasons.first()) }
+    val strings = LocalSawariStrings.current
+    val isHindi = strings.language == SawariLanguage.HINDI
+    val reasons = if (isCaptain) {
+        if (isHindi) CAPTAIN_CANCEL_REASONS_HI else CAPTAIN_CANCEL_REASONS
+    } else {
+        if (isHindi) USER_CANCEL_REASONS_HI else USER_CANCEL_REASONS
+    }
+    var selectedReason by remember(isHindi, isCaptain) { mutableStateOf(reasons.first()) }
     var customReason by remember { mutableStateOf("") }
 
     val effectiveReason = customReason.trim().ifBlank { selectedReason }
@@ -248,7 +287,11 @@ fun CancelRideReasonDialog(
         containerColor = CharcoalSurface,
         title = {
             Text(
-                text = if (isCaptain) "Cancel Ride (Captain)" else "Cancel Ride",
+                text = if (isCaptain) {
+                    strings.tr("Cancel Ride (Captain)", "राइड रद्द करें (कैप्टन)")
+                } else {
+                    strings.tr("Cancel Ride", "राइड रद्द करें")
+                },
                 color = TextPrimary,
                 fontWeight = FontWeight.Bold
             )
@@ -257,9 +300,15 @@ fun CancelRideReasonDialog(
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(
                     text = if (isCaptain) {
-                        "Select a reason. The passenger will be notified immediately and auto-reassigned to another nearby Captain."
+                        strings.tr(
+                            "Select a reason. The passenger will be notified immediately and auto-reassigned to another nearby Captain.",
+                            "कारण चुनें। यात्री को तुरंत सूचना मिलेगी और नजदीकी अन्य कैप्टन को राइड मिल जाएगी।"
+                        )
                     } else {
-                        "Select a quick reason before cancelling. Your Captain will be notified immediately."
+                        strings.tr(
+                            "Select a quick reason before cancelling. Your Captain will be notified immediately.",
+                            "रद्द करने से पहले कारण चुनें। आपके कैप्टन को तुरंत सूचना दी जाएगी।"
+                        )
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = TextSecondary
@@ -282,7 +331,7 @@ fun CancelRideReasonDialog(
                 OutlinedTextField(
                     value = customReason,
                     onValueChange = { customReason = it.take(120) },
-                    label = { Text("Other reason (optional)") },
+                    label = { Text(strings.tr("Other reason (optional)", "अन्य कारण (वैकल्पिक)")) },
                     singleLine = true,
                     shape = RoundedCornerShape(14.dp),
                     colors = sawariTextFieldColors(focusedBorderColor = SawariCoral),
@@ -297,12 +346,12 @@ fun CancelRideReasonDialog(
                 colors = ButtonDefaults.buttonColors(containerColor = SawariCoral, contentColor = Color.White),
                 modifier = Modifier.testTag("confirm_cancel_ride_reason_button")
             ) {
-                Text("Confirm Cancel", fontWeight = FontWeight.Bold)
+                Text(strings.tr("Confirm Cancel", "रद्द करने की पुष्टि करें"), fontWeight = FontWeight.Bold)
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Keep Ride", color = TextSecondary)
+                Text(strings.tr("Keep Ride", "राइड जारी रखें"), color = TextSecondary)
             }
         }
     )
@@ -320,6 +369,8 @@ fun RideQuickChatDialog(
     onSendMessage: (String) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val strings = LocalSawariStrings.current
+    val isHindi = strings.language == SawariLanguage.HINDI
     var draft by remember { mutableStateOf("") }
     val listState = rememberLazyListState()
     val timeFmt = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
@@ -343,21 +394,26 @@ fun RideQuickChatDialog(
                     Icon(Icons.Rounded.ChatBubble, contentDescription = null, tint = SawariAmber, modifier = Modifier.size(20.dp))
                     Spacer(Modifier.width(8.dp))
                     Column {
+                        val fallbackOther = if (currentRole == "USER") {
+                            strings.tr("Captain", "कैप्टन")
+                        } else {
+                            strings.tr("Passenger", "यात्री")
+                        }
                         Text(
-                            text = "Ride Chat • ${otherPartyName.ifBlank { if (currentRole == "USER") "Captain" else "Passenger" }}",
+                            text = "${strings.tr("Ride Chat", "राइड चैट")} • ${otherPartyName.ifBlank { fallbackOther }}",
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "1-tap quick messages synced live",
+                            text = strings.tr("1-tap quick messages synced live", "1-टैप लाइव संदेश"),
                             style = MaterialTheme.typography.labelSmall,
                             color = TextSecondary
                         )
                     }
                 }
                 IconButton(onClick = onDismiss) {
-                    Icon(Icons.Rounded.Close, contentDescription = "Close Chat", tint = TextSecondary)
+                    Icon(Icons.Rounded.Close, contentDescription = strings.tr("Close Chat", "चैट बंद करें"), tint = TextSecondary)
                 }
             }
         },
@@ -381,7 +437,10 @@ fun RideQuickChatDialog(
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                text = "Tap a quick message below to coordinate pickup.",
+                                text = strings.tr(
+                                    "Tap a quick message below to coordinate pickup.",
+                                    "पिकअप के लिए नीचे दिए गए त्वरित संदेश पर टैप करें।"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary
                             )
@@ -431,21 +490,22 @@ fun RideQuickChatDialog(
                 }
 
                 // 1-tap quick preset messages
-                Text("Quick Replies", style = MaterialTheme.typography.labelSmall, color = SawariAmberBright)
+                Text(strings.tr("Quick Replies", "त्वरित संदेश"), style = MaterialTheme.typography.labelSmall, color = SawariAmberBright)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    QUICK_RIDE_CHAT_PRESETS.forEach { preset ->
+                    QUICK_RIDE_CHAT_PRESETS.forEachIndexed { idx, presetKey ->
+                        val displayPreset = if (isHindi) QUICK_RIDE_CHAT_PRESETS_HI.getOrElse(idx) { presetKey } else presetKey
                         Surface(
-                            onClick = { onSendMessage(preset) },
+                            onClick = { onSendMessage(displayPreset) },
                             shape = CircleShape,
                             color = SawariEmerald.copy(alpha = 0.16f),
                             border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.55f)),
-                            modifier = Modifier.testTag("quick_chat_${preset.lowercase().replace(" ", "_")}")
+                            modifier = Modifier.testTag("quick_chat_${presetKey.lowercase().replace(" ", "_")}")
                         ) {
                             Text(
-                                text = preset,
+                                text = displayPreset,
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariEmerald,
                                 fontWeight = FontWeight.SemiBold,
@@ -464,7 +524,7 @@ fun RideQuickChatDialog(
                     OutlinedTextField(
                         value = draft,
                         onValueChange = { draft = it.take(180) },
-                        placeholder = { Text("Type a short message...") },
+                        placeholder = { Text(strings.tr("Type a short message...", "संदेश लिखें...")) },
                         singleLine = true,
                         shape = RoundedCornerShape(14.dp),
                         colors = sawariTextFieldColors(focusedBorderColor = SawariAmberDark),
@@ -488,7 +548,7 @@ fun RideQuickChatDialog(
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Rounded.Send,
-                            contentDescription = "Send Message",
+                            contentDescription = strings.tr("Send Message", "संदेश भेजें"),
                             tint = if (draft.isNotBlank()) OnAmberText else TextSecondary
                         )
                     }
@@ -497,7 +557,7 @@ fun RideQuickChatDialog(
         },
         confirmButton = {
             OutlinedButton(onClick = onDismiss) {
-                Text("Close", color = TextPrimary)
+                Text(strings.tr("Close", "बंद करें"), color = TextPrimary)
             }
         }
     )

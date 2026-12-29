@@ -81,6 +81,10 @@ import Sawari.com.model.VehicleType
 import Sawari.com.model.calculateDynamicOutstationQuote
 import Sawari.com.model.calculateHourlyRentalQuote
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -131,6 +135,8 @@ fun UserRentalOutstationScreen(
 ) {
     BackHandler { onBack() }
     val context = LocalContext.current
+    val strings = LocalSawariStrings.current
+    val isHindi = strings.language == SawariLanguage.HINDI
     val dateFmt = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
     val timeOnlyFmt = remember { SimpleDateFormat("hh:mm a", Locale.getDefault()) }
 
@@ -242,7 +248,7 @@ fun UserRentalOutstationScreen(
             containerColor = CharcoalSurface,
             title = {
                 Text(
-                    text = "Select Scheduled Pickup Time",
+                    text = strings.tr("Select Scheduled Pickup Time", "शेड्यूल पिकअप समय चुनें"),
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -264,12 +270,12 @@ fun UserRentalOutstationScreen(
                     ),
                     modifier = Modifier.testTag("rental_time_picker_confirm")
                 ) {
-                    Text("Set Time", fontWeight = FontWeight.ExtraBold)
+                    Text(strings.tr("Set Time", "समय सेट करें"), fontWeight = FontWeight.ExtraBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showTimePickerDialog = false }) {
-                    Text("Cancel", color = TextSecondary)
+                    Text(strings.cancel, color = TextSecondary)
                 }
             }
         )
@@ -296,17 +302,20 @@ fun UserRentalOutstationScreen(
                         .size(48.dp)
                         .testTag("rental_outstation_back_button")
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = TextPrimary)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = strings.back, tint = TextPrimary)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Rentals & Outstation",
+                        text = strings.tr("Rentals & Outstation", "रेंटल और आउटस्टेशन"),
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Hourly city packages & inter-city trips from Bijnor",
+                        text = strings.tr(
+                            "Hourly city packages & inter-city trips from Bijnor",
+                            "बिजनौर से घंटे के पैकेज और बाहर की यात्राएं"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -345,7 +354,7 @@ fun UserRentalOutstationScreen(
                             Icon(Icons.Rounded.Timer, contentDescription = null, tint = if (isRental) SawariAmberDark else TextSecondary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Hourly Rental",
+                                text = strings.tr("Hourly Rental", "घंटे का रेंटल"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (isRental) SawariAmberDark else TextSecondary,
                                 fontWeight = FontWeight.ExtraBold
@@ -371,7 +380,7 @@ fun UserRentalOutstationScreen(
                             Icon(Icons.Rounded.Commute, contentDescription = null, tint = if (!isRental) SawariBlue else TextSecondary, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "Outstation",
+                                text = strings.tr("Outstation", "आउटस्टेशन"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = if (!isRental) SawariBlue else TextSecondary,
                                 fontWeight = FontWeight.ExtraBold
@@ -394,7 +403,7 @@ fun UserRentalOutstationScreen(
                     ) {
                         if (selectedMode == TRIP_MODE_RENTAL) {
                             Text(
-                                text = "Select Vehicle (Distinct Hourly Rates)",
+                                text = strings.tr("Select Vehicle (Distinct Hourly Rates)", "वाहन चुनें (अलग घंटे की दरें)"),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold
@@ -404,9 +413,9 @@ fun UserRentalOutstationScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 listOf(
-                                    VehicleType.AUTO to "Auto",
-                                    VehicleType.MINI_CAB to "Car",
-                                    VehicleType.E_RICKSHAW to "E-Ricksha"
+                                    VehicleType.AUTO to strings.tr("Auto", "ऑटो"),
+                                    VehicleType.MINI_CAB to strings.tr("Car", "कार"),
+                                    VehicleType.E_RICKSHAW to strings.tr("E-Ricksha", "ई-रिक्शा")
                                 ).forEach { (vehicle, shortLabel) ->
                                     val isSelected = effectiveVehicle == vehicle
                                     val previewQuote = calculateHourlyRentalQuote(currentRental, vehicle)
@@ -452,7 +461,7 @@ fun UserRentalOutstationScreen(
                             }
 
                             Text(
-                                text = "Choose Hourly Package",
+                                text = strings.tr("Choose Hourly Package", "घंटे का पैकेज चुनें"),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold
@@ -479,7 +488,10 @@ fun UserRentalOutstationScreen(
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(pkg.title, style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.ExtraBold)
                                             Text(
-                                                text = "Includes ${pkg.hours} hrs & ${pkg.includedKm} km • ${pkgQuote.hourlyRateSummary}",
+                                                text = strings.tr(
+                                                    "Includes ${pkg.hours} hrs & ${pkg.includedKm} km • ${pkgQuote.hourlyRateSummary}",
+                                                    "${pkg.hours} घंटे और ${pkg.includedKm} किमी शामिल • ${pkgQuote.hourlyRateSummary}"
+                                                ),
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = TextSecondary
                                             )
@@ -496,7 +508,10 @@ fun UserRentalOutstationScreen(
                             }
                         } else {
                             Text(
-                                text = "Select Outstation Destination (or Type Drop Below)",
+                                text = strings.tr(
+                                    "Select Outstation Destination (or Type Drop Below)",
+                                    "बाहरी गंतव्य चुनें (या नीचे ड्रॉप पता लिखें)"
+                                ),
                                 style = MaterialTheme.typography.titleMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.ExtraBold
@@ -508,7 +523,7 @@ fun UserRentalOutstationScreen(
                                 FilterChip(
                                     selected = !isRoundTrip,
                                     onClick = { isRoundTrip = false },
-                                    label = { Text("One-Way Drop", fontWeight = FontWeight.Bold) },
+                                    label = { Text(strings.tr("One-Way Drop", "एक तरफ़ा"), fontWeight = FontWeight.Bold) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = SawariBlueSurface,
                                         selectedLabelColor = SawariBlue
@@ -518,7 +533,7 @@ fun UserRentalOutstationScreen(
                                 FilterChip(
                                     selected = isRoundTrip,
                                     onClick = { isRoundTrip = true },
-                                    label = { Text("Round Trip", fontWeight = FontWeight.Bold) },
+                                    label = { Text(strings.tr("Round Trip", "आना-जाना"), fontWeight = FontWeight.Bold) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = SawariEmeraldSurface,
                                         selectedLabelColor = SawariEmeraldBright
@@ -532,8 +547,8 @@ fun UserRentalOutstationScreen(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 listOf(
-                                    VehicleType.MINI_CAB to "Car (Outstation)",
-                                    VehicleType.AUTO to "Auto (Outstation)"
+                                    VehicleType.MINI_CAB to strings.tr("Car (Outstation)", "कार (आउटस्टेशन)"),
+                                    VehicleType.AUTO to strings.tr("Auto (Outstation)", "ऑटो (आउटस्टेशन)")
                                 ).forEach { (vehicle, label) ->
                                     FilterChip(
                                         selected = effectiveVehicle == vehicle,
@@ -561,14 +576,17 @@ fun UserRentalOutstationScreen(
                                     readOnly = true,
                                     placeholder = {
                                         Text(
-                                            text = "Choose from ${outstationRoutes.size} cities (or enter manual drop below)",
+                                            text = strings.tr(
+                                                "Choose from ${outstationRoutes.size} cities (or enter manual drop below)",
+                                                "${outstationRoutes.size} शहरों में से चुनें (या नीचे शहर लिखें)"
+                                            ),
                                             color = TextSecondary.copy(alpha = 0.72f)
                                         )
                                     },
                                     leadingIcon = {
                                         Icon(
                                             imageVector = Icons.Rounded.Place,
-                                            contentDescription = "Destination city",
+                                            contentDescription = strings.tr("Destination city", "गंतव्य शहर"),
                                             tint = SawariBlue
                                         )
                                     },
@@ -582,7 +600,7 @@ fun UserRentalOutstationScreen(
                                             ) {
                                                 Icon(
                                                     imageVector = Icons.Rounded.Close,
-                                                    contentDescription = "Clear selected route",
+                                                    contentDescription = strings.tr("Clear selected route", "चुना गया मार्ग हटाएं"),
                                                     tint = TextSecondary
                                                 )
                                             }
@@ -622,13 +640,13 @@ fun UserRentalOutstationScreen(
                                                 ) {
                                                     Column(modifier = Modifier.weight(1f)) {
                                                         Text(
-                                                            text = "Bijnor → ${route.destinationCity}",
+                                                            text = "${strings.tr("Bijnor", "बिजनौर")} → ${route.destinationCity}",
                                                             style = MaterialTheme.typography.bodyMedium,
                                                             color = TextPrimary,
                                                             fontWeight = FontWeight.Bold
                                                         )
                                                         Text(
-                                                            text = "${route.distanceKm} km • Approx. ${route.estimatedDurationLabel}",
+                                                            text = "${route.distanceKm} km • ${strings.tr("Approx.", "लगभग")} ${route.estimatedDurationLabel}",
                                                             style = MaterialTheme.typography.labelSmall,
                                                             color = TextSecondary
                                                         )
@@ -655,7 +673,7 @@ fun UserRentalOutstationScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Pickup Location *",
+                                text = strings.tr("Pickup Location *", "पिकअप स्थान *"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -665,7 +683,10 @@ fun UserRentalOutstationScreen(
                                 onValueChange = { pickupAddress = it },
                                 placeholder = {
                                     Text(
-                                        text = "e.g. Shakti Chowk, Civil Lines, Bijnor",
+                                        text = strings.tr(
+                                            "e.g. Shakti Chowk, Civil Lines, Bijnor",
+                                            "जैसे शक्ति चौक, सिविल लाइन्स, बिजनौर"
+                                        ),
                                         color = TextSecondary.copy(alpha = 0.72f)
                                     )
                                 },
@@ -679,7 +700,7 @@ fun UserRentalOutstationScreen(
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.MyLocation,
-                                                contentDescription = "Use current GPS pickup address",
+                                                contentDescription = strings.tr("Use current GPS pickup address", "वर्तमान GPS पिकअप पता उपयोग करें"),
                                                 tint = SawariAmberDark
                                             )
                                         }
@@ -696,9 +717,12 @@ fun UserRentalOutstationScreen(
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
                                 text = if (selectedMode == TRIP_MODE_OUTSTATION && currentRoute != null) {
-                                    "Drop Location in ${currentRoute.destinationCity} *"
+                                    strings.tr(
+                                        "Drop Location in ${currentRoute.destinationCity} *",
+                                        "${currentRoute.destinationCity} में ड्रॉप स्थान *"
+                                    )
                                 } else {
-                                    "Drop Location *"
+                                    strings.tr("Drop Location *", "ड्रॉप स्थान *")
                                 },
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
@@ -711,12 +735,21 @@ fun UserRentalOutstationScreen(
                                     Text(
                                         text = if (selectedMode == TRIP_MODE_OUTSTATION) {
                                             if (currentRoute != null) {
-                                                "e.g. Railway Station, Bus Stand or landmark in ${currentRoute.destinationCity}"
+                                                strings.tr(
+                                                    "e.g. Railway Station, Bus Stand or landmark in ${currentRoute.destinationCity}",
+                                                    "जैसे ${currentRoute.destinationCity} में रेलवे स्टेशन, बस स्टैंड"
+                                                )
                                             } else {
-                                                "e.g. Type any city or manual drop address (Nainital, Delhi, etc.)"
+                                                strings.tr(
+                                                    "e.g. Type any city or manual drop address (Nainital, Delhi, etc.)",
+                                                    "जैसे कोई भी शहर या पता लिखें (नैनीताल, दिल्ली आदि)"
+                                                )
                                             }
                                         } else {
-                                            "e.g. Bijnor Railway Station or final drop area"
+                                            strings.tr(
+                                                "e.g. Bijnor Railway Station or final drop area",
+                                                "जैसे बिजनौर रेलवे स्टेशन या अंतिम स्थान"
+                                            )
                                         },
                                         color = TextSecondary.copy(alpha = 0.72f)
                                     )
@@ -735,7 +768,10 @@ fun UserRentalOutstationScreen(
                             if (dynamicOutstationQuote.isCustomManualEstimate) {
                                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                                     Text(
-                                        text = "Estimated One-Way Distance (km) for Manual Drop",
+                                        text = strings.tr(
+                                            "Estimated One-Way Distance (km) for Manual Drop",
+                                            "अनुमानित एक-तरफ़ा दूरी (किमी)"
+                                        ),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold
@@ -772,7 +808,7 @@ fun UserRentalOutstationScreen(
                                         },
                                         placeholder = {
                                             Text(
-                                                text = "Enter approx. distance in km (e.g. 85)",
+                                                text = strings.tr("Enter approx. distance in km (e.g. 85)", "अनुमानित दूरी किमी में लिखें (जैसे 85)"),
                                                 color = TextSecondary.copy(alpha = 0.72f)
                                             )
                                         },
@@ -804,15 +840,16 @@ fun UserRentalOutstationScreen(
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            text = "Bijnor → ${dynamicOutstationQuote.destinationLabel}",
+                                            text = "${strings.tr("Bijnor", "बिजनौर")} → ${dynamicOutstationQuote.destinationLabel}",
                                             style = MaterialTheme.typography.titleSmall,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.ExtraBold,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
+                                        val tripTypeLabel = if (isRoundTrip) strings.tr("Round Trip", "आना-जाना") else strings.tr("One-Way", "एक तरफ़ा")
                                         Text(
-                                            text = "${dynamicOutstationQuote.billableDistanceKm} km • Approx. ${dynamicOutstationQuote.estimatedDurationLabel} • ₹${dynamicOutstationQuote.perKmRateInr}/km (${if (isRoundTrip) "Round Trip" else "One-Way"})",
+                                            text = "${dynamicOutstationQuote.billableDistanceKm} km • ${strings.tr("Approx.", "लगभग")} ${dynamicOutstationQuote.estimatedDurationLabel} • ₹${dynamicOutstationQuote.perKmRateInr}/km ($tripTypeLabel)",
                                             style = MaterialTheme.typography.labelSmall,
                                             color = TextSecondary
                                         )
@@ -828,12 +865,17 @@ fun UserRentalOutstationScreen(
                             }
                         }
 
-                        Text("Pickup Schedule", style = MaterialTheme.typography.labelLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
+                        Text(strings.tr("Pickup Schedule", "पिकअप समय"), style = MaterialTheme.typography.labelLarge, color = TextPrimary, fontWeight = FontWeight.Bold)
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            listOf("Right Now" to 0, "Today" to 1, "Tomorrow" to 2).forEach { (label, modeIdx) ->
+                            val schedModes = if (isHindi) {
+                                listOf("अभी" to 0, "आज" to 1, "कल" to 2)
+                            } else {
+                                listOf("Right Now" to 0, "Today" to 1, "Tomorrow" to 2)
+                            }
+                            schedModes.forEach { (label, modeIdx) ->
                                 FilterChip(
                                     selected = scheduleMode == modeIdx,
                                     onClick = {
@@ -880,13 +922,17 @@ fun UserRentalOutstationScreen(
                                     ) {
                                         Icon(
                                             imageVector = Icons.Rounded.Schedule,
-                                            contentDescription = "Scheduled pickup time",
+                                            contentDescription = strings.tr("Scheduled pickup time", "शेड्यूल पिकअप समय"),
                                             tint = SawariAmberDark,
                                             modifier = Modifier.size(20.dp)
                                         )
                                         Column {
+                                            val dayText = if (scheduleMode == 1) strings.tr("Today", "आज") else strings.tr("Tomorrow", "कल")
                                             Text(
-                                                text = "Scheduled Pickup: ${if (scheduleMode == 1) "Today" else "Tomorrow"} at $selectedTimeLabel",
+                                                text = strings.tr(
+                                                    "Scheduled Pickup: $dayText at $selectedTimeLabel",
+                                                    "शेड्यूल पिकअप: $dayText, $selectedTimeLabel"
+                                                ),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = TextPrimary,
                                                 fontWeight = FontWeight.ExtraBold
@@ -899,7 +945,7 @@ fun UserRentalOutstationScreen(
                                         }
                                     }
                                     Text(
-                                        text = "Change",
+                                        text = strings.tr("Change", "बदलें"),
                                         style = MaterialTheme.typography.labelLarge,
                                         color = SawariAmberDark,
                                         fontWeight = FontWeight.ExtraBold
@@ -910,7 +956,7 @@ fun UserRentalOutstationScreen(
 
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Text(
-                                text = "Trip Notes (Optional)",
+                                text = strings.tr("Trip Notes (Optional)", "यात्रा नोट्स (वैकल्पिक)"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.Bold
@@ -920,7 +966,10 @@ fun UserRentalOutstationScreen(
                                 onValueChange = { notes = it },
                                 placeholder = {
                                     Text(
-                                        text = "e.g. Extra stops, luggage, or passenger count",
+                                        text = strings.tr(
+                                            "e.g. Extra stops, luggage, or passenger count",
+                                            "जैसे अतिरिक्त स्टॉप, सामान या यात्रियों की संख्या"
+                                        ),
                                         color = TextSecondary.copy(alpha = 0.72f)
                                     )
                                 },
@@ -934,7 +983,10 @@ fun UserRentalOutstationScreen(
 
                         if (!canSubmit && !isBusy) {
                             Text(
-                                text = "Enter both pickup location and drop location to confirm.",
+                                text = strings.tr(
+                                    "Enter both pickup location and drop location to confirm.",
+                                    "बुकिंग पक्की करने के लिए पिकअप और ड्रॉप दोनों स्थान दर्ज करें।"
+                                ),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = SawariAmberDark,
                                 fontWeight = FontWeight.SemiBold
@@ -991,9 +1043,9 @@ fun UserRentalOutstationScreen(
                         ) {
                             Text(
                                 text = when {
-                                    selectedMode == TRIP_MODE_RENTAL -> "Confirm Rental • ₹$computedFareInr"
-                                    dynamicOutstationQuote != null -> "Confirm Outstation • ₹$computedFareInr"
-                                    else -> "Enter Pickup & Drop to Confirm"
+                                    selectedMode == TRIP_MODE_RENTAL -> strings.tr("Confirm Rental • ₹$computedFareInr", "रेंटल पक्का करें • ₹$computedFareInr")
+                                    dynamicOutstationQuote != null -> strings.tr("Confirm Outstation • ₹$computedFareInr", "आउटस्टेशन पक्का करें • ₹$computedFareInr")
+                                    else -> strings.tr("Enter Pickup & Drop to Confirm", "पिकअप और ड्रॉप दर्ज करें")
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.ExtraBold
@@ -1005,7 +1057,7 @@ fun UserRentalOutstationScreen(
 
             item(key = "my_rentals_header") {
                 Text(
-                    text = "My Rental & Outstation Bookings (${myBookings.size})",
+                    text = strings.tr("My Rental & Outstation Bookings (${myBookings.size})", "मेरी रेंटल और आउटस्टेशन बुकिंग (${myBookings.size})"),
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.ExtraBold
@@ -1028,8 +1080,20 @@ fun UserRentalOutstationScreen(
                             verticalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(Icons.Rounded.Commute, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(28.dp))
-                            Text("No rental or outstation bookings yet", style = MaterialTheme.typography.titleSmall, color = TextPrimary, fontWeight = FontWeight.Bold)
-                            Text("Keep a dedicated Captain with you for multi-stop city errands or outstation drops.", style = MaterialTheme.typography.bodySmall, color = TextSecondary)
+                            Text(
+                                strings.tr("No rental or outstation bookings yet", "अभी कोई रेंटल या आउटस्टेशन बुकिंग नहीं है"),
+                                style = MaterialTheme.typography.titleSmall,
+                                color = TextPrimary,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Text(
+                                strings.tr(
+                                    "Keep a dedicated Captain with you for multi-stop city errands or outstation drops.",
+                                    "शहर के कामों या बाहर की यात्रा के लिए समर्पित कैप्टन बुक करें।"
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = TextSecondary
+                            )
                         }
                     }
                 }
@@ -1068,8 +1132,15 @@ fun UserRentalOutstationScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 Surface(shape = CircleShape, color = statusColor.copy(alpha = 0.16f)) {
+                                    val statusLabel = when (booking.status) {
+                                        ServiceBookingStatus.OPEN.wireValue -> strings.tr("OPEN", "सक्रिय")
+                                        ServiceBookingStatus.ACCEPTED.wireValue -> strings.tr("ACCEPTED", "स्वीकृत")
+                                        ServiceBookingStatus.COMPLETED.wireValue -> strings.tr("COMPLETED", "पूर्ण")
+                                        ServiceBookingStatus.CANCELLED.wireValue -> strings.tr("CANCELLED", "रद्द")
+                                        else -> booking.status.uppercase(Locale.getDefault())
+                                    }
                                     Text(
-                                        text = booking.status.uppercase(Locale.getDefault()),
+                                        text = statusLabel,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = statusColor,
                                         fontWeight = FontWeight.ExtraBold,
@@ -1078,14 +1149,14 @@ fun UserRentalOutstationScreen(
                                 }
                             }
                             Text(
-                                text = "${VehicleType.fromRaw(booking.vehicleType).displayName} • Est. ₹${booking.fareInr} • ${if (booking.scheduledForMillis > 0L) dateFmt.format(Date(booking.scheduledForMillis)) else "Soon"}",
+                                text = "${VehicleType.fromRaw(booking.vehicleType).localizedName(strings.language)} • ${strings.tr("Est.", "अनुमानित")} ₹${booking.fareInr} • ${if (booking.scheduledForMillis > 0L) dateFmt.format(Date(booking.scheduledForMillis)) else strings.tr("Soon", "जल्द")}",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariAmberDark,
                                 fontWeight = FontWeight.Bold
                             )
-                            Text("Pickup: ${booking.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Text("${strings.tr("Pickup", "पिकअप")}: ${booking.pickupAddress}", style = MaterialTheme.typography.bodySmall, color = TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             if (booking.dropAddress.isNotBlank()) {
-                                Text("Drop: ${booking.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${strings.tr("Drop", "ड्रॉप")}: ${booking.dropAddress}", style = MaterialTheme.typography.bodySmall, color = TextPrimary, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
 
                             if (booking.captainName.isNotBlank()) {
@@ -1096,7 +1167,7 @@ fun UserRentalOutstationScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Text("Assigned Captain: ${booking.captainName}", style = MaterialTheme.typography.labelMedium, color = SawariEmeraldBright, fontWeight = FontWeight.Bold)
+                                        Text("${strings.tr("Assigned Captain", "नियुक्त कैप्टन")}: ${booking.captainName}", style = MaterialTheme.typography.labelMedium, color = SawariEmeraldBright, fontWeight = FontWeight.Bold)
                                         if (booking.captainVehicle.isNotBlank()) {
                                             Text(booking.captainVehicle, style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                         }
@@ -1116,7 +1187,7 @@ fun UserRentalOutstationScreen(
                                                 .clip(CircleShape)
                                                 .background(SawariEmeraldSurface)
                                         ) {
-                                            Icon(Icons.Rounded.Call, contentDescription = "Call Captain", tint = SawariEmerald)
+                                            Icon(Icons.Rounded.Call, contentDescription = strings.tr("Call Captain", "कैप्टन को कॉल करें"), tint = SawariEmerald)
                                         }
                                     }
                                 }
@@ -1130,7 +1201,10 @@ fun UserRentalOutstationScreen(
                                     modifier = Modifier.fillMaxWidth()
                                 ) {
                                     Text(
-                                        text = "✓ Paid Online ₹${booking.onlinePaidAmount.coerceAtLeast(booking.fareInr)} (${booking.paymentMethodDisplayLabel}) • Cash payment not required",
+                                        text = strings.tr(
+                                            "✓ Paid Online ₹${booking.onlinePaidAmount.coerceAtLeast(booking.fareInr)} (${booking.paymentMethodDisplayLabel}) • Cash payment not required",
+                                            "✓ ऑनलाइन भुगतान पूर्ण ₹${booking.onlinePaidAmount.coerceAtLeast(booking.fareInr)} (${booking.paymentMethodDisplayLabel}) • नकद देने की आवश्यकता नहीं"
+                                        ),
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
                                         color = SawariEmeraldBright,
@@ -1152,7 +1226,10 @@ fun UserRentalOutstationScreen(
                                         .testTag("pay_rental_online_${booking.id}")
                                 ) {
                                     Text(
-                                        text = "Pay ₹${booking.fareInr} Online (Razorpay / UPI)",
+                                        text = strings.tr(
+                                            "Pay ₹${booking.fareInr} Online (Razorpay / UPI)",
+                                            "₹${booking.fareInr} ऑनलाइन दें (Razorpay / UPI)"
+                                        ),
                                         fontWeight = FontWeight.ExtraBold
                                     )
                                 }
@@ -1173,7 +1250,7 @@ fun UserRentalOutstationScreen(
                                 ) {
                                     Icon(Icons.Rounded.Close, contentDescription = null, tint = SawariCoral, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(6.dp))
-                                    Text("Cancel Booking", color = SawariCoral, fontWeight = FontWeight.Bold)
+                                    Text(strings.tr("Cancel Booking", "बुकिंग रद्द करें"), color = SawariCoral, fontWeight = FontWeight.Bold)
                                 }
                             }
                         }

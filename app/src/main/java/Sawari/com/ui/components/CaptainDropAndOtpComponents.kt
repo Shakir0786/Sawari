@@ -81,6 +81,9 @@ import Sawari.com.model.RideStatus
 import Sawari.com.model.SawariCaptain
 import Sawari.com.model.SawariRide
 import Sawari.com.model.VehicleType
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.localizedName
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -126,6 +129,7 @@ fun CaptainMeetCustomerView(
     fareBreakdownContent: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalSawariStrings.current
     var showExtraDetails by rememberSaveable(ride.id) { mutableStateOf(false) }
     var recenterSeq by remember { mutableIntStateOf(0) }
     var recenterTarget by remember { mutableStateOf<GeoPoint?>(null) }
@@ -187,14 +191,14 @@ fun CaptainMeetCustomerView(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Menu,
-                        contentDescription = "Open Captain Menu",
+                        contentDescription = strings.tr("Open Captain Menu", "कैप्टन मेनू खोलें"),
                         tint = TextPrimary,
                         modifier = Modifier.size(24.dp)
                     )
                 }
 
                 Text(
-                    text = "Meet the Customer",
+                    text = strings.tr("Meet the Customer", "ग्राहक से मिलें"),
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
@@ -269,7 +273,7 @@ fun CaptainMeetCustomerView(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.MyLocation,
-                            contentDescription = "Center Location",
+                            contentDescription = strings.tr("Center Location", "लोकेशन केंद्रित करें"),
                             tint = SawariBlue,
                             modifier = Modifier.size(22.dp)
                         )
@@ -289,7 +293,7 @@ fun CaptainMeetCustomerView(
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = Icons.Rounded.NotificationsActive,
-                            contentDescription = "Emergency SOS Alert",
+                            contentDescription = strings.tr("Emergency SOS Alert", "आपातकालीन SOS अलर्ट"),
                             tint = SawariCoral,
                             modifier = Modifier.size(22.dp)
                         )
@@ -320,7 +324,7 @@ fun CaptainMeetCustomerView(
                         modifier = Modifier.size(18.dp)
                     )
                     Text(
-                        text = "Go to pickup",
+                        text = strings.tr("Go to pickup", "पिकअप पर जाएं"),
                         style = MaterialTheme.typography.titleSmall,
                         color = DropActionYellowInk,
                         fontWeight = FontWeight.ExtraBold,
@@ -367,7 +371,7 @@ fun CaptainMeetCustomerView(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Wait Timer",
+                                text = strings.tr("Wait Timer", "वेट टाइमर"),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = TextPrimary,
                                 fontWeight = FontWeight.SemiBold
@@ -394,7 +398,10 @@ fun CaptainMeetCustomerView(
                                     .size(16.dp)
                             )
                             Text(
-                                text = "After $freeWaitMinutes minutes, you will get extra charge for waiting",
+                                text = strings.tr(
+                                    "After $freeWaitMinutes minutes, you will get extra charge for waiting",
+                                    "$freeWaitMinutes मिनट के बाद इंतज़ार का अतिरिक्त शुल्क मिलेगा"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = TextSecondary,
                                 maxLines = 3
@@ -414,7 +421,7 @@ fun CaptainMeetCustomerView(
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
                         Text(
-                            text = ride.passengerName.ifBlank { "Passenger" },
+                            text = ride.passengerName.ifBlank { strings.tr("Passenger", "यात्री") },
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold,
@@ -448,13 +455,13 @@ fun CaptainMeetCustomerView(
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.LocationOn,
-                                contentDescription = "Toggle details",
+                                contentDescription = strings.tr("Toggle details", "विवरण देखें/छुपाएं"),
                                 tint = SawariEmerald,
                                 modifier = Modifier.size(18.dp)
                             )
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = if (showExtraDetails) "Hide" else "Info",
+                                    text = if (showExtraDetails) strings.tr("Hide", "छुपाएं") else strings.tr("Info", "विवरण"),
                                     style = MaterialTheme.typography.labelSmall,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
@@ -494,7 +501,7 @@ fun CaptainMeetCustomerView(
                                 Icon(Icons.Rounded.ChatBubble, contentDescription = null, tint = SawariBlue, modifier = Modifier.size(16.dp))
                                 Spacer(Modifier.width(4.dp))
                                 Text(
-                                    text = if (activeMessagesCount > 0) "Chat ($activeMessagesCount)" else "Chat",
+                                    text = if (activeMessagesCount > 0) strings.tr("Chat ($activeMessagesCount)", "चैट ($activeMessagesCount)") else strings.tr("Chat", "चैट"),
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold
                                 )
@@ -509,7 +516,7 @@ fun CaptainMeetCustomerView(
                                     .height(48.dp)
                                     .testTag("captain_cancel_ride_button")
                             ) {
-                                Text("Cancel", color = SawariCoral, fontWeight = FontWeight.Bold)
+                                Text(strings.tr("Cancel", "रद्द करें"), color = SawariCoral, fontWeight = FontWeight.Bold)
                             }
                         }
                     }
@@ -517,7 +524,7 @@ fun CaptainMeetCustomerView(
 
                 // Green "➔ Start Ride" Swipe Slider matching Screenshot 2
                 SawariSwipeActionSlider(
-                    text = "Start Ride",
+                    text = strings.tr("Start Ride", "राइड शुरू करें"),
                     enabled = !isBusy,
                     trackColor = StartRideGreen,
                     onConfirmed = onStartRideSlideConfirmed,
@@ -544,8 +551,9 @@ fun CaptainEnterRideOtpScreen(
         onBack()
     }
 
-    val vehicleLabel = remember(ride.vehicleType) {
-        VehicleType.fromRaw(ride.vehicleType).displayName
+    val strings = LocalSawariStrings.current
+    val vehicleLabel = remember(ride.vehicleType, strings.language) {
+        VehicleType.fromRaw(ride.vehicleType).localizedName(strings.language)
     }
 
     Column(
@@ -576,13 +584,13 @@ fun CaptainEnterRideOtpScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                         tint = TextPrimary
                     )
                 }
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = "Start Ride",
+                    text = strings.tr("Start Ride", "राइड शुरू करें"),
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold
@@ -602,7 +610,7 @@ fun CaptainEnterRideOtpScreen(
                 .background(Color(0xFF0F172A))
         ) {
             Text(
-                text = "Order ID: ${ride.id}",
+                text = strings.tr("Order ID: ${ride.id}", "ऑर्डर आईडी: ${ride.id}"),
                 style = MaterialTheme.typography.labelMedium,
                 color = Color.White.copy(alpha = 0.9f),
                 textAlign = TextAlign.Center,
@@ -655,7 +663,7 @@ fun CaptainEnterRideOtpScreen(
                         modifier = Modifier.size(16.dp)
                     )
                     Text(
-                        text = ride.passengerName.ifBlank { "Passenger" },
+                        text = ride.passengerName.ifBlank { strings.tr("Passenger", "यात्री") },
                         style = MaterialTheme.typography.bodyMedium,
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
@@ -676,7 +684,7 @@ fun CaptainEnterRideOtpScreen(
             verticalArrangement = Arrangement.Center
         ) {
             Text(
-                text = "Enter OTP",
+                text = strings.tr("Enter OTP", "ओटीपी दर्ज करें"),
                 style = MaterialTheme.typography.headlineSmall,
                 color = TextPrimary,
                 fontWeight = FontWeight.ExtraBold
@@ -721,7 +729,7 @@ fun CaptainEnterRideOtpScreen(
             Spacer(Modifier.height(18.dp))
 
             Text(
-                text = "Please ask customer for OTP",
+                text = strings.tr("Please ask customer for OTP", "कृपया ग्राहक से ओटीपी पूछें"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = TextSecondary,
                 textAlign = TextAlign.Center
@@ -828,7 +836,7 @@ fun CaptainEnterRideOtpScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                                contentDescription = "Backspace",
+                                contentDescription = strings.tr("Backspace", "मिटाएं"),
                                 tint = TextPrimary,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -874,7 +882,7 @@ fun CaptainEnterRideOtpScreen(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.AutoMirrored.Rounded.KeyboardReturn,
-                                contentDescription = "Verify OTP and Start Ride",
+                                contentDescription = strings.tr("Verify OTP and Start Ride", "ओटीपी सत्यापित कर राइड शुरू करें"),
                                 tint = Color.White,
                                 modifier = Modifier.size(24.dp)
                             )
@@ -911,6 +919,7 @@ fun CaptainGoToDropView(
     fareBreakdownContent: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val strings = LocalSawariStrings.current
     val isReachedDrop = ride.status == RideStatus.REACHED_DROP.wireValue
     var showDropDetails by rememberSaveable(ride.id) { mutableStateOf(false) }
     var recenterSeq by remember { mutableIntStateOf(0) }
@@ -950,14 +959,14 @@ fun CaptainGoToDropView(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Menu,
-                        contentDescription = "Open Captain Menu",
+                        contentDescription = strings.tr("Open Captain Menu", "कैप्टन मेनू खोलें"),
                         tint = TextPrimary,
                         modifier = Modifier.size(24.dp)
                     )
                 }
 
                 Text(
-                    text = if (isReachedDrop) "At Drop Location" else "Go to drop",
+                    text = if (isReachedDrop) strings.tr("At Drop Location", "ड्रॉप लोकेशन पर") else strings.tr("Go to drop", "ड्रॉप पर जाएं"),
                     style = MaterialTheme.typography.titleMedium,
                     color = TextPrimary,
                     fontWeight = FontWeight.Bold,
@@ -1003,7 +1012,7 @@ fun CaptainGoToDropView(
                 showDefaultMapControls = false,
                 showTileAttribution = false,
                 useRedDestinationPinForDrop = true,
-                dropBadgeLabel = "Drop location",
+                dropBadgeLabel = strings.tr("Drop location", "ड्रॉप लोकेशन"),
                 dashedRoute = false,
                 modifier = Modifier.fillMaxSize()
             )
@@ -1032,7 +1041,7 @@ fun CaptainGoToDropView(
                         lineHeight = 18.sp
                     )
                     Text(
-                        text = "km/h",
+                        text = strings.tr("km/h", "किमी/घं"),
                         style = MaterialTheme.typography.labelSmall,
                         color = DropActionYellowInk,
                         fontSize = 10.sp,
@@ -1064,7 +1073,7 @@ fun CaptainGoToDropView(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.MyLocation,
-                                contentDescription = "Center Location",
+                                contentDescription = strings.tr("Center Location", "लोकेशन केंद्रित करें"),
                                 tint = SawariBlue,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -1082,7 +1091,7 @@ fun CaptainGoToDropView(
                         Box(contentAlignment = Alignment.Center) {
                             Icon(
                                 imageVector = Icons.Rounded.NotificationsActive,
-                                contentDescription = "Emergency SOS",
+                                contentDescription = strings.tr("Emergency SOS", "आपातकालीन SOS"),
                                 tint = SawariCoral,
                                 modifier = Modifier.size(22.dp)
                             )
@@ -1114,7 +1123,7 @@ fun CaptainGoToDropView(
                                 modifier = Modifier.size(18.dp)
                             )
                             Text(
-                                text = "Go to drop",
+                                text = strings.tr("Go to drop", "ड्रॉप पर जाएं"),
                                 style = MaterialTheme.typography.titleSmall,
                                 color = DropActionYellowInk,
                                 fontWeight = FontWeight.ExtraBold
@@ -1163,13 +1172,16 @@ fun CaptainGoToDropView(
                             }
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = "Perfect Pick-up! \uD83C\uDF89",
+                                    text = strings.tr("Perfect Pick-up! \uD83C\uDF89", "सटीक पिकअप! \uD83C\uDF89"),
                                     style = MaterialTheme.typography.titleMedium,
                                     color = Color.White,
                                     fontWeight = FontWeight.ExtraBold
                                 )
                                 Text(
-                                    text = "You started the ride at the right location",
+                                    text = strings.tr(
+                                        "You started the ride at the right location",
+                                        "आपने सही लोकेशन से राइड शुरू की है"
+                                    ),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = Color.White.copy(alpha = 0.94f)
                                 )
@@ -1206,7 +1218,7 @@ fun CaptainGoToDropView(
                                 }
 
                                 Text(
-                                    text = "Use Sawari Maps",
+                                    text = strings.tr("Use Sawari Maps", "सवारी मैप्स का उपयोग करें"),
                                     style = MaterialTheme.typography.titleLarge,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.Bold,
@@ -1214,7 +1226,10 @@ fun CaptainGoToDropView(
                                 )
 
                                 Text(
-                                    text = "For Maximum earnings, please follow the route suggested by Sawari.",
+                                    text = strings.tr(
+                                        "For Maximum earnings, please follow the route suggested by Sawari.",
+                                        "अधिकतम कमाई के लिए कृपया सवारी द्वारा सुझाए गए मार्ग का पालन करें।"
+                                    ),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = TextSecondary,
                                     textAlign = TextAlign.Center
@@ -1236,7 +1251,7 @@ fun CaptainGoToDropView(
                                             .testTag("go_to_drop_no_thanks_button")
                                     ) {
                                         Text(
-                                            text = "No, thanks",
+                                            text = strings.tr("No, thanks", "नहीं, धन्यवाद"),
                                             style = MaterialTheme.typography.titleSmall,
                                             color = TextPrimary,
                                             fontWeight = FontWeight.SemiBold
@@ -1259,7 +1274,7 @@ fun CaptainGoToDropView(
                                             .testTag("go_to_drop_open_maps_button")
                                     ) {
                                         Text(
-                                            text = "Go To Maps",
+                                            text = strings.tr("Go To Maps", "मैप खोलें"),
                                             style = MaterialTheme.typography.titleSmall,
                                             fontWeight = FontWeight.ExtraBold
                                         )
@@ -1295,7 +1310,7 @@ fun CaptainGoToDropView(
                                 verticalArrangement = Arrangement.spacedBy(4.dp)
                             ) {
                                 Text(
-                                    text = ride.passengerName.ifBlank { "Passenger" },
+                                    text = ride.passengerName.ifBlank { strings.tr("Passenger", "यात्री") },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
                                     fontWeight = FontWeight.ExtraBold,
@@ -1303,7 +1318,7 @@ fun CaptainGoToDropView(
                                     overflow = TextOverflow.Ellipsis
                                 )
                                 Text(
-                                    text = "Drop: $cleanDropLabel",
+                                    text = strings.tr("Drop: $cleanDropLabel", "ड्रॉप: $cleanDropLabel"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = TextSecondary,
                                     maxLines = 2,
@@ -1328,7 +1343,7 @@ fun CaptainGoToDropView(
                                     horizontalArrangement = Arrangement.Center
                                 ) {
                                     Text(
-                                        text = if (showDropDetails) "Hide" else "Info",
+                                        text = if (showDropDetails) strings.tr("Hide", "छुपाएं") else strings.tr("Info", "विवरण"),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = TextPrimary,
                                         fontWeight = FontWeight.Bold
@@ -1367,7 +1382,7 @@ fun CaptainGoToDropView(
                                         Icon(Icons.Rounded.ChatBubble, contentDescription = null, tint = SawariBlue, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text(
-                                            text = if (activeMessagesCount > 0) "Chat ($activeMessagesCount)" else "Chat",
+                                            text = if (activeMessagesCount > 0) strings.tr("Chat ($activeMessagesCount)", "चैट ($activeMessagesCount)") else strings.tr("Chat", "चैट"),
                                             color = TextPrimary,
                                             fontWeight = FontWeight.Bold
                                         )
@@ -1382,14 +1397,14 @@ fun CaptainGoToDropView(
                                             .height(48.dp)
                                             .testTag("captain_emergency_end_button")
                                     ) {
-                                        Text("End Trip", color = SawariCoral, fontWeight = FontWeight.Bold)
+                                        Text(strings.tr("End Trip", "ट्रिप समाप्त करें"), color = SawariCoral, fontWeight = FontWeight.Bold)
                                     }
                                 }
                             }
                         }
 
                         SawariSwipeActionSlider(
-                            text = "Complete Ride",
+                            text = strings.tr("Complete Ride", "राइड पूरी करें"),
                             enabled = !isBusy,
                             trackColor = CompleteRideCrimson,
                             onConfirmed = onProceedToPayment,

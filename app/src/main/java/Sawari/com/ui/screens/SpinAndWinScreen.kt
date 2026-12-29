@@ -94,6 +94,9 @@ import Sawari.com.model.UserSpinState
 import Sawari.com.model.computeSpinTargetRotationDeg
 import Sawari.com.model.formatWalletInr
 import Sawari.com.ui.components.Sawari3DGlassCard
+import Sawari.com.ui.i18n.LocalSawariStrings
+import Sawari.com.ui.i18n.SawariLanguage
+import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
 import Sawari.com.ui.theme.ElevatedCard
 import Sawari.com.ui.theme.GlassBorder
@@ -181,8 +184,10 @@ fun SpinAndWinScreen(
     val context = LocalContext.current
     val activity = remember(context) { context.findActivity() }
     val scope = rememberCoroutineScope()
-    val walletName = if (isCaptain) "Captain Wallet" else "Sawari Wallet"
-    val participantRoleLabel = if (isCaptain) "captain" else "passenger"
+    val strings = LocalSawariStrings.current
+    val isHindi = strings.language == SawariLanguage.HINDI
+    val walletName = if (isCaptain) strings.tr("Captain Wallet", "कैप्टन वॉलेट") else strings.tr("Sawari Wallet", "सवारी वॉलेट")
+    val participantRoleLabel = if (isCaptain) strings.tr("captain", "कैप्टन") else strings.tr("passenger", "यात्री")
 
     val soundEngine = remember(context) { SpinWheelSoundEngine(context) }
     DisposableEffect(soundEngine) {
@@ -236,12 +241,18 @@ fun SpinAndWinScreen(
         val hostActivity = activity
         if (hostActivity == null || hostActivity.isFinishing || hostActivity.isDestroyed) {
             claimPhase = SpinClaimPhase.AD_RETRY
-            statusBannerText = "Unable to open video ad right now. Tap Retry to claim ${segment.label}."
+            statusBannerText = strings.tr(
+                "Unable to open video ad right now. Tap Retry to claim ${segment.label}.",
+                "अभी वीडियो विज्ञापन नहीं खुल पा रहा है। ${segment.label} क्लेम करने के लिए पुनः प्रयास करें।"
+            )
             statusBannerIsError = true
             return
         }
         claimPhase = SpinClaimPhase.PREPARING_AD
-        statusBannerText = "Opening Rewarded Video Ad to claim ${segment.label}..."
+        statusBannerText = strings.tr(
+            "Opening Rewarded Video Ad to claim ${segment.label}...",
+            "${segment.label} क्लेम करने के लिए वीडियो विज्ञापन खुल रहा है..."
+        )
         statusBannerIsError = false
 
         rewardedAdManager.showRewardedAd(
@@ -256,7 +267,10 @@ fun SpinAndWinScreen(
                     {
                         soundEngine.playRewardClaimFanfare()
                         claimPhase = SpinClaimPhase.CLAIMED
-                        statusBannerText = "${segment.label} has been credited directly to your Bonus Wallet!"
+                        statusBannerText = strings.tr(
+                            "${segment.label} has been credited directly to your Bonus Wallet!",
+                            "${segment.label} सीधे आपके बोनस वॉलेट में जमा हो गए हैं!"
+                        )
                         statusBannerIsError = false
                     },
                     { errMsg ->
@@ -268,12 +282,18 @@ fun SpinAndWinScreen(
             },
             onAdDismissedWithoutReward = {
                 claimPhase = SpinClaimPhase.AD_INTERRUPTED
-                statusBannerText = "Video closed early. Watch the full Rewarded Ad to credit ${segment.label} to your wallet."
+                statusBannerText = strings.tr(
+                    "Video closed early. Watch the full Rewarded Ad to credit ${segment.label} to your wallet.",
+                    "वीडियो जल्दी बंद हो गया। वॉलेट में ${segment.label} पाने के लिए पूरा विज्ञापन देखें।"
+                )
                 statusBannerIsError = true
             },
             onAdUnavailable = { errMsg ->
                 claimPhase = SpinClaimPhase.AD_RETRY
-                statusBannerText = "Ad unavailable ($errMsg). Tap below to watch the ad and claim ${segment.label}."
+                statusBannerText = strings.tr(
+                    "Ad unavailable ($errMsg). Tap below to watch the ad and claim ${segment.label}.",
+                    "विज्ञापन उपलब्ध नहीं है ($errMsg)। विज्ञापन देखकर ${segment.label} पाने के लिए नीचे टैप करें।"
+                )
                 statusBannerIsError = true
             }
         )
@@ -322,7 +342,7 @@ fun SpinAndWinScreen(
                         if (step != lastTickStep) {
                             lastTickStep = step
                             val progress = ((value - startDeg) / totalDelta).coerceIn(0f, 1f)
-                            val dynamicRate = 1.24f - (0.28f * progress)
+                            val dynamicRate = 1.18f - (0.28f * progress)
                             soundEngine.playSpinTick(rate = dynamicRate)
                         }
                     }
@@ -331,13 +351,19 @@ fun SpinAndWinScreen(
                     if (outcome.segment.isNoReward) {
                         soundEngine.playBetterLuckTone()
                         claimPhase = SpinClaimPhase.NO_REWARD
-                        statusBannerText = "Better luck next time! Spin again for another chance to win cash."
+                        statusBannerText = strings.tr(
+                            "Better luck next time! Spin again for another chance to win cash.",
+                            "अगली बार बेहतर किस्मत! नकद जीतने के लिए फिर से स्पिन करें।"
+                        )
                         statusBannerIsError = false
                     } else {
                         // Loud, distinct winning bell sound effect when user wins a prize
                         soundEngine.playWinningBell()
                         claimPhase = SpinClaimPhase.PREPARING_AD
-                        statusBannerText = "You won ${outcome.segment.label}! Watch the video ad to claim."
+                        statusBannerText = strings.tr(
+                            "You won ${outcome.segment.label}! Watch the video ad to claim.",
+                            "आपने ${outcome.segment.label} जीते! क्लेम करने के लिए वीडियो विज्ञापन देखें।"
+                        )
                         statusBannerIsError = false
                         delay(800L)
                         triggerRewardedAdForSegment(outcome.segment)
@@ -396,19 +422,19 @@ fun SpinAndWinScreen(
                 ) {
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                        contentDescription = "Back",
+                        contentDescription = strings.back,
                         tint = TextPrimary
                     )
                 }
                 Column {
                     Text(
-                        text = "Spin & Win",
+                        text = strings.tr("Spin & Win", "स्पिन एंड विन"),
                         style = MaterialTheme.typography.titleLarge,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Win instant Bonus Wallet cash",
+                        text = strings.tr("Win instant Bonus Wallet cash", "तुरंत बोनस वॉलेट कैश जीतें"),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -432,7 +458,7 @@ fun SpinAndWinScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.AccountBalanceWallet,
-                            contentDescription = "Wallet Balance",
+                            contentDescription = strings.tr("Wallet Balance", "वॉलेट बैलेंस"),
                             tint = SawariEmerald,
                             modifier = Modifier.size(16.dp)
                         )
@@ -454,7 +480,11 @@ fun SpinAndWinScreen(
                 ) {
                     Icon(
                         imageVector = if (isMuted) Icons.AutoMirrored.Rounded.VolumeOff else Icons.AutoMirrored.Rounded.VolumeUp,
-                        contentDescription = if (isMuted) "Unmute Spin Sounds" else "Mute Spin Sounds",
+                        contentDescription = if (isMuted) {
+                            strings.tr("Unmute Spin Sounds", "आवाज़ चालू करें")
+                        } else {
+                            strings.tr("Mute Spin Sounds", "आवाज़ बंद करें")
+                        },
                         tint = if (isMuted) TextSecondary else SawariAmberDark
                     )
                 }
@@ -502,9 +532,15 @@ fun SpinAndWinScreen(
                             )
                             Text(
                                 text = if (freeSpinsLeft > 0) {
-                                    "$freeSpinsLeft / $SPIN_FREE_DAILY_QUOTA Free Spins Available"
+                                    strings.tr(
+                                        "$freeSpinsLeft / $SPIN_FREE_DAILY_QUOTA Free Spins Available",
+                                        "$freeSpinsLeft / $SPIN_FREE_DAILY_QUOTA मुफ़्त स्पिन उपलब्ध"
+                                    )
                                 } else {
-                                    "0 Free Spins Left • Paid Spin ₹2"
+                                    strings.tr(
+                                        "0 Free Spins Left • Paid Spin ₹2",
+                                        "0 मुफ़्त स्पिन शेष • पेड स्पिन ₹2"
+                                    )
                                 },
                                 style = MaterialTheme.typography.titleSmall,
                                 color = TextPrimary,
@@ -559,7 +595,11 @@ fun SpinAndWinScreen(
                                     )
                                 ) {
                                     Text(
-                                        text = if (available) "FREE #${idx + 1}" else "USED",
+                                        text = if (available) {
+                                            strings.tr("FREE #${idx + 1}", "मुफ़्त #${idx + 1}")
+                                        } else {
+                                            strings.tr("USED", "उपयोग")
+                                        },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (available) SawariAmberDark else TextSecondary,
                                         fontWeight = FontWeight.ExtraBold,
@@ -570,7 +610,7 @@ fun SpinAndWinScreen(
                         }
 
                         Text(
-                            text = "Won: ${formatWalletInr(spinState.totalWonInr)}",
+                            text = "${strings.tr("Won", "जीता")}: ${formatWalletInr(spinState.totalWonInr)}",
                             style = MaterialTheme.typography.labelMedium,
                             color = SawariEmerald,
                             fontWeight = FontWeight.ExtraBold
@@ -594,6 +634,7 @@ fun SpinAndWinScreen(
                     rgbHueShift = rgbHueShift,
                     rimPulse = rimPulse,
                     isSpinning = claimPhase == SpinClaimPhase.SPINNING,
+                    isHindi = isHindi,
                     segments = SAWARI_SPIN_WHEEL_SEGMENTS,
                     modifier = Modifier
                         .fillMaxSize()
@@ -652,7 +693,7 @@ fun SpinAndWinScreen(
                             )
                         } else {
                             Text(
-                                text = "SPIN",
+                                text = strings.tr("SPIN", "स्पिन"),
                                 style = MaterialTheme.typography.labelLarge,
                                 color = Color(0xFFFACC15),
                                 fontWeight = FontWeight.Black
@@ -721,9 +762,9 @@ fun SpinAndWinScreen(
                                 )
                                 Text(
                                     text = when {
-                                        isNoReward -> "Better luck next time"
-                                        isClaimed -> "Reward Claimed: ${seg.label}"
-                                        else -> "Prize Landed: ${seg.label}"
+                                        isNoReward -> strings.tr("Better luck next time", "अगली बार बेहतर किस्मत")
+                                        isClaimed -> strings.tr("Reward Claimed: ${seg.label}", "इनाम प्राप्त: ${seg.label}")
+                                        else -> strings.tr("Prize Landed: ${seg.label}", "इनाम मिला: ${seg.label}")
                                     },
                                     style = MaterialTheme.typography.titleMedium,
                                     color = TextPrimary,
@@ -762,7 +803,10 @@ fun SpinAndWinScreen(
                                 )
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = "Watch Full Video Ad to Claim ${seg.label}",
+                                    text = strings.tr(
+                                        "Watch Full Video Ad to Claim ${seg.label}",
+                                        "${seg.label} क्लेम करने के लिए पूरा वीडियो विज्ञापन देखें"
+                                    ),
                                     fontWeight = FontWeight.ExtraBold
                                 )
                             }
@@ -773,12 +817,15 @@ fun SpinAndWinScreen(
 
             // Primary Spin CTA Button
             val spinCtaText = when {
-                claimPhase == SpinClaimPhase.DEDUCTING -> "Starting Spin..."
-                claimPhase == SpinClaimPhase.SPINNING -> "Spinning Wheel..."
-                claimPhase == SpinClaimPhase.PREPARING_AD -> "Loading Rewarded Video Ad..."
-                claimPhase == SpinClaimPhase.CREDITING_REWARD -> "Crediting Reward to Wallet..."
-                freeSpinsLeft > 0 -> "SPIN FREE ($freeSpinsLeft Left)"
-                else -> "SPIN NOW (${formatWalletInr(SPIN_PAID_COST_INR)} from Wallet)"
+                claimPhase == SpinClaimPhase.DEDUCTING -> strings.tr("Starting Spin...", "स्पिन शुरू हो रहा है...")
+                claimPhase == SpinClaimPhase.SPINNING -> strings.tr("Spinning Wheel...", "पहिया घूम रहा है...")
+                claimPhase == SpinClaimPhase.PREPARING_AD -> strings.tr("Loading Rewarded Video Ad...", "वीडियो विज्ञापन लोड हो रहा है...")
+                claimPhase == SpinClaimPhase.CREDITING_REWARD -> strings.tr("Crediting Reward to Wallet...", "इनाम वॉलेट में जमा हो रहा है...")
+                freeSpinsLeft > 0 -> strings.tr("SPIN FREE ($freeSpinsLeft Left)", "मुफ़्त स्पिन करें ($freeSpinsLeft शेष)")
+                else -> strings.tr(
+                    "SPIN NOW (${formatWalletInr(SPIN_PAID_COST_INR)} from Wallet)",
+                    "अभी स्पिन करें (वॉलेट से ${formatWalletInr(SPIN_PAID_COST_INR)})"
+                )
             }
 
             Button(
@@ -837,10 +884,10 @@ fun SpinAndWinScreen(
                 )
                 Text(
                     text = when {
-                        adMobConfig == null -> "Fetching AdMob configuration..."
-                        isAdReady -> "Rewarded Ad Ready • Watch full video after spin to claim"
-                        isAdLoading -> "Preparing Rewarded Video Ad..."
-                        else -> "Rewarded Ad will load automatically after spin"
+                        adMobConfig == null -> strings.tr("Fetching AdMob configuration...", "विज्ञापन सेटिंग लोड हो रही है...")
+                        isAdReady -> strings.tr("Rewarded Ad Ready • Watch full video after spin to claim", "विज्ञापन तैयार है • इनाम पाने के लिए स्पिन के बाद पूरा वीडियो देखें")
+                        isAdLoading -> strings.tr("Preparing Rewarded Video Ad...", "वीडियो विज्ञापन तैयार हो रहा है...")
+                        else -> strings.tr("Rewarded Ad will load automatically after spin", "स्पिन के बाद विज्ञापन अपने आप लोड होगा")
                     },
                     style = MaterialTheme.typography.labelSmall,
                     color = TextSecondary
@@ -864,16 +911,21 @@ fun SpinAndWinScreen(
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     Text(
-                        text = "Wheel Rewards & Rules",
+                        text = strings.tr("Wheel Rewards & Rules", "स्पिन व्हील इनाम और नियम"),
                         style = MaterialTheme.typography.titleSmall,
                         color = TextPrimary,
                         fontWeight = FontWeight.ExtraBold
                     )
 
                     Text(
-                        text = "• Every $participantRoleLabel gets 3 Free Spins every 24 hours.\n" +
-                            "• After free spins are used, each extra spin costs ₹2 deducted immediately from your $walletName.\n" +
-                            "• After the wheel stops on a cash prize, watch the full Rewarded Video Ad to credit your won prize directly to your Bonus Wallet.",
+                        text = strings.tr(
+                            "• Every $participantRoleLabel gets 3 Free Spins every 24 hours.\n" +
+                                "• After free spins are used, each extra spin costs ₹2 deducted immediately from your $walletName.\n" +
+                                "• After the wheel stops on a cash prize, watch the full Rewarded Video Ad to credit your won prize directly to your Bonus Wallet.",
+                            "• हर $participantRoleLabel को हर 24 घंटे में 3 मुफ़्त स्पिन मिलते हैं।\n" +
+                                "• मुफ़्त स्पिन खत्म होने के बाद हर अतिरिक्त स्पिन के लिए $walletName से तुरंत ₹2 कटेंगे।\n" +
+                                "• नकद इनाम पर पहिया रुकने के बाद पूरा वीडियो विज्ञापन देखें ताकि जीती हुई राशि सीधे आपके बोनस वॉलेट में जमा हो सके।"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = TextSecondary
                     )
@@ -891,6 +943,7 @@ private fun SawariSpinWheelCanvas(
     rgbHueShift: Float,
     rimPulse: Float,
     isSpinning: Boolean,
+    isHindi: Boolean,
     segments: List<SpinWheelSegment>,
     modifier: Modifier = Modifier
 ) {
@@ -1025,7 +1078,11 @@ private fun SawariSpinWheelCanvas(
                 canvas.save()
                 canvas.rotate(midAngleDeg + 90f, center.x, center.y)
                 textPaint.color = segment.textColorHex.toInt()
-                val lines = segment.wheelDisplayLines
+                val lines = if (isHindi && segment.isNoReward) {
+                    listOf("अगली बार", "बेहतर किस्मत")
+                } else {
+                    segment.wheelDisplayLines
+                }
                 if (lines.size > 1) {
                     val fontSize = (wheelRadius * 0.098f).coerceIn(19f, 30f)
                     textPaint.textSize = fontSize
