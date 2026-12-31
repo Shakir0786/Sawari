@@ -539,6 +539,7 @@ data class SawariCaptain(
     val reKycReason: String = "",
     val reKycRequestedAt: Long = 0L,
     val reKycSubmittedAt: Long = 0L,
+    val isDemoAccount: Boolean = false,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
 ) {
@@ -639,6 +640,17 @@ data class SawariCaptain(
         get() = effectivePromoWalletBalanceExact < -1e-6 || promoWalletBalance < 0L
 
     /**
+     * True only when Captain's wallet drops strictly below the Admin-configured max negative limit
+     * (e.g., limit = -100 -> -2 and -100 are allowed; -101 or lower is blocked).
+     */
+    fun isBelowNegativeWalletLimit(
+        maxNegativeLimitInr: Long = DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
+    ): Boolean {
+        val normalizedLimit = if (maxNegativeLimitInr > 0L) -maxNegativeLimitInr else maxNegativeLimitInr
+        return effectivePromoWalletBalanceExact < normalizedLimit.toDouble() - 1e-6
+    }
+
+    /**
      * True when the Captain is covered by an active (non-paused) Duty Pass or active
      * Global Free Pass Campaign, qualifying for 0% commission (Platform Fee only).
      */
@@ -651,10 +663,11 @@ data class SawariCaptain(
 
     fun canGoOnline(
         nowMillis: Long = System.currentTimeMillis(),
-        globalFreePassActive: Boolean = false
+        globalFreePassActive: Boolean = false,
+        maxNegativeLimitInr: Long = DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
     ): Boolean {
         if (isEffectivelySuspended) return false
-        if (hasNegativeWalletBalance) return false
+        if (isBelowNegativeWalletLimit(maxNegativeLimitInr)) return false
         if (dutyPassPaused) return false
         return true
     }
@@ -1659,6 +1672,7 @@ data class RideChallenge(
     val targetRides: Long = 15L,
     val durationHours: Long = 72L,
     val rewardHours: Long = 24L,
+    val rewardCashInr: Long = 0L,
     val isActive: Boolean = false,
     val createdAt: Long = 0L,
     val updatedAt: Long = 0L
@@ -1675,6 +1689,7 @@ data class CaptainChallengeProgress(
     val targetRides: Long = 15L,
     val durationHours: Long = 72L,
     val rewardHours: Long = 24L,
+    val rewardCashInr: Long = 0L,
     val joinedAt: Long = 0L,
     val expiresAt: Long = 0L,
     val completedRides: Long = 0L,
@@ -1685,13 +1700,107 @@ data class CaptainChallengeProgress(
         get() = rewardedAt > 0L || status.equals("completed", ignoreCase = true) || completedRides >= targetRides
 
     fun isExpired(nowMillis: Long = System.currentTimeMillis()): Boolean =
-        !isCompleted && expiresAt > 0L && nowMillis > expiresAt
+        !isCompleted && (
+            status.equals("expired", ignoreCase = true) ||
+                (expiresAt > 0L && nowMillis > expiresAt)
+            )
 
     fun remainingMs(nowMillis: Long = System.currentTimeMillis()): Long =
         (expiresAt - nowMillis).coerceAtLeast(0L)
 
     fun progressFraction(): Float =
         if (targetRides <= 0L) 0f else (completedRides.toFloat() / targetRides.toFloat()).coerceIn(0f, 1f)
+}
+
+data class CaptainHomeChallengeSelection(
+    val latestActiveChallenge: RideChallenge?,
+    val latestJoinedProgress: CaptainChallengeProgress?
+) {
+    val hasVisibleCard: Boolean
+        get() = latestJoinedProgress != null || latestActiveChallenge != null
+}
+
+fun resolveCaptainHomeChallengeSelection(
+    allRideChallenges: List<RideChallenge>,
+    joinedChallenges: List<CaptainChallengeProgress>,
+    nowMillis: Long = System.currentTimeMillis()
+): CaptainHomeChallengeSelection {
+    val nonExpiredJoined = joinedChallenges.filter { !it.isExpired(nowMillis) }
+    val activeJoinedById = nonExpiredJoined.associateBy { it.challengeId }
+    val expiredJoinedIds = joinedChallenges
+        .filter { it.isExpired(nowMillis) }
+        .map { it.challengeId }
+        .toSet()
+
+    val latestActiveChallenge = allRideChallenges
+        .filter { it.isActive && it.id !in expiredJoinedIds }
+        .maxByOrNull { it.effectivePublishedAt }
+
+    val latestJoinedProgress = latestActiveChallenge?.let { ch ->
+        activeJoinedById[ch.id]
+    } ?: nonExpiredJoined.maxByOrNull { it.joinedAt }
+
+    return CaptainHomeChallengeSelection(
+        latestActiveChallenge = latestActiveChallenge,
+        latestJoinedProgress = latestJoinedProgress
+    )
+}
+
+fun formatChallengeDurationPrimary(hours: Long, isHindi: Boolean): String {
+    val safe = hours.coerceAtLeast(1L)
+    return if (safe >= 24L && safe % 24L == 0L) {
+        val days = safe / 24L
+        if (isHindi) "$days दिन" else if (days == 1L) "1 Day" else "$days Days"
+    } else {
+        if (isHindi) "$safe घंटे" else if (safe == 1L) "1 Hour" else "${safe}h"
+    }
+}
+
+fun formatChallengeDurationCompact(hours: Long, isHindi: Boolean): String {
+    val safe = hours.coerceAtLeast(1L)
+    return if (safe >= 24L && safe % 24L == 0L) {
+        val days = safe / 24L
+        if (isHindi) "$days दिन (${safe}घं)" else if (days == 1L) "1d (${safe}h)" else "${days}d (${safe}h)"
+    } else {
+        if (isHindi) "${safe}घं" else "${safe}h"
+    }
+}
+
+fun formatChallengeRewardPrimary(
+    rewardHours: Long,
+    rewardCashInr: Long = 0L,
+    isHindi: Boolean
+): String {
+    val safeHours = rewardHours.coerceAtLeast(0L)
+    val passPart = when {
+        safeHours >= 24L && safeHours % 24L == 0L -> {
+            val days = safeHours / 24L
+            if (isHindi) "$days दिन फ्री पास"
+            else if (days == 1L) "1d Free Pass"
+            else "${days}d Free Pass"
+        }
+        safeHours > 0L -> {
+            if (isHindi) "${safeHours}घं फ्री पास" else "${safeHours}h Free Pass"
+        }
+        else -> ""
+    }
+    val cashPart = if (rewardCashInr > 0L) {
+        if (isHindi) "₹$rewardCashInr कैश" else "₹$rewardCashInr Cash"
+    } else ""
+    return listOf(cashPart, passPart).filter { it.isNotBlank() }.joinToString(" + ")
+        .ifBlank { if (isHindi) "फ्री ड्यूटी पास" else "Free Duty Pass" }
+}
+
+fun formatChallengeRewardSub(
+    rewardHours: Long,
+    isHindi: Boolean
+): String {
+    val safeHours = rewardHours.coerceAtLeast(0L)
+    return if (safeHours > 0L) {
+        if (isHindi) "${safeHours}घं ड्यूटी पास" else "${safeHours}h Duty Pass"
+    } else {
+        if (isHindi) "बोनस इनाम" else "Bonus Reward"
+    }
 }
 
 fun countUnseenActiveChallenges(

@@ -13,6 +13,9 @@ const val DEFAULT_PARCEL_BASE_FARE_INR = 25L
 const val DEFAULT_PARCEL_PER_KM_INR = 6L
 const val DEFAULT_PARCEL_MAX_WEIGHT_KG = 15
 const val DEFAULT_CAPTAIN_DAILY_GOAL_INR = 800L
+const val DEFAULT_DEMO_USER_PHONE = "9090909090"
+const val DEFAULT_DEMO_CAPTAIN_PHONE = "9191919191"
+const val DEFAULT_DEMO_OTP = "123456"
 
 const val TRIP_MODE_RENTAL = "RENTAL"
 const val TRIP_MODE_OUTSTATION = "OUTSTATION"
@@ -227,6 +230,7 @@ data class SawariFeatureConfig(
     val rentalsOutstationEnabled: Boolean = true,
     val captainDemandAlertsEnabled: Boolean = true,
     val rideReceiptsEnabled: Boolean = true,
+    val onDutySelfieEnabled: Boolean = true,
     val parcelBaseFareInr: Long = DEFAULT_PARCEL_BASE_FARE_INR,
     val parcelPerKmInr: Long = DEFAULT_PARCEL_PER_KM_INR,
     val parcelMaxWeightKg: Int = DEFAULT_PARCEL_MAX_WEIGHT_KG,
@@ -264,6 +268,52 @@ data class SawariFeatureConfig(
      */
     val hasAnyMoreSawariServiceEnabled: Boolean
         get() = scheduledRidesEnabled || parcelDeliveryEnabled || rentalsOutstationEnabled
+}
+
+/**
+ * Admin-controlled real-time test login toggles synced from `appConfig/demoLoginSettings`.
+ * Default enabled (`true`) until Admin explicitly sets `userEnabled` / `captainEnabled` to `false`
+ * after Google Play review. Normal users/captains always use the custom SIM-based SMS OTP gateway.
+ */
+@Keep
+@IgnoreExtraProperties
+data class DemoLoginSettings(
+    val userEnabled: Boolean = true,
+    val userPhone: String = DEFAULT_DEMO_USER_PHONE,
+    val userOtp: String = DEFAULT_DEMO_OTP,
+    val captainEnabled: Boolean = true,
+    val captainPhone: String = DEFAULT_DEMO_CAPTAIN_PHONE,
+    val captainOtp: String = DEFAULT_DEMO_OTP
+) {
+    val normalizedUserPhone: String
+        get() = userPhone.filter { it.isDigit() }.takeLast(10)
+
+    val normalizedCaptainPhone: String
+        get() = captainPhone.filter { it.isDigit() }.takeLast(10)
+
+    val normalizedUserOtp: String
+        get() = userOtp.filter { it.isDigit() }.ifBlank { DEFAULT_DEMO_OTP }
+
+    val normalizedCaptainOtp: String
+        get() = captainOtp.filter { it.isDigit() }.ifBlank { DEFAULT_DEMO_OTP }
+
+    fun matchesDemoPhone(phone: String, isUser: Boolean): Boolean {
+        val cleanPhone = phone.filter { it.isDigit() }.takeLast(10)
+        if (cleanPhone.length != 10) return false
+        return if (isUser) {
+            userEnabled && normalizedUserPhone.length == 10 && cleanPhone == normalizedUserPhone
+        } else {
+            captainEnabled && normalizedCaptainPhone.length == 10 && cleanPhone == normalizedCaptainPhone
+        }
+    }
+
+    fun matchesDemoOtp(phone: String, enteredOtp: String, isUser: Boolean): Boolean {
+        if (!matchesDemoPhone(phone, isUser)) return false
+        val cleanOtp = enteredOtp.filter { it.isDigit() }
+        if (cleanOtp.length != 6) return false
+        val expectedOtp = if (isUser) normalizedUserOtp else normalizedCaptainOtp
+        return expectedOtp.length == 6 && cleanOtp == expectedOtp
+    }
 }
 
 /**

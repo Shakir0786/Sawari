@@ -315,6 +315,7 @@ private fun LiveBlinkSelfieCameraDialog(
             val mainExecutor = ContextCompat.getMainExecutor(context)
             val cameraProviderFuture = ProcessCameraProvider.getInstance(context)
             var activeAnalysis: ImageAnalysis? = null
+            var isFrontCamera = true
 
             cameraProviderFuture.addListener({
                 if (isDisposed.get()) return@addListener
@@ -352,12 +353,12 @@ private fun LiveBlinkSelfieCameraDialog(
                             return@setAnalyzer
                         }
 
-                        // Grab live front-camera frame immediately once auto-capture is triggered
+                        // Grab live camera frame immediately once auto-capture is triggered
                         if (captureRequested.compareAndSet(true, false)) {
                             val rotation = proxy.imageInfo.rotationDegrees
                             val capturedBitmap = runCatching {
                                 val raw = proxy.toBitmap()
-                                rotateAndMirrorFrontBitmap(raw, rotation)
+                                rotateAndMirrorBitmap(raw, rotation, mirrorHorizontal = isFrontCamera)
                             }.getOrNull()
                             proxy.close()
                             mainExecutor.execute {
@@ -418,9 +419,10 @@ private fun LiveBlinkSelfieCameraDialog(
                         )
                     }
 
+                    val useFront = cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA)
+                    isFrontCamera = useFront
                     val selector = when {
-                        cameraProvider.hasCamera(CameraSelector.DEFAULT_FRONT_CAMERA) ->
-                            CameraSelector.DEFAULT_FRONT_CAMERA
+                        useFront -> CameraSelector.DEFAULT_FRONT_CAMERA
                         cameraProvider.hasCamera(CameraSelector.DEFAULT_BACK_CAMERA) ->
                             CameraSelector.DEFAULT_BACK_CAMERA
                         else -> throw IllegalStateException(
@@ -1028,10 +1030,14 @@ private fun analyzeCameraFrame(
     }
 }
 
-private fun rotateAndMirrorFrontBitmap(source: Bitmap, rotationDegrees: Int): Bitmap {
+private fun rotateAndMirrorBitmap(
+    source: Bitmap,
+    rotationDegrees: Int,
+    mirrorHorizontal: Boolean
+): Bitmap {
     val matrix = Matrix().apply {
         if (rotationDegrees != 0) postRotate(rotationDegrees.toFloat())
-        postScale(-1f, 1f) // Mirror front camera horizontally
+        if (mirrorHorizontal) postScale(-1f, 1f)
     }
     return Bitmap.createBitmap(source, 0, 0, source.width, source.height, matrix, true)
 }

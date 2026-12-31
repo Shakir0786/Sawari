@@ -1655,8 +1655,15 @@ private fun SawariCaptainRoleHost(
                             completedRideBill = lastCompletedRideBill,
                             unreadSupportCount = captainUnreadSupport,
                             unseenChallengesCount = unseenChallengesCount,
-                            activeChallengesCount = allRideChallenges.count { it.isActive },
-                            joinedChallengesCount = captainJoinedChallenges.size,
+                            activeChallengesCount = run {
+                                val now = System.currentTimeMillis()
+                                val expiredIds = captainJoinedChallenges
+                                    .filter { it.isExpired(now) }
+                                    .map { it.challengeId }
+                                    .toSet()
+                                allRideChallenges.count { it.isActive && it.id !in expiredIds }
+                            },
+                            joinedChallengesCount = captainJoinedChallenges.count { !it.isExpired() },
                             language = appLanguage,
                             onToggleLanguage = viewModel::toggleAppLanguage,
                             activeAppTheme = activeAppTheme,

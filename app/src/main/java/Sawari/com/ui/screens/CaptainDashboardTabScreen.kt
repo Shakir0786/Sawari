@@ -54,8 +54,11 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -82,8 +85,12 @@ import Sawari.com.model.SawariFeatureConfig
 import Sawari.com.model.SawariRide
 import Sawari.com.model.UserNotificationItem
 import Sawari.com.model.filterActiveBannerAdsForScreen
+import Sawari.com.model.formatChallengeDurationPrimary
+import Sawari.com.model.formatChallengeRewardPrimary
 import Sawari.com.model.formatSignedInr
+import Sawari.com.model.resolveCaptainHomeChallengeSelection
 import Sawari.com.model.resolveCaptainKycUiSummary
+import kotlinx.coroutines.delay
 import Sawari.com.ui.components.Sawari3DGlassCard
 import Sawari.com.ui.components.SawariAdMobBannerCard
 import Sawari.com.ui.components.SawariBannerAdSlot
@@ -173,16 +180,24 @@ fun CaptainDashboardTabScreen(
     val activeCaptainBanners = remember(bannerAds) {
         filterActiveBannerAdsForScreen(bannerAds, BANNER_TARGET_CAPTAIN)
     }
-    val latestActiveChallenge = remember(allRideChallenges) {
-        allRideChallenges
-            .filter { it.isActive }
-            .maxByOrNull { it.effectivePublishedAt }
+    var liveNowMillis by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(joinedChallenges) {
+        while (true) {
+            liveNowMillis = System.currentTimeMillis()
+            val hasUncompletedActive = joinedChallenges.any { !it.isCompleted && !it.isExpired(liveNowMillis) }
+            delay(if (hasUncompletedActive) 15_000L else 60_000L)
+        }
     }
-    val latestJoinedProgress = remember(latestActiveChallenge, joinedChallenges) {
-        latestActiveChallenge?.let { ch ->
-            joinedChallenges.firstOrNull { it.challengeId == ch.id }
-        } ?: joinedChallenges.maxByOrNull { it.joinedAt }
+    val effectiveNowMillis = maxOf(nowMillis, liveNowMillis)
+    val homeChallengeSelection = remember(allRideChallenges, joinedChallenges, effectiveNowMillis) {
+        resolveCaptainHomeChallengeSelection(
+            allRideChallenges = allRideChallenges,
+            joinedChallenges = joinedChallenges,
+            nowMillis = effectiveNowMillis
+        )
     }
+    val latestActiveChallenge = homeChallengeSelection.latestActiveChallenge
+    val latestJoinedProgress = homeChallengeSelection.latestJoinedProgress
 
     val completedRides = remember(captainRides) {
         captainRides.filter { it.status == RideStatus.COMPLETED.wireValue }
@@ -827,17 +842,19 @@ fun CaptainDashboardTabScreen(
             }
         }
 
-        // 4. Latest Captain Challenge Card (Replaces Captain Wallet & Total Earned cards)
-        item(key = "captain_latest_challenge_card") {
-            CaptainHomeLatestChallengeCard(
-                latestChallenge = latestActiveChallenge,
-                joinedProgress = latestJoinedProgress,
-                isCaptainOnDuty = captain.onlineActive,
-                nowMillis = nowMillis,
-                isBusy = isBusy,
-                onAcceptChallenge = onAcceptChallenge,
-                onOpenAllChallenges = onOpenChallenges
-            )
+        // 4. Latest Captain Challenge Card (hidden automatically once expired)
+        if (homeChallengeSelection.hasVisibleCard) {
+            item(key = "captain_latest_challenge_card") {
+                CaptainHomeLatestChallengeCard(
+                    latestChallenge = latestActiveChallenge,
+                    joinedProgress = latestJoinedProgress,
+                    isCaptainOnDuty = captain.onlineActive,
+                    nowMillis = effectiveNowMillis,
+                    isBusy = isBusy,
+                    onAcceptChallenge = onAcceptChallenge,
+                    onOpenAllChallenges = onOpenChallenges
+                )
+            }
         }
 
         // 4a. Extra Earning Orders Banner (Scheduled Rides • Parcel Delivery • Rentals/Outstation)
@@ -1127,24 +1144,31 @@ private fun CaptainHomeLatestChallengeCard(
                 isExpired -> strings.tr("EXPIRED", "समाप्त")
                 else -> strings.tr("IN PROGRESS", "जारी है")
             }
+            val rewardLabelEn = formatChallengeRewardPrimary(
+                rewardHours = joinedProgress.rewardHours,
+                rewardCashInr = joinedProgress.rewardCashInr,
+                isHindi = false
+            )
+            val rewardLabelHi = formatChallengeRewardPrimary(
+                rewardHours = joinedProgress.rewardHours,
+                rewardCashInr = joinedProgress.rewardCashInr,
+                isHindi = true
+            )
             val timeCaption = when {
                 isCompleted -> strings.tr(
-                    "+${joinedProgress.rewardHours}h Free Pass Unlocked",
-                    "+${joinedProgress.rewardHours} घंटे का मुफ़्त पास अनलॉक"
+                    "$rewardLabelEn Unlocked",
+                    "$rewardLabelHi अनलॉक"
                 )
                 isExpired -> strings.tr("Challenge Expired", "चैलेंज समाप्त हो गया")
                 remainingMs > 0L -> {
                     val hrs = remainingMs / 3_600_000L
                     val mins = (remainingMs % 3_600_000L) / 60_000L
                     strings.tr(
-                        "${hrs}h ${mins}m left • +${joinedProgress.rewardHours}h Pass",
-                        "${hrs}घं ${mins}मि शेष • +${joinedProgress.rewardHours}घं पास"
+                        "${hrs}h ${mins}m left • $rewardLabelEn",
+                        "${hrs}घं ${mins}मि शेष • $rewardLabelHi"
                     )
                 }
-                else -> strings.tr(
-                    "+${joinedProgress.rewardHours}h Free Pass",
-                    "+${joinedProgress.rewardHours}घं मुफ़्त पास"
-                )
+                else -> strings.tr(rewardLabelEn, rewardLabelHi)
             }
 
             Sawari3DGlassCard(
@@ -1411,10 +1435,14 @@ private fun CaptainHomeLatestChallengeCard(
                             ) {
                                 Text(strings.tr("Time", "समय"), style = MaterialTheme.typography.labelSmall, color = TextSecondary)
                                 Text(
-                                    text = strings.tr("${latestChallenge.durationHours}h", "${latestChallenge.durationHours}घं"),
+                                    text = strings.tr(
+                                        formatChallengeDurationPrimary(latestChallenge.durationHours, isHindi = false),
+                                        formatChallengeDurationPrimary(latestChallenge.durationHours, isHindi = true)
+                                    ),
                                     style = MaterialTheme.typography.labelLarge,
                                     color = TextPrimary,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 1
                                 )
                             }
                         }
@@ -1422,18 +1450,22 @@ private fun CaptainHomeLatestChallengeCard(
                             shape = RoundedCornerShape(10.dp),
                             color = SawariEmeraldSurface,
                             border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.45f)),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1.35f)
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(strings.tr("Reward", "इनाम"), style = MaterialTheme.typography.labelSmall, color = SawariEmeraldBright)
                                 Text(
-                                    text = strings.tr("+${latestChallenge.rewardHours}h Pass", "+${latestChallenge.rewardHours}घं पास"),
-                                    style = MaterialTheme.typography.labelLarge,
+                                    text = strings.tr(
+                                        formatChallengeRewardPrimary(latestChallenge.rewardHours, latestChallenge.rewardCashInr, isHindi = false),
+                                        formatChallengeRewardPrimary(latestChallenge.rewardHours, latestChallenge.rewardCashInr, isHindi = true)
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = SawariEmeraldBright,
-                                    fontWeight = FontWeight.ExtraBold
+                                    fontWeight = FontWeight.ExtraBold,
+                                    maxLines = 2
                                 )
                             }
                         }

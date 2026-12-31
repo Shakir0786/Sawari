@@ -1232,18 +1232,20 @@ class SawariGrowthLogicUnitTest {
             dutyPassExpiresAt = now + 86_400_000L,
             promoWalletBalance = -2L
         )
-        // Strictly blocked when wallet < ₹0 (even with active pass or free campaign)
+        // -₹2 highlights negative in UI, stays allowed within default -₹50 limit, and is blocked only when below limit (e.g. limit 0 or -₹52 < -₹50)
         assertTrue(activePassCaptain.hasNegativeWalletBalance)
-        assertFalse(activePassCaptain.canGoOnline(now, globalFreePassActive = false))
-        assertFalse(activePassCaptain.canGoOnline(now, globalFreePassActive = true))
+        assertTrue(activePassCaptain.canGoOnline(now, globalFreePassActive = false, maxNegativeLimitInr = -50L))
+        assertTrue(activePassCaptain.canGoOnline(now, globalFreePassActive = true, maxNegativeLimitInr = -50L))
+        assertFalse(activePassCaptain.canGoOnline(now, globalFreePassActive = false, maxNegativeLimitInr = 0L))
+        assertFalse(activePassCaptain.copy(promoWalletBalance = -52L).canGoOnline(now, globalFreePassActive = false, maxNegativeLimitInr = -50L))
         assertEquals("-₹2", formatSignedInr(-2L))
         assertEquals("₹0", formatSignedInr(0L))
         assertEquals("₹250", formatSignedInr(250L))
 
-        // Clearing balance to ₹0 or positive unlocks On-Duty immediately
+        // Clearing balance to ₹0 or positive unlocks On-Duty even when limit is 0
         val clearedZero = activePassCaptain.copy(promoWalletBalance = 0L)
         assertFalse(clearedZero.hasNegativeWalletBalance)
-        assertTrue(clearedZero.canGoOnline(now, globalFreePassActive = false))
+        assertTrue(clearedZero.canGoOnline(now, globalFreePassActive = false, maxNegativeLimitInr = 0L))
 
         // Auto Off-Duty threshold: default -₹50 (at -₹50 stays On-Duty; below -₹50 e.g. -₹52 triggers Auto Off-Duty)
         val defaults = OperationsSettings()

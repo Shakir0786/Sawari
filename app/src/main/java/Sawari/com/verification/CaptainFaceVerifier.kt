@@ -150,11 +150,58 @@ object CaptainFaceVerifier {
     fun createFastLiveDetector() = FaceDetection.getClient(
         FaceDetectorOptions.Builder()
             .setPerformanceMode(FaceDetectorOptions.PERFORMANCE_MODE_FAST)
-            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_NONE)
+            .setLandmarkMode(FaceDetectorOptions.LANDMARK_MODE_ALL)
             .setClassificationMode(FaceDetectorOptions.CLASSIFICATION_MODE_ALL)
             .setMinFaceSize(0.18f)
             .build()
     )
+
+    /**
+     * Pure anatomical sanity check verifying that real human facial landmarks
+     * (both eyes and nose base) exist inside the face bounding box with proper ordering.
+     * Prevents patterned backgrounds, curtains, posters, or shadows from triggering face lock.
+     */
+    fun hasValidHumanFacialLandmarks(
+        leftEyeX: Float,
+        leftEyeY: Float,
+        rightEyeX: Float,
+        rightEyeY: Float,
+        noseX: Float,
+        noseY: Float,
+        boxLeft: Float,
+        boxTop: Float,
+        boxRight: Float,
+        boxBottom: Float
+    ): Boolean {
+        val boxW = (boxRight - boxLeft).coerceAtLeast(1f)
+        val boxH = (boxBottom - boxTop).coerceAtLeast(1f)
+        if (boxW < 20f || boxH < 20f) return false
+
+        fun insideBox(x: Float, y: Float): Boolean =
+            x in (boxLeft - boxW * 0.05f)..(boxRight + boxW * 0.05f) &&
+                y in (boxTop - boxH * 0.05f)..(boxBottom + boxH * 0.05f)
+
+        if (!insideBox(leftEyeX, leftEyeY) || !insideBox(rightEyeX, rightEyeY) || !insideBox(noseX, noseY)) {
+            return false
+        }
+
+        val eyeDx = abs(rightEyeX - leftEyeX)
+        val eyeDy = abs(rightEyeY - leftEyeY)
+        val eyeDist = hypot(eyeDx.toDouble(), eyeDy.toDouble()).toFloat()
+        if (eyeDist < boxW * 0.20f) return false
+
+        // Reject severely tilted/sideways detections
+        if (eyeDy > eyeDx * 0.65f) return false
+
+        val eyeMidX = (leftEyeX + rightEyeX) / 2f
+        val eyeMidY = (leftEyeY + rightEyeY) / 2f
+
+        // Nose base must sit clearly below the eye midpoint and stay horizontally near center between eyes
+        if (noseY <= eyeMidY + boxH * 0.08f) return false
+        if (abs(noseX - eyeMidX) > eyeDist * 0.85f) return false
+
+        return true
+    }
 
     /**
      * Pure, deterministic blink-liveness state machine.
@@ -248,12 +295,36 @@ object CaptainFaceVerifier {
                 hintMessage = "Move slightly back from camera"
             )
         }
-        if (centerX !in 0.20f..0.80f || centerY !in 0.16f..0.84f) {
+        if (centerX !in 0.24f..0.76f || centerY !in 0.18f..0.78f) {
             return LiveFaceFrameStatus(
                 faceCount = 1,
                 isClearFrontalFace = false,
                 isFaceCenteredInOval = false,
                 hintMessage = "Center your face inside the oval"
+            )
+        }
+        val leftEye = face.getLandmark(FaceLandmark.LEFT_EYE)?.position
+        val rightEye = face.getLandmark(FaceLandmark.RIGHT_EYE)?.position
+        val noseBase = face.getLandmark(FaceLandmark.NOSE_BASE)?.position
+        if (leftEye == null || rightEye == null || noseBase == null ||
+            !hasValidHumanFacialLandmarks(
+                leftEyeX = leftEye.x,
+                leftEyeY = leftEye.y,
+                rightEyeX = rightEye.x,
+                rightEyeY = rightEye.y,
+                noseX = noseBase.x,
+                noseY = noseBase.y,
+                boxLeft = box.left.toFloat(),
+                boxTop = box.top.toFloat(),
+                boxRight = box.right.toFloat(),
+                boxBottom = box.bottom.toFloat()
+            )
+        ) {
+            return LiveFaceFrameStatus(
+                faceCount = 1,
+                isClearFrontalFace = false,
+                isFaceCenteredInOval = false,
+                hintMessage = "Show your face clearly (eyes & nose visible)"
             )
         }
         if (yaw > MAX_LIVE_YAW_DEG || pitch > MAX_LIVE_PITCH_DEG) {
@@ -267,16 +338,19 @@ object CaptainFaceVerifier {
 
         val leftOpen = face.leftEyeOpenProbability
         val rightOpen = face.rightEyeOpenProbability
-        val avgEyeOpen = when {
-            leftOpen != null && rightOpen != null -> (leftOpen + rightOpen) / 2f
-            leftOpen != null -> leftOpen
-            rightOpen != null -> rightOpen
-            else -> 0.75f
+        if (leftOpen == null || rightOpen == null) {
+            return LiveFaceFrameStatus(
+                faceCount = 1,
+                isClearFrontalFace = true,
+                isFaceCenteredInOval = true,
+                eyesClosedNow = false,
+                eyesOpenNow = false,
+                hintMessage = "Keep your eyes clearly visible inside the oval"
+            )
         }
-        val eyesClosed = (leftOpen != null && rightOpen != null && leftOpen < 0.42f && rightOpen < 0.42f) ||
-            (avgEyeOpen < 0.36f)
-        val eyesOpen = (leftOpen != null && rightOpen != null && leftOpen > 0.58f && rightOpen > 0.58f) ||
-            (leftOpen == null && rightOpen == null && avgEyeOpen > 0.65f)
+        val avgEyeOpen = (leftOpen + rightOpen) / 2f
+        val eyesClosed = (leftOpen < 0.42f && rightOpen < 0.42f) || avgEyeOpen < 0.36f
+        val eyesOpen = leftOpen > 0.58f && rightOpen > 0.58f
 
         return LiveFaceFrameStatus(
             faceCount = 1,

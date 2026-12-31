@@ -51,6 +51,7 @@ import Sawari.com.model.CaptainDutyPassEntry
 import Sawari.com.model.CaptainLookupResult
 import Sawari.com.model.CaptainMainTab
 import Sawari.com.model.CreateComplaintResult
+import Sawari.com.model.DemoLoginSettings
 import Sawari.com.model.DirectLoginLookupResult
 import Sawari.com.model.DispatchRequest
 import Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS
@@ -896,6 +897,10 @@ class SawariViewModel(
     val featureConfig: StateFlow<SawariFeatureConfig> = extensionRepository.observeFeatureConfig()
         .catch { emit(SawariFeatureConfig()) }
         .stateIn(viewModelScope, SharingStarted.Eagerly, SawariFeatureConfig())
+
+    val demoLoginSettings: StateFlow<DemoLoginSettings> = extensionRepository.observeDemoLoginSettings()
+        .catch { emit(DemoLoginSettings()) }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, DemoLoginSettings())
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val userScheduledRides: StateFlow<List<ScheduledRideBooking>> = _activeUserPhone.flatMapLatest { phone ->
@@ -3096,6 +3101,7 @@ class SawariViewModel(
             )
             return
         }
+        val isUserPortal = !isCaptainScreen
         val currentDeviceId = resolveDeviceId()
         viewModelScope.launch {
             _isBusy.value = true
@@ -3107,6 +3113,23 @@ class SawariViewModel(
                 otpErrorMessage = null
             )
             try {
+                val liveDemoCfg = resolveDemoConfigForPhone(cleanPhone)
+                if (liveDemoCfg.matchesDemoPhone(cleanPhone, isUser = isUserPortal)) {
+                    _isBusy.value = false
+                    pendingPhone = cleanPhone
+                    pendingReferralCode = ""
+                    _phoneAuthState.value = PhoneAuthUiState(
+                        otpSent = true,
+                        verificationId = cleanPhone,
+                        phoneNumber = cleanPhone,
+                        autoFilledCode = null,
+                        isNewDeviceOtpRequired = true,
+                        resendSecondsRemaining = 0,
+                        otpErrorMessage = null
+                    )
+                    showMessage("Enter your 6-digit test OTP to continue.")
+                    return@launch
+                }
                 val res = repository.lookupAccountForDirectLogin(
                     phone = cleanPhone,
                     preferCaptain = isCaptainScreen
@@ -3373,20 +3396,48 @@ class SawariViewModel(
         )
     }
 
+    private suspend fun resolveDemoConfigForPhone(cleanPhone: String): DemoLoginSettings {
+        val cached = demoLoginSettings.value
+        val isCandidate = cleanPhone == cached.normalizedUserPhone ||
+            cleanPhone == cached.normalizedCaptainPhone ||
+            cleanPhone == Sawari.com.model.DEFAULT_DEMO_USER_PHONE ||
+            cleanPhone == Sawari.com.model.DEFAULT_DEMO_CAPTAIN_PHONE
+        return if (isCandidate) {
+            extensionRepository.fetchDemoLoginSettingsOnce(cached)
+        } else {
+            cached
+        }
+    }
+
     private fun sendRtdbAuthOtp(
         cleanPhone: String,
         isUser: Boolean,
         isResend: Boolean,
         isNewDeviceVerification: Boolean = false
     ) {
-        val remaining = _phoneAuthState.value.resendSecondsRemaining
-        if (isResend && remaining > 0) {
-            val formattedWait = AuthOtpQueueHelper.formatOtpResendCountdown(remaining)
-            showMessage("Please wait $formattedWait before requesting a new OTP.")
-            return
-        }
         val role = if (isUser) "USER" else "CAPTAIN"
         viewModelScope.launch {
+            val liveDemoCfg = resolveDemoConfigForPhone(cleanPhone)
+            if (liveDemoCfg.matchesDemoPhone(cleanPhone, isUser = isUser)) {
+                pendingPhone = cleanPhone
+                _phoneAuthState.value = PhoneAuthUiState(
+                    otpSent = true,
+                    verificationId = cleanPhone,
+                    phoneNumber = cleanPhone,
+                    autoFilledCode = null,
+                    isNewDeviceOtpRequired = isNewDeviceVerification,
+                    resendSecondsRemaining = 0,
+                    otpErrorMessage = null
+                )
+                showMessage("Enter your 6-digit test OTP to continue.")
+                return@launch
+            }
+            val remaining = _phoneAuthState.value.resendSecondsRemaining
+            if (isResend && remaining > 0) {
+                val formattedWait = AuthOtpQueueHelper.formatOtpResendCountdown(remaining)
+                showMessage("Please wait $formattedWait before requesting a new OTP.")
+                return@launch
+            }
             _isBusy.value = true
             _phoneAuthState.update { it.copy(otpErrorMessage = null) }
             val generatedOtp = AuthOtpQueueHelper.generateSixDigitOtp()
@@ -3468,21 +3519,95 @@ class SawariViewModel(
             _isBusy.value = true
             _phoneAuthState.update { it.copy(otpErrorMessage = null) }
             try {
-                val verifyRes = repository.verifyAndConsumeAuthOtp(
-                    normalizedPhone = targetPhone,
-                    enteredOtp = cleanOtp,
-                    expectedRole = expectedRole
-                )
-                if (verifyRes.isFailure) {
+                val liveDemoConfig = resolveDemoConfigForPhone(targetPhone)
+                val isDemoPhoneActive = liveDemoConfig.matchesDemoPhone(targetPhone, isUser = isUser)
+                if (isDemoPhoneActive && !liveDemoConfig.matchesDemoOtp(targetPhone, cleanOtp, isUser = isUser)) {
                     _isBusy.value = false
-                    val msg = verifyRes.exceptionOrNull()?.localizedMessage
-                        ?: "Invalid or expired 6-digit OTP. Please try again."
+                    val msg = "Invalid 6-digit OTP. Please try again."
                     _phoneAuthState.update { it.copy(otpErrorMessage = msg) }
                     showMessage(msg)
                     return@launch
                 }
+                if (!isDemoPhoneActive) {
+                    val verifyRes = repository.verifyAndConsumeAuthOtp(
+                        normalizedPhone = targetPhone,
+                        enteredOtp = cleanOtp,
+                        expectedRole = expectedRole
+                    )
+                    if (verifyRes.isFailure) {
+                        _isBusy.value = false
+                        val msg = verifyRes.exceptionOrNull()?.localizedMessage
+                            ?: "Invalid or expired 6-digit OTP. Please try again."
+                        _phoneAuthState.update { it.copy(otpErrorMessage = msg) }
+                        showMessage(msg)
+                        return@launch
+                    }
+                }
                 val resolvedName = pendingName.trim().ifBlank {
-                    if (isUser) "" else sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim()
+                    if (isUser) {
+                        if (isDemoPhoneActive) "Sawari Test User" else ""
+                    } else {
+                        sessionPrefs?.getString(PREF_PENDING_CAPTAIN_NAME, "").orEmpty().trim()
+                    }
+                }
+                if (isDemoPhoneActive && isUser && mode == AuthMode.LOGIN) {
+                    val existingRes = repository.loginUserByPhone(targetPhone)
+                    if (existingRes.isFailure) {
+                        val createRes = repository.upsertUserProfile(
+                            name = resolvedName.ifBlank { "Sawari Test User" },
+                            phone = targetPhone,
+                            referralCode = "",
+                            trustedDeviceId = resolveDeviceId(),
+                            trustedDeviceModel = DeviceTrustHelper.currentDeviceLabel()
+                        )
+                        _isBusy.value = false
+                        createRes.onSuccess { user ->
+                            val resolvedUid = user.userId.ifBlank { targetPhone }
+                            saveUserSessionUid(resolvedUid, isDirectLoginSession = true)
+                            _verifiedUser.value = user.copy(
+                                id = resolvedUid,
+                                userId = resolvedUid,
+                                trustedDeviceId = resolveDeviceId()
+                            )
+                            _activeUserPhone.value = resolvedUid
+                            clearPhoneAuthState()
+                            _currentRole.value = AppRole.USER_HOME
+                        }.onFailure { err ->
+                            showMessage(err.localizedMessage ?: "Unable to verify demo user profile")
+                        }
+                        return@launch
+                    }
+                }
+                if (isDemoPhoneActive && !isUser && mode == AuthMode.LOGIN) {
+                    val lookupRes = repository.lookupCaptainByPhone(targetPhone)
+                    val alreadyApproved = lookupRes.getOrNull() is CaptainLookupResult.Approved
+                    if (!alreadyApproved) {
+                        val createRes = repository.ensureDemoCaptainProfile(
+                            phone = targetPhone,
+                            trustedDeviceId = resolveDeviceId(),
+                            trustedDeviceModel = DeviceTrustHelper.currentDeviceLabel(),
+                            fallbackName = resolvedName.ifBlank { "Sawari Test Captain" }
+                        )
+                        _isBusy.value = false
+                        createRes.onSuccess { captain ->
+                            val resolvedUid = captain.userId.ifBlank { targetPhone }
+                            enforcedInitialOfflineCaptainUid = resolvedUid
+                            saveCaptainSessionUid(resolvedUid, isDirectLoginSession = true)
+                            _verifiedCaptain.value = captain.copy(
+                                id = resolvedUid,
+                                userId = resolvedUid,
+                                trustedDeviceId = resolveDeviceId(),
+                                onlineActive = false
+                            )
+                            _captainApplicantDraft.value = null
+                            _activeCaptainPhone.value = resolvedUid
+                            clearPhoneAuthState()
+                            _currentRole.value = AppRole.CAPTAIN_DASHBOARD
+                        }.onFailure { err ->
+                            showMessage(err.localizedMessage ?: "Unable to verify demo captain profile")
+                        }
+                        return@launch
+                    }
                 }
                 finalizePhoneSignIn(
                     effectivePhone = targetPhone,
@@ -4104,7 +4229,8 @@ class SawariViewModel(
             val res = repository.submitCaptainPassengerRating(rideId, rating, skipped)
             // Keep Captain cleanly in On Duty / Searching mode after completing a ride (if pass/campaign active)
             val campaignActive = globalFreePassCampaign.value.isCurrentlyActive()
-            if (!captain.onlineActive && captain.canGoOnline(globalFreePassActive = campaignActive)) {
+            val maxNegLimit = operationsSettings.value.effectiveMaxNegativeLimitInr
+            if (!captain.onlineActive && captain.canGoOnline(globalFreePassActive = campaignActive, maxNegativeLimitInr = maxNegLimit)) {
                 val lat = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lat
                 else BijnorGeoFence.DISTRICT_CENTER.latitude
                 val lng = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lng
@@ -4114,15 +4240,16 @@ class SawariViewModel(
                     goOnline = true,
                     lat = lat,
                     lng = lng,
-                    globalFreePassActive = campaignActive
+                    globalFreePassActive = campaignActive,
+                    maxNegativeLimitInr = maxNegLimit
                 )
             }
             _isBusy.value = false
             res.onSuccess {
-                val stayOfflineDueToWallet = captain.hasNegativeWalletBalance && !captain.onlineActive
+                val stayOfflineDueToWallet = captain.isBelowNegativeWalletLimit(maxNegLimit) && !captain.onlineActive
                 showMessage(
                     when {
-                        stayOfflineDueToWallet -> "Rating saved. Top up your negative wallet balance to go On-Duty again."
+                        stayOfflineDueToWallet -> "Rating saved. Wallet (${captain.formattedPromoWalletBalance}) is below limit (${formatSignedInr(maxNegLimit)}). Top up to go On-Duty again."
                         skipped -> "Ready & On Duty — Searching for next ride!"
                         else -> "Passenger rated ($rating★). Ready & On Duty for next ride!"
                     }
@@ -4366,12 +4493,14 @@ class SawariViewModel(
                 val lng = if (BijnorGeoFence.isInsideBijnorBounds(captain.lat, captain.lng)) captain.lng
                 else BijnorGeoFence.DISTRICT_CENTER.longitude
                 val campaignActive = globalFreePassCampaign.value.isCurrentlyActive()
+                val maxNegLimit = operationsSettings.value.effectiveMaxNegativeLimitInr
                 val res = repository.setCaptainOnlineState(
                     captain = captain,
                     goOnline = true,
                     lat = lat,
                     lng = lng,
-                    globalFreePassActive = campaignActive
+                    globalFreePassActive = campaignActive,
+                    maxNegativeLimitInr = maxNegLimit
                 )
                 _isBusy.value = false
                 res.onSuccess {
@@ -4390,13 +4519,14 @@ class SawariViewModel(
 
     fun toggleCaptainOnline(captain: SawariCaptain, goOnline: Boolean) {
         val activeLock = captainActiveOrderLock.value
+        val maxNegLimit = operationsSettings.value.effectiveMaxNegativeLimitInr
         if (!goOnline) {
             stopIncomingRideAlert()
         } else if (activeLock != null) {
             showMessage("Complete your active ${activeLock.kind.label} first before searching for new rides.")
             return
-        } else if (captain.promoWalletBalance < 0L) {
-            showMessage("Please clear your negative wallet balance (top-up to ₹0 or positive) before going On-Duty.")
+        } else if (captain.isBelowNegativeWalletLimit(maxNegLimit)) {
+            showMessage("Wallet balance (${captain.formattedPromoWalletBalance}) is below the allowed limit (${formatSignedInr(maxNegLimit)}). Please top up before going On-Duty.")
             return
         } else if (!_captainBatteryState.value.canReceiveNewOrders) {
             val pct = _captainBatteryState.value.levelPercent
@@ -4429,7 +4559,8 @@ class SawariViewModel(
                 goOnline = goOnline,
                 lat = lat,
                 lng = lng,
-                globalFreePassActive = campaignActive
+                globalFreePassActive = campaignActive,
+                maxNegativeLimitInr = maxNegLimit
             )
             _isBusy.value = false
             res.onSuccess {
@@ -4449,7 +4580,13 @@ class SawariViewModel(
         viewModelScope.launch {
             _isBusy.value = true
             val campaignActive = globalFreePassCampaign.value.isCurrentlyActive()
-            val res = repository.acceptDispatchRequest(request, captain, globalFreePassActive = campaignActive)
+            val maxNegLimit = operationsSettings.value.effectiveMaxNegativeLimitInr
+            val res = repository.acceptDispatchRequest(
+                request = request,
+                captain = captain,
+                globalFreePassActive = campaignActive,
+                maxNegativeLimitInr = maxNegLimit
+            )
             _isBusy.value = false
             res.onSuccess {
                 showMessage("Ride accepted! Head to Pickup and verify 4-digit OTP.")

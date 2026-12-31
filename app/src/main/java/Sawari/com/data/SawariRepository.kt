@@ -423,6 +423,7 @@ class SawariRepository(
                 .ifBlank { str("reKycMessage") },
             reKycRequestedAt = lng("reKycRequestedAt", 0L),
             reKycSubmittedAt = lng("reKycSubmittedAt", 0L),
+            isDemoAccount = bool("isDemoAccount", false),
             createdAt = lng("createdAt", 0L),
             updatedAt = lng("updatedAt", 0L)
         )
@@ -1783,6 +1784,102 @@ class SawariRepository(
         }
     }
 
+    suspend fun ensureDemoCaptainProfile(
+        phone: String,
+        trustedDeviceId: String,
+        trustedDeviceModel: String,
+        fallbackName: String = "Sawari Test Captain"
+    ): Result<SawariCaptain> {
+        return try {
+            val cleanPhone = AuthOtpQueueHelper.normalizeIndianPhone(phone)
+            require(cleanPhone.length == 10) { "Valid 10-digit mobile number required" }
+
+            val existingSnap = fetchSnapshotOnce(rtdb.getReference("captains").child(cleanPhone))
+            if (existingSnap.exists()) {
+                val existing = existingSnap.toSawariCaptain()
+                if (existing != null) {
+                    return Result.success(existing)
+                }
+            }
+
+            val kycSnap = runCatching {
+                fetchSnapshotOnce(rtdb.getReference("kyc_requests").child(cleanPhone))
+            }.getOrNull()
+            val resolvedName = kycSnap?.str("name")
+                ?.ifBlank { kycSnap.str("fullName") }
+                ?.ifBlank { fallbackName }
+                ?: fallbackName
+            val resolvedVehicleType = kycSnap?.str("vehicleType")
+                ?.takeIf { it.isNotBlank() }
+                ?: VehicleType.BIKE.name
+            val resolvedVehicleSubType = kycSnap?.str("vehicleSubType")
+                ?.takeIf { it.isNotBlank() }
+                ?: VEHICLE_SUBTYPE_STANDARD
+            val resolvedVehicleNumber = kycSnap?.str("vehicleNumber")
+                ?.takeIf { it.isNotBlank() }
+                ?: "UP20DEMO91"
+
+            val now = System.currentTimeMillis()
+            val thirtyDaysMs = 30L * 24L * 60L * 60L * 1_000L
+            val captainPayload = mapOf<String, Any?>(
+                "id" to cleanPhone,
+                "userId" to cleanPhone,
+                "name" to resolvedName,
+                "phone" to cleanPhone,
+                "vehicleType" to resolvedVehicleType,
+                "vehicleSubType" to resolvedVehicleSubType,
+                "vehicleNumber" to resolvedVehicleNumber,
+                "kycStatus" to KycStatus.APPROVED.wireValue,
+                "status" to "active",
+                "isSuspended" to false,
+                "isDemoAccount" to true,
+                "onlineActive" to false,
+                "dutyPassExpiresAt" to (now + thirtyDaysMs),
+                "promoWalletBalance" to 0.0,
+                "bonusWalletBalance" to 0.0,
+                "lat" to BijnorGeoFence.DISTRICT_CENTER.latitude,
+                "lng" to BijnorGeoFence.DISTRICT_CENTER.longitude,
+                "trustedDeviceId" to trustedDeviceId,
+                "trustedDeviceModel" to trustedDeviceModel,
+                "createdAt" to ServerValue.TIMESTAMP,
+                "updatedAt" to ServerValue.TIMESTAMP
+            )
+            withTimeout(12_000L) {
+                rtdb.getReference("captains").child(cleanPhone).setValue(captainPayload).await()
+            }
+            Result.success(
+                SawariCaptain(
+                    id = cleanPhone,
+                    userId = cleanPhone,
+                    name = resolvedName,
+                    phone = cleanPhone,
+                    vehicleType = resolvedVehicleType,
+                    vehicleSubType = resolvedVehicleSubType,
+                    vehicleNumber = resolvedVehicleNumber,
+                    kycStatus = KycStatus.APPROVED.wireValue,
+                    status = "active",
+                    isSuspended = false,
+                    onlineActive = false,
+                    dutyPassExpiresAt = now + thirtyDaysMs,
+                    promoWalletBalance = 0L,
+                    promoWalletBalanceExact = 0.0,
+                    bonusWalletBalance = 0L,
+                    bonusWalletBalanceExact = 0.0,
+                    lat = BijnorGeoFence.DISTRICT_CENTER.latitude,
+                    lng = BijnorGeoFence.DISTRICT_CENTER.longitude,
+                    trustedDeviceId = trustedDeviceId,
+                    isDemoAccount = true,
+                    createdAt = now,
+                    updatedAt = now
+                )
+            )
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     suspend fun enqueueAuthOtpRequest(
         normalizedPhone: String,
         role: String,
@@ -2422,15 +2519,17 @@ class SawariRepository(
         goOnline: Boolean,
         lat: Double,
         lng: Double,
-        globalFreePassActive: Boolean = false
+        globalFreePassActive: Boolean = false,
+        maxNegativeLimitInr: Long = DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
     ): Result<Unit> {
         return try {
             if (goOnline) {
                 require(!captain.isEffectivelySuspended) {
                     "Your account is temporarily suspended. Contact Admin Support."
                 }
-                require(captain.promoWalletBalance >= 0L) {
-                    "Please clear your negative wallet balance (top-up to ₹0 or positive) before going On-Duty."
+                val normalizedLimit = if (maxNegativeLimitInr > 0L) -maxNegativeLimitInr else maxNegativeLimitInr
+                require(!captain.isBelowNegativeWalletLimit(normalizedLimit)) {
+                    "Wallet balance (${captain.formattedPromoWalletBalance}) is below the allowed limit (${formatSignedInr(normalizedLimit)}). Please top up before going On-Duty."
                 }
                 require(!captain.dutyPassPaused) {
                     "Your Duty Pass has been paused by Admin. Please contact Support."
@@ -2960,14 +3059,16 @@ class SawariRepository(
     suspend fun acceptDispatchRequest(
         request: DispatchRequest,
         captain: SawariCaptain,
-        globalFreePassActive: Boolean = false
+        globalFreePassActive: Boolean = false,
+        maxNegativeLimitInr: Long = DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
     ): Result<String> {
         return try {
             require(!captain.isEffectivelySuspended) {
                 "Your account is temporarily suspended. You cannot accept new rides."
             }
-            require(captain.promoWalletBalance >= 0L) {
-                "Please clear your negative wallet balance (top-up to ₹0 or positive) before accepting rides."
+            val normalizedLimit = if (maxNegativeLimitInr > 0L) -maxNegativeLimitInr else maxNegativeLimitInr
+            require(!captain.isBelowNegativeWalletLimit(normalizedLimit)) {
+                "Wallet balance (${captain.formattedPromoWalletBalance}) is below the allowed limit (${formatSignedInr(normalizedLimit)}). Please top up before accepting rides."
             }
             require(captain.kycStatus == KycStatus.APPROVED.wireValue) {
                 "Verified KYC required to accept rides."
@@ -3864,7 +3965,7 @@ class SawariRepository(
                         updates["pushNotifications/captains/$captainUid/auto_offduty_$rideId"] = buildPushEventMap(
                             type = "auto_off_duty",
                             title = "Auto Off-Duty: Wallet Limit Reached",
-                            body = "Wallet balance (${formatSignedInr(projectedCaptainWalletBalance)}) dropped below ${formatSignedInr(maxNegativeLimitInr)}. Top up to ₹0 or positive to go On-Duty again.",
+                            body = "Wallet balance (${formatSignedInr(projectedCaptainWalletBalance)}) dropped below ${formatSignedInr(maxNegativeLimitInr)}. Top up above ${formatSignedInr(maxNegativeLimitInr)} to go On-Duty again.",
                             channelId = Sawari.com.model.NOTIFICATION_CHANNEL_GENERAL,
                             rideId = rideId
                         )

@@ -2254,21 +2254,25 @@ fun CaptainDashboardScreen(
                     "कम बैटरी (${batteryState.levelPercent}%)। ऑन-ड्यूटी जाने के लिए कृपया ${Sawari.com.model.MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS}%+ चार्ज करें या चार्जर लगाएँ।"
                 )
             )
-        } else if (captain.hasNegativeWalletBalance) {
+        } else if (captain.isBelowNegativeWalletLimit(operationsSettings.effectiveMaxNegativeLimitInr)) {
             showNegativeWalletDialog = true
         } else if (isPassPausedByAdmin) {
             showDutyPassPausedDialog = true
         } else if (canGoOnline) {
-            val effectiveKycSelfie = captain.selfieBase64.ifBlank { kycRequest?.selfieBase64.orEmpty() }
-            if (effectiveKycSelfie.isBlank()) {
-                onShowMessage(
-                    capStrings.tr(
-                        "Registered KYC selfie not found. Please upload your live selfie in KYC Center before going On-Duty.",
-                        "पंजीकृत KYC सेल्फी नहीं मिली। ऑन-ड्यूटी जाने से पहले कृपया KYC केंद्र में लाइव सेल्फी अपलोड करें।"
-                    )
-                )
+            if (!featureConfig.onDutySelfieEnabled || captain.isDemoAccount) {
+                onToggleOnline(true)
             } else {
-                showOnDutySelfieDialog = true
+                val effectiveKycSelfie = captain.selfieBase64.ifBlank { kycRequest?.selfieBase64.orEmpty() }
+                if (effectiveKycSelfie.isBlank()) {
+                    onShowMessage(
+                        capStrings.tr(
+                            "Registered KYC selfie not found. Please upload your live selfie in KYC Center before going On-Duty.",
+                            "पंजीकृत KYC सेल्फी नहीं मिली। ऑन-ड्यूटी जाने से पहले कृपया KYC केंद्र में लाइव सेल्फी अपलोड करें।"
+                        )
+                    )
+                } else {
+                    showOnDutySelfieDialog = true
+                }
             }
         } else {
             showDutyPassRequiredDialog = true
@@ -4517,6 +4521,7 @@ fun CaptainDashboardScreen(
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val limitLabel = Sawari.com.model.formatSignedInr(operationsSettings.effectiveMaxNegativeLimitInr)
                     Text(
                         text = "${capStrings.captainWallet}: ${captain.formattedPromoWalletBalance}",
                         style = MaterialTheme.typography.titleMedium,
@@ -4524,7 +4529,10 @@ fun CaptainDashboardScreen(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = capStrings.negativeWalletBody,
+                        text = capStrings.tr(
+                            "Your wallet balance has dropped below the allowed limit ($limitLabel). Please top up above $limitLabel to go On-Duty.",
+                            "आपका वॉलेट बैलेंस तय सीमा ($limitLabel) से नीचे चला गया है। ऑन-ड्यूटी जाने के लिए कृपया $limitLabel से ऊपर टॉप-अप करें।"
+                        ),
                         style = MaterialTheme.typography.bodyMedium,
                         color = TextPrimary
                     )

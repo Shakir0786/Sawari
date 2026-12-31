@@ -1070,6 +1070,8 @@ class SawariGrowthRepository(
             targetRides = lng("targetRides", 15L).coerceAtLeast(1L),
             durationHours = lng("durationHours", 72L).coerceAtLeast(1L),
             rewardHours = lng("rewardHours", 24L).coerceAtLeast(1L),
+            rewardCashInr = listOf("rewardCashInr", "rewardCash", "cashReward", "rewardAmount", "bonusCash", "rewardInr")
+                .firstNotNullOfOrNull { key -> lng(key, 0L).takeIf { it > 0L } } ?: 0L,
             isActive = bool("isActive", false),
             createdAt = lng("createdAt", 0L),
             updatedAt = lng("updatedAt", 0L)
@@ -1115,6 +1117,8 @@ class SawariGrowthRepository(
                     targetRides = child.lng("targetRides", 15L).coerceAtLeast(1L),
                     durationHours = child.lng("durationHours", 72L).coerceAtLeast(1L),
                     rewardHours = child.lng("rewardHours", 24L).coerceAtLeast(1L),
+                    rewardCashInr = listOf("rewardCashInr", "rewardCash", "cashReward", "rewardAmount", "bonusCash", "rewardInr")
+                        .firstNotNullOfOrNull { key -> child.lng(key, 0L).takeIf { it > 0L } } ?: 0L,
                     joinedAt = child.lng("joinedAt", 0L),
                     expiresAt = child.lng("expiresAt", 0L),
                     completedRides = child.lng("completedRides", 0L).coerceAtLeast(0L),
@@ -1154,6 +1158,9 @@ class SawariGrowthRepository(
                     targetRides = existingSnap.lng("targetRides", challenge.targetRides).coerceAtLeast(1L),
                     durationHours = existingSnap.lng("durationHours", challenge.durationHours).coerceAtLeast(1L),
                     rewardHours = existingSnap.lng("rewardHours", challenge.rewardHours).coerceAtLeast(1L),
+                    rewardCashInr = listOf("rewardCashInr", "rewardCash", "cashReward", "rewardAmount", "bonusCash", "rewardInr")
+                        .firstNotNullOfOrNull { key -> existingSnap.lng(key, 0L).takeIf { it > 0L } }
+                        ?: challenge.rewardCashInr.coerceAtLeast(0L),
                     joinedAt = existingSnap.lng("joinedAt", 0L),
                     expiresAt = existingSnap.lng("expiresAt", 0L),
                     completedRides = existingSnap.lng("completedRides", 0L),
@@ -1172,6 +1179,7 @@ class SawariGrowthRepository(
                 targetRides = challenge.targetRides.coerceAtLeast(1L),
                 durationHours = challenge.durationHours.coerceAtLeast(1L),
                 rewardHours = challenge.rewardHours.coerceAtLeast(1L),
+                rewardCashInr = challenge.rewardCashInr.coerceAtLeast(0L),
                 joinedAt = now,
                 expiresAt = expiresAt,
                 completedRides = 0L,
@@ -1186,6 +1194,7 @@ class SawariGrowthRepository(
                     "targetRides" to progress.targetRides,
                     "durationHours" to progress.durationHours,
                     "rewardHours" to progress.rewardHours,
+                    "rewardCashInr" to progress.rewardCashInr,
                     "joinedAt" to progress.joinedAt,
                     "expiresAt" to progress.expiresAt,
                     "completedRides" to 0L,

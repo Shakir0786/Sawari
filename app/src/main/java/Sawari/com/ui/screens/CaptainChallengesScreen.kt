@@ -54,6 +54,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import Sawari.com.model.CaptainChallengeProgress
 import Sawari.com.model.RideChallenge
+import Sawari.com.model.formatChallengeDurationPrimary
+import Sawari.com.model.formatChallengeRewardPrimary
+import Sawari.com.model.formatChallengeRewardSub
 import Sawari.com.ui.components.Sawari3DGlassCard
 import Sawari.com.ui.i18n.tr
 import Sawari.com.ui.theme.CharcoalSurface
@@ -101,11 +104,20 @@ fun CaptainChallengesScreen(
         }
     }
 
-    val activeChallenges = remember(allChallenges) {
-        allChallenges.filter { it.isActive }
+    val expiredChallengeIds = remember(joinedChallenges, nowMillis) {
+        joinedChallenges
+            .filter { it.isExpired(nowMillis) }
+            .map { it.challengeId }
+            .toSet()
     }
-    val joinedMap = remember(joinedChallenges) {
-        joinedChallenges.associateBy { it.challengeId }
+    val activeChallenges = remember(allChallenges, expiredChallengeIds) {
+        allChallenges.filter { it.isActive && it.id !in expiredChallengeIds }
+    }
+    val visibleJoinedChallenges = remember(joinedChallenges, nowMillis) {
+        joinedChallenges.filter { !it.isExpired(nowMillis) }
+    }
+    val joinedMap = remember(visibleJoinedChallenges) {
+        visibleJoinedChallenges.associateBy { it.challengeId }
     }
 
     Column(
@@ -161,7 +173,7 @@ fun CaptainChallengesScreen(
                             fontWeight = FontWeight.ExtraBold
                         )
                         Text(
-                            text = "${activeChallenges.size} ${strings.liveBadge} • ${joinedChallenges.size} ${strings.joinedBadge}",
+                            text = "${activeChallenges.size} ${strings.liveBadge} • ${visibleJoinedChallenges.size} ${strings.joinedBadge}",
                             style = MaterialTheme.typography.labelMedium,
                             color = TextSecondary
                         )
@@ -185,7 +197,7 @@ fun CaptainChallengesScreen(
                             .testTag("captain_challenges_tab_all")
                     )
                     ChallengeTabChip(
-                        label = "${strings.myChallengesTab} (${joinedChallenges.size})",
+                        label = "${strings.myChallengesTab} (${visibleJoinedChallenges.size})",
                         selected = selectedTab == CaptainChallengesTab.MY,
                         onClick = { selectedTab = CaptainChallengesTab.MY },
                         modifier = Modifier
@@ -281,7 +293,7 @@ fun CaptainChallengesScreen(
                 }
             }
         } else {
-            if (joinedChallenges.isEmpty()) {
+            if (visibleJoinedChallenges.isEmpty()) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -336,7 +348,7 @@ fun CaptainChallengesScreen(
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    items(joinedChallenges, key = { it.challengeId }) { progress ->
+                    items(visibleJoinedChallenges, key = { it.challengeId }) { progress ->
                         MyChallengeProgressCard(
                             progress = progress,
                             nowMillis = nowMillis
@@ -476,22 +488,38 @@ private fun AllChallengeCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
                     ChallengeMetricColumn(
                         label = strings.targetLabel,
                         value = "${challenge.targetRides} ${strings.ridesGaugeLabel}",
-                        valueColor = TextPrimary
+                        subValue = strings.tr("Complete", "पूरा करें"),
+                        valueColor = TextPrimary,
+                        modifier = Modifier.weight(0.9f)
                     )
                     ChallengeMetricColumn(
                         label = strings.timeLimitLabel,
-                        value = "${challenge.durationHours}h",
-                        valueColor = TextPrimary
+                        value = strings.tr(
+                            formatChallengeDurationPrimary(challenge.durationHours, isHindi = false),
+                            formatChallengeDurationPrimary(challenge.durationHours, isHindi = true)
+                        ),
+                        subValue = strings.tr("${challenge.durationHours} hrs", "${challenge.durationHours} घंटे"),
+                        valueColor = TextPrimary,
+                        modifier = Modifier.weight(0.9f)
                     )
                     ChallengeMetricColumn(
                         label = strings.rewardLabel,
-                        value = "+${challenge.rewardHours}h",
-                        valueColor = SawariEmeraldBright
+                        value = strings.tr(
+                            formatChallengeRewardPrimary(challenge.rewardHours, challenge.rewardCashInr, isHindi = false),
+                            formatChallengeRewardPrimary(challenge.rewardHours, challenge.rewardCashInr, isHindi = true)
+                        ),
+                        subValue = strings.tr(
+                            formatChallengeRewardSub(challenge.rewardHours, isHindi = false),
+                            formatChallengeRewardSub(challenge.rewardHours, isHindi = true)
+                        ),
+                        valueColor = SawariEmeraldBright,
+                        modifier = Modifier.weight(1.35f)
                     )
                 }
             }
@@ -666,12 +694,11 @@ private fun MyChallengeProgressCard(
                 border = BorderStroke(1.dp, GlassBorder),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -686,8 +713,8 @@ private fun MyChallengeProgressCard(
                         Text(
                             text = when {
                                 isCompleted -> strings.tr(
-                                    "+${progress.rewardHours}h Free Duty Pass Credited!",
-                                    "+${progress.rewardHours} घंटे का मुफ़्त ड्यूटी पास क्रेडिट हो गया!"
+                                    "${formatChallengeRewardPrimary(progress.rewardHours, progress.rewardCashInr, isHindi = false)} Credited!",
+                                    "${formatChallengeRewardPrimary(progress.rewardHours, progress.rewardCashInr, isHindi = true)} क्रेडिट हो गया!"
                                 )
                                 isExpired -> strings.tr("Deadline Ended", "समय-सीमा समाप्त")
                                 else -> strings.tr(
@@ -703,7 +730,7 @@ private fun MyChallengeProgressCard(
                     if (!isCompleted && !isExpired) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
                         ) {
                             Icon(
                                 imageVector = Icons.Rounded.Schedule,
@@ -712,7 +739,10 @@ private fun MyChallengeProgressCard(
                                 modifier = Modifier.size(16.dp)
                             )
                             Text(
-                                text = strings.tr("Win +${progress.rewardHours}h", "+${progress.rewardHours} घंटे जीतें"),
+                                text = strings.tr(
+                                    "Win ${formatChallengeRewardPrimary(progress.rewardHours, progress.rewardCashInr, isHindi = false)}",
+                                    "${formatChallengeRewardPrimary(progress.rewardHours, progress.rewardCashInr, isHindi = true)} जीतें"
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = SawariEmeraldBright,
                                 fontWeight = FontWeight.ExtraBold
@@ -729,9 +759,14 @@ private fun MyChallengeProgressCard(
 private fun ChallengeMetricColumn(
     label: String,
     value: String,
-    valueColor: Color
+    valueColor: Color,
+    subValue: String = "",
+    modifier: Modifier = Modifier
 ) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+    Column(
+        modifier = modifier,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
@@ -742,8 +777,16 @@ private fun ChallengeMetricColumn(
             text = value,
             style = MaterialTheme.typography.titleSmall,
             color = valueColor,
-            fontWeight = FontWeight.ExtraBold
+            fontWeight = FontWeight.ExtraBold,
+            maxLines = 2
         )
+        if (subValue.isNotBlank()) {
+            Text(
+                text = subValue,
+                style = MaterialTheme.typography.labelSmall,
+                color = TextSecondary
+            )
+        }
     }
 }
 

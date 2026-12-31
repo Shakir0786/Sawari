@@ -3,10 +3,14 @@ package Sawari.com.data
 import Sawari.com.model.BookingCategory
 import Sawari.com.model.DEFAULT_CAPTAIN_DAILY_GOAL_INR
 import Sawari.com.model.DEFAULT_CAPTAIN_MAX_NEGATIVE_WALLET_INR
+import Sawari.com.model.DEFAULT_DEMO_CAPTAIN_PHONE
+import Sawari.com.model.DEFAULT_DEMO_OTP
+import Sawari.com.model.DEFAULT_DEMO_USER_PHONE
 import Sawari.com.model.DEFAULT_PARCEL_BASE_FARE_INR
 import Sawari.com.model.DEFAULT_PARCEL_MAX_WEIGHT_KG
 import Sawari.com.model.DEFAULT_PARCEL_PER_KM_INR
 import Sawari.com.model.DEFAULT_PLATFORM_FEE_INR
+import Sawari.com.model.DemoLoginSettings
 import Sawari.com.model.DemandHotspotConfig
 import Sawari.com.model.KycStatus
 import Sawari.com.model.NOTIFICATION_CHANNEL_GENERAL
@@ -64,6 +68,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -324,6 +329,20 @@ class SawariExtensionRepository(
                 rootFlag = rootRentalsFlag
             )
 
+            val onDutySelfieEnabled = buildList<Boolean?> {
+                val keys = arrayOf(
+                    "onDutySelfieEnabled",
+                    "on_duty_selfie_enabled",
+                    "captainOnDutySelfieEnabled",
+                    "captain_on_duty_selfie_enabled"
+                )
+                orderedSnaps.forEach { add(it.optionalBoolChild(*keys)) }
+                add(appConfigRootSnap.optionalBoolChild(*keys))
+                add(appSettingsSnap.optionalBoolChild(*keys))
+                add(serviceSettingsSnap.optionalBoolChild(*keys))
+                add(servicesSnap.optionalBoolChild(*keys))
+            }.firstOrNull { it != null } ?: true
+
             SawariFeatureConfig(
                 liveTripShareEnabled = firstBool("liveTripShareEnabled", true),
                 scheduledRidesEnabled = scheduleRideEnabled,
@@ -331,6 +350,7 @@ class SawariExtensionRepository(
                 rentalsOutstationEnabled = rentalsEnabled,
                 captainDemandAlertsEnabled = firstBool("captainDemandAlertsEnabled", true),
                 rideReceiptsEnabled = firstBool("rideReceiptsEnabled", true),
+                onDutySelfieEnabled = onDutySelfieEnabled,
                 parcelBaseFareInr = parcelSettings.bike.baseFareInr,
                 parcelPerKmInr = parcelSettings.bike.perKmInr,
                 parcelMaxWeightKg = (primarySnap?.lng("parcelMaxWeightKg", parcelSettings.bike.maxWeightKg.toLong())
@@ -342,6 +362,54 @@ class SawariExtensionRepository(
                 demandHotspots = parsedHotspots.ifEmpty { defaultBijnorDemandHotspots() }
             )
         }
+    }
+
+    private fun parseDemoLoginSettings(snap: DataSnapshot): DemoLoginSettings {
+        if (!snap.exists()) return DemoLoginSettings()
+
+        fun firstStr(keys: Array<String>, default: String): String {
+            for (key in keys) {
+                val v = snap.child(key).value?.toString()?.trim().orEmpty()
+                if (v.isNotBlank()) return v
+            }
+            return default
+        }
+
+        return DemoLoginSettings(
+            userEnabled = snap.optionalBoolChild("userEnabled", "demo_user_login_enabled") ?: true,
+            userPhone = firstStr(arrayOf("userPhone", "demo_user_phone"), DEFAULT_DEMO_USER_PHONE),
+            userOtp = firstStr(arrayOf("userOtp", "demo_user_otp"), DEFAULT_DEMO_OTP),
+            captainEnabled = snap.optionalBoolChild("captainEnabled", "demo_captain_login_enabled") ?: true,
+            captainPhone = firstStr(arrayOf("captainPhone", "demo_captain_phone"), DEFAULT_DEMO_CAPTAIN_PHONE),
+            captainOtp = firstStr(arrayOf("captainOtp", "demo_captain_otp"), DEFAULT_DEMO_OTP)
+        )
+    }
+
+    /**
+     * Observes Admin-managed Google Play review / demo login toggles in real time (read-only).
+     * Defaults to enabled (`true`) until Admin explicitly sets a toggle to `false` after review,
+     * while all other phone numbers always use the custom SIM SMS OTP gateway.
+     */
+    fun observeDemoLoginSettings(): Flow<DemoLoginSettings> =
+        observeNode(rtdb.getReference("appConfig").child("demoLoginSettings")) { snap ->
+            parseDemoLoginSettings(snap)
+        }
+
+    /**
+     * Reads the latest `/appConfig/demoLoginSettings` value once from Firebase RTDB so Admin
+     * toggling a demo account ON/OFF takes effect immediately without startup race conditions.
+     */
+    suspend fun fetchDemoLoginSettingsOnce(
+        fallback: DemoLoginSettings = DemoLoginSettings()
+    ): DemoLoginSettings = try {
+        withTimeout(5_000L) {
+            val snap = rtdb.getReference("appConfig").child("demoLoginSettings").get().await()
+            parseDemoLoginSettings(snap)
+        }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        fallback
     }
 
     /**
@@ -2178,7 +2246,10 @@ class SawariExtensionRepository(
         return try {
             require(captain.kycStatus == KycStatus.APPROVED.wireValue) { "Approved KYC required to accept orders." }
             require(!captain.isEffectivelySuspended) { "Account suspended." }
-            require(!captain.hasNegativeWalletBalance) { "Clear negative Captain Wallet balance first." }
+            val liveMaxNegLimit = fetchLiveOperationsSettings().effectiveMaxNegativeLimitInr
+            require(!captain.isBelowNegativeWalletLimit(liveMaxNegLimit)) {
+                "Wallet balance (${captain.formattedPromoWalletBalance}) is below the allowed limit (${formatSignedInr(liveMaxNegLimit)}). Please top up first."
+            }
 
             // Anti-Fraud: Block Captain from accepting their own service order (same phone OR same physical device)
             val preSnap = fetchSingleValue(rtdb.getReference(node).child(id))
