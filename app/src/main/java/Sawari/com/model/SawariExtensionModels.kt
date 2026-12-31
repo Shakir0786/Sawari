@@ -1716,6 +1716,122 @@ fun calculateDynamicOutstationQuote(
     )
 }
 
+data class OutstationAutoDetectMatch(
+    val cityLabel: String,
+    val matchedRoute: OutstationRouteConfig?
+)
+
+private val bijnorCityRoadLandmarkPhrases: List<String> = listOf(
+    "chandpur chungi",
+    "najibabad road",
+    "nagina road",
+    "meerut road",
+    "dhampur road",
+    "kiratpur road",
+    "haldaur road",
+    "haridwar road",
+    "dehradun road",
+    "delhi road",
+    "bairaj road",
+    "muzaffarnagar road",
+    "moradabad road",
+    "noorpur road",
+    "nehtaur road",
+    "chandpur road",
+    "seohara road",
+    "kotdwar road"
+)
+
+private val bijnorDistrictLocalTowns: Set<String> = setOf(
+    "bijnor",
+    "kiratpur",
+    "nehtaur",
+    "nagina",
+    "chandpur",
+    "najibabad",
+    "noorpur",
+    "dhampur",
+    "afzalgarh",
+    "mandawar",
+    "seohara",
+    "haldaur",
+    "bairaj",
+    "sherkot",
+    "barhapur",
+    "nangal",
+    "jalalabad",
+    "sahaspur",
+    "jhalu",
+    "tajpur",
+    "raja ka tajpur",
+    "kotwali",
+    "kotwali dehat"
+)
+
+private fun containsWholeWord(text: String, keyword: String): Boolean {
+    if (keyword.isBlank()) return false
+    val pattern = Regex("(^|[^a-z0-9])${Regex.escape(keyword)}([^a-z0-9]|$)")
+    return pattern.containsMatchIn(text)
+}
+
+/**
+ * Detects whether a user's Rental drop location clearly lies outside the Bijnor District boundary.
+ * All towns and road landmarks inside Bijnor District (e.g., Bijnor, Najibabad, Dhampur, Nagina,
+ * Chandpur, Kiratpur, Seohara, Noorpur, Nehtaur, Haldaur, Mandawar, Afzalgarh, and local roads)
+ * remain strictly in Rental/Local mode.
+ */
+fun detectOutstationDestination(
+    rawDropAddress: String,
+    availableRoutes: List<OutstationRouteConfig>
+): OutstationAutoDetectMatch? {
+    val trimmed = rawDropAddress.trim()
+    if (trimmed.length < 4) return null
+
+    var sanitizedLower = trimmed.lowercase()
+    bijnorCityRoadLandmarkPhrases.forEach { phrase ->
+        sanitizedLower = sanitizedLower.replace(phrase, " ")
+    }
+    sanitizedLower = sanitizedLower.trim()
+    if (sanitizedLower.length < 4) return null
+
+    // 1. Check active Admin-configured outstation routes that lie strictly outside Bijnor District.
+    val matchedRoute = availableRoutes
+        .sortedByDescending { it.destinationCity.length }
+        .firstOrNull { route ->
+            val cityKey = route.destinationCity.trim().lowercase()
+            if (cityKey.isBlank() || cityKey in bijnorDistrictLocalTowns) return@firstOrNull false
+            containsWholeWord(sanitizedLower, cityKey) ||
+                cityKey.split("/", ",")
+                    .map { it.trim() }
+                    .any { part ->
+                        part.length >= 4 &&
+                            part != "airport" &&
+                            part !in bijnorDistrictLocalTowns &&
+                            containsWholeWord(sanitizedLower, part)
+                    }
+        }
+    if (matchedRoute != null) {
+        return OutstationAutoDetectMatch(
+            cityLabel = matchedRoute.destinationCity,
+            matchedRoute = matchedRoute
+        )
+    }
+
+    // 2. Check known destinations outside Bijnor District boundaries.
+    val matchedKnownCity = knownManualOutstationDistancesKm
+        .firstOrNull { (keyword, _) ->
+            keyword !in bijnorDistrictLocalTowns && containsWholeWord(sanitizedLower, keyword)
+        }
+    if (matchedKnownCity != null) {
+        return OutstationAutoDetectMatch(
+            cityLabel = matchedKnownCity.second.first,
+            matchedRoute = null
+        )
+    }
+
+    return null
+}
+
 /**
  * Pure Captain Daily Earnings Goal calculator for rides completed since [startOfTodayMillis].
  */

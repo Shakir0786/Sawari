@@ -80,6 +80,7 @@ import Sawari.com.model.TRIP_MODE_RENTAL
 import Sawari.com.model.VehicleType
 import Sawari.com.model.calculateDynamicOutstationQuote
 import Sawari.com.model.calculateHourlyRentalQuote
+import Sawari.com.model.detectOutstationDestination
 import Sawari.com.ui.components.Sawari3DGlassCard
 import Sawari.com.ui.i18n.LocalSawariStrings
 import Sawari.com.ui.i18n.SawariLanguage
@@ -147,6 +148,7 @@ fun UserRentalOutstationScreen(
     var selectedRentalIndex by remember { mutableIntStateOf(0) }
     var selectedOutstationId by remember { mutableStateOf<String?>(null) }
     var destinationDropdownExpanded by remember { mutableStateOf(false) }
+    var autoSwitchedOutstationLabel by remember { mutableStateOf<String?>(null) }
     var isRoundTrip by remember { mutableStateOf(false) }
     var selectedVehicle by remember { mutableStateOf(VehicleType.AUTO) }
     var pickupAddress by remember { mutableStateOf("") }
@@ -167,7 +169,7 @@ fun UserRentalOutstationScreen(
 
     val allowedVehicles = remember(selectedMode) {
         if (selectedMode == TRIP_MODE_OUTSTATION) {
-            listOf(VehicleType.MINI_CAB, VehicleType.AUTO)
+            listOf(VehicleType.MINI_CAB)
         } else {
             listOf(VehicleType.AUTO, VehicleType.MINI_CAB, VehicleType.E_RICKSHAW)
         }
@@ -337,7 +339,10 @@ fun UserRentalOutstationScreen(
                 ) {
                     val isRental = selectedMode == TRIP_MODE_RENTAL
                     Surface(
-                        onClick = { selectedMode = TRIP_MODE_RENTAL },
+                        onClick = {
+                            selectedMode = TRIP_MODE_RENTAL
+                            autoSwitchedOutstationLabel = null
+                        },
                         shape = RoundedCornerShape(14.dp),
                         color = if (isRental) SawariAmberSurface else CharcoalSurface,
                         border = BorderStroke(1.5.dp, if (isRental) SawariAmber else GlassBorder),
@@ -363,7 +368,10 @@ fun UserRentalOutstationScreen(
                     }
 
                     Surface(
-                        onClick = { selectedMode = TRIP_MODE_OUTSTATION },
+                        onClick = {
+                            selectedMode = TRIP_MODE_OUTSTATION
+                            selectedVehicle = VehicleType.MINI_CAB
+                        },
                         shape = RoundedCornerShape(14.dp),
                         color = if (!isRental) SawariBlueSurface else CharcoalSurface,
                         border = BorderStroke(1.5.dp, if (!isRental) SawariBlue else GlassBorder),
@@ -542,27 +550,49 @@ fun UserRentalOutstationScreen(
                                 )
                             }
 
+                            autoSwitchedOutstationLabel?.let { detectedCity ->
+                                Surface(
+                                    shape = RoundedCornerShape(10.dp),
+                                    color = SawariBlueSurface,
+                                    border = BorderStroke(1.dp, SawariBlue.copy(alpha = 0.45f)),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("outstation_auto_switched_banner")
+                                ) {
+                                    Text(
+                                        text = strings.tr(
+                                            "Switched to Outstation automatically because $detectedCity is outside Bijnor District limits.",
+                                            "$detectedCity बिजनौर ज़िले की सीमा से बाहर है, इसलिए अपने आप आउटस्टेशन मोड चुना गया।"
+                                        ),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = SawariBlue,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                    )
+                                }
+                            }
+
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
-                                listOf(
-                                    VehicleType.MINI_CAB to strings.tr("Car (Outstation)", "कार (आउटस्टेशन)"),
-                                    VehicleType.AUTO to strings.tr("Auto (Outstation)", "ऑटो (आउटस्टेशन)")
-                                ).forEach { (vehicle, label) ->
-                                    FilterChip(
-                                        selected = effectiveVehicle == vehicle,
-                                        onClick = { selectedVehicle = vehicle },
-                                        label = { Text(label, fontWeight = FontWeight.Bold) },
-                                        colors = FilterChipDefaults.filterChipColors(
-                                            selectedContainerColor = SawariEmeraldSurface,
-                                            selectedLabelColor = SawariEmeraldBright
-                                        ),
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .testTag("outstation_vehicle_${vehicle.name.lowercase()}")
-                                    )
-                                }
+                                FilterChip(
+                                    selected = true,
+                                    onClick = { selectedVehicle = VehicleType.MINI_CAB },
+                                    label = {
+                                        Text(
+                                            text = strings.tr("Car Only (Outstation)", "केवल कार (आउटस्टेशन)"),
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = SawariEmeraldSurface,
+                                        selectedLabelColor = SawariEmeraldBright
+                                    ),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("outstation_vehicle_${VehicleType.MINI_CAB.name.lowercase()}")
+                                )
                             }
 
                             ExposedDropdownMenuBox(
@@ -593,7 +623,14 @@ fun UserRentalOutstationScreen(
                                     trailingIcon = {
                                         if (currentRoute != null) {
                                             IconButton(
-                                                onClick = { selectedOutstationId = null },
+                                                onClick = {
+                                                    val clearedCity = currentRoute.destinationCity
+                                                    selectedOutstationId = null
+                                                    autoSwitchedOutstationLabel = null
+                                                    if (dropAddress.trim().equals(clearedCity.trim(), ignoreCase = true)) {
+                                                        dropAddress = ""
+                                                    }
+                                                },
                                                 modifier = Modifier
                                                     .size(48.dp)
                                                     .testTag("outstation_clear_route_button")
@@ -662,6 +699,9 @@ fun UserRentalOutstationScreen(
                                             },
                                             onClick = {
                                                 selectedOutstationId = route.id
+                                                dropAddress = route.destinationCity
+                                                selectedVehicle = VehicleType.MINI_CAB
+                                                autoSwitchedOutstationLabel = null
                                                 destinationDropdownExpanded = false
                                             },
                                             modifier = Modifier.testTag("outstation_route_${route.id}")
@@ -730,7 +770,30 @@ fun UserRentalOutstationScreen(
                             )
                             OutlinedTextField(
                                 value = dropAddress,
-                                onValueChange = { dropAddress = it },
+                                onValueChange = { nextDrop ->
+                                    dropAddress = nextDrop
+                                    if (selectedMode == TRIP_MODE_RENTAL) {
+                                        val match = detectOutstationDestination(nextDrop, outstationRoutes)
+                                        if (match != null) {
+                                            selectedMode = TRIP_MODE_OUTSTATION
+                                            selectedVehicle = VehicleType.MINI_CAB
+                                            selectedOutstationId = match.matchedRoute?.id
+                                            autoSwitchedOutstationLabel = match.cityLabel
+                                        }
+                                    } else {
+                                        if (nextDrop.isBlank()) {
+                                            selectedOutstationId = null
+                                            autoSwitchedOutstationLabel = null
+                                        } else {
+                                            val activeRoute = outstationRoutes.firstOrNull { it.id == selectedOutstationId }
+                                            if (activeRoute != null &&
+                                                !nextDrop.contains(activeRoute.destinationCity, ignoreCase = true)
+                                            ) {
+                                                selectedOutstationId = null
+                                            }
+                                        }
+                                    }
+                                },
                                 placeholder = {
                                     Text(
                                         text = if (selectedMode == TRIP_MODE_OUTSTATION) {
@@ -917,6 +980,7 @@ fun UserRentalOutstationScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Row(
+                                        modifier = Modifier.weight(1f),
                                         verticalAlignment = Alignment.CenterVertically,
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
@@ -926,7 +990,7 @@ fun UserRentalOutstationScreen(
                                             tint = SawariAmberDark,
                                             modifier = Modifier.size(20.dp)
                                         )
-                                        Column {
+                                        Column(modifier = Modifier.weight(1f)) {
                                             val dayText = if (scheduleMode == 1) strings.tr("Today", "आज") else strings.tr("Tomorrow", "कल")
                                             Text(
                                                 text = strings.tr(
@@ -935,21 +999,35 @@ fun UserRentalOutstationScreen(
                                                 ),
                                                 style = MaterialTheme.typography.labelLarge,
                                                 color = TextPrimary,
-                                                fontWeight = FontWeight.ExtraBold
+                                                fontWeight = FontWeight.ExtraBold,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                             Text(
                                                 text = dateFmt.format(Date(scheduledMillis)),
                                                 style = MaterialTheme.typography.labelSmall,
-                                                color = TextSecondary
+                                                color = TextSecondary,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
                                             )
                                         }
                                     }
-                                    Text(
-                                        text = strings.tr("Change", "बदलें"),
-                                        style = MaterialTheme.typography.labelLarge,
-                                        color = SawariAmberDark,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                    Surface(
+                                        shape = RoundedCornerShape(10.dp),
+                                        color = CharcoalSurface,
+                                        border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.7f))
+                                    ) {
+                                        Text(
+                                            text = strings.tr("Change", "बदलें"),
+                                            style = MaterialTheme.typography.labelMedium,
+                                            color = SawariAmberDark,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            maxLines = 1,
+                                            softWrap = false,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1027,6 +1105,8 @@ fun UserRentalOutstationScreen(
                                 ) {
                                     pickupAddress = ""
                                     dropAddress = ""
+                                    selectedOutstationId = null
+                                    autoSwitchedOutstationLabel = null
                                     notes = ""
                                 }
                             },
