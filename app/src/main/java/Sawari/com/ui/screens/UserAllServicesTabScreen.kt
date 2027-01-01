@@ -216,12 +216,12 @@ fun UserAllServicesTabScreen(
                     testTag = "all_service_schedule_ride"
                 )
 
-                // 4. Rental & Outstation (Respects featureConfig.rentalsOutstationEnabled)
+                // 4. Outstation (Respects featureConfig.rentalsOutstationEnabled)
                 AllServiceActionCard(
-                    title = strings.tr("Rental & Outstation", "रेंटल और आउटस्टेशन"),
+                    title = strings.tr("Outstation", "आउटस्टेशन"),
                     subtitle = strings.tr(
-                        "Hourly rentals & outstation trips from Bijnor",
-                        "घंटे के हिसाब से रेंटल और बाहर की यात्रा"
+                        "Inter-city Car trips outside Bijnor District",
+                        "बिजनौर ज़िले से बाहर के शहरों की कार यात्रा"
                     ),
                     icon = Icons.Rounded.Commute,
                     accentColor = SawariBlue,

@@ -28,6 +28,7 @@ data class CameraPosition(
 object MercatorMapProjection {
     const val BASE_TILE_DP = 256.0
     const val MIN_ZOOM = 9.5
+    const val OUTSTATION_MIN_ZOOM = 6.0
     const val MAX_ZOOM = 20.5
     const val MAX_TILE_Z = 20
     const val DEFAULT_ZOOM = 11.2
@@ -38,6 +39,10 @@ object MercatorMapProjection {
     private const val CLAMP_MAX_LAT = 29.76
     private const val CLAMP_MIN_LNG = 77.98
     private const val CLAMP_MAX_LNG = 78.90
+    private const val INDIA_MIN_LAT = 6.5
+    private const val INDIA_MAX_LAT = 37.1
+    private const val INDIA_MIN_LNG = 68.0
+    private const val INDIA_MAX_LNG = 97.5
 
     fun worldSizePx(zoom: Double, tileSizePx: Double): Double =
         tileSizePx * 2.0.pow(zoom)
@@ -77,11 +82,17 @@ object MercatorMapProjection {
         longitude = lng.coerceIn(CLAMP_MIN_LNG, CLAMP_MAX_LNG)
     )
 
+    fun clampToIndiaBounds(lat: Double, lng: Double): GeoPoint = GeoPoint(
+        latitude = lat.coerceIn(INDIA_MIN_LAT, INDIA_MAX_LAT),
+        longitude = lng.coerceIn(INDIA_MIN_LNG, INDIA_MAX_LNG)
+    )
+
     fun panCameraByPixels(
         camera: CameraPosition,
         panDxPx: Float,
         panDyPx: Float,
-        tileSizePx: Double
+        tileSizePx: Double,
+        unrestrictedPan: Boolean = false
     ): CameraPosition {
         val centerWorld = latLngToWorldPx(camera.centerLat, camera.centerLng, camera.zoom, tileSizePx)
         val nextLatLng = worldPxToLatLng(
@@ -90,7 +101,11 @@ object MercatorMapProjection {
             zoom = camera.zoom,
             tileSizePx = tileSizePx
         )
-        val clamped = clampToBijnorBounds(nextLatLng.latitude, nextLatLng.longitude)
+        val clamped = if (unrestrictedPan) {
+            clampToIndiaBounds(nextLatLng.latitude, nextLatLng.longitude)
+        } else {
+            clampToBijnorBounds(nextLatLng.latitude, nextLatLng.longitude)
+        }
         return camera.copy(centerLat = clamped.latitude, centerLng = clamped.longitude)
     }
 

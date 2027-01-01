@@ -173,12 +173,11 @@ fun ReferralProgramScreen(
             putExtra(Intent.EXTRA_SUBJECT, strings.referAndEarnTitle)
             putExtra(Intent.EXTRA_TEXT, shareBody)
         }
-        runCatching {
+        try {
             context.startActivity(Intent.createChooser(intent, strings.shareChooserTitle))
-        }.onFailure {
+        } catch (_: Exception) {
             copyCode()
         }
-        Unit
     }
 
     Column(

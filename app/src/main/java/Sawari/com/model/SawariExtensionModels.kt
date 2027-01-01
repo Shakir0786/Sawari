@@ -1832,6 +1832,222 @@ fun detectOutstationDestination(
     return null
 }
 
+data class OutstationCitySuggestion(
+    val cityName: String,
+    val subtitle: String,
+    val distanceKm: Int,
+    val durationLabel: String,
+    val estimatedCarFareInr: Long,
+    val route: OutstationRouteConfig? = null,
+    val approxLat: Double = 0.0,
+    val approxLng: Double = 0.0
+)
+
+private val bijnorExtraLocalKeywords: Set<String> = setOf(
+    "sadar bazar",
+    "shakti chowk",
+    "civil lines",
+    "district hospital",
+    "bijnor railway station",
+    "bijnor bus stand",
+    "judges colony",
+    "collectorate",
+    "avas vikas",
+    "nai basti",
+    "ganga bairaj",
+    "chandpur chungi",
+    "najibabad road",
+    "nagina road",
+    "meerut road",
+    "dhampur road",
+    "kiratpur road",
+    "haldaur road",
+    "haridwar road",
+    "dehradun road",
+    "delhi road",
+    "bairaj road",
+    "katpur",
+    "kalagarh",
+    "warhapur",
+    "hehimpur",
+    "rehar",
+    "dhanaura",
+    "bijnor district",
+    "bijnor city",
+    "bijnor up",
+    "subhash chowk"
+)
+
+private val extraOutstationCityCoordinates: Map<String, Triple<String, Double, Double>> = mapOf(
+    "kotdwar" to Triple("Uttarakhand", 29.7464, 78.5236),
+    "muzaffarnagar" to Triple("Uttar Pradesh", 29.4727, 77.7085),
+    "meerut" to Triple("Uttar Pradesh", 28.9845, 77.7064),
+    "amroha" to Triple("Uttar Pradesh", 28.9044, 78.4673),
+    "roorkee" to Triple("Uttarakhand", 29.8543, 77.8880),
+    "moradabad" to Triple("Uttar Pradesh", 28.8386, 78.7733),
+    "haridwar" to Triple("Uttarakhand", 29.9457, 78.1642),
+    "rishikesh" to Triple("Uttarakhand", 30.0869, 78.2676),
+    "saharanpur" to Triple("Uttar Pradesh", 29.9680, 77.5552),
+    "ghaziabad" to Triple("Uttar Pradesh", 28.6692, 77.4538),
+    "dehradun" to Triple("Uttarakhand", 30.3165, 78.0322),
+    "noida" to Triple("Uttar Pradesh", 28.5355, 77.3910),
+    "greater noida" to Triple("Uttar Pradesh", 28.4744, 77.5040),
+    "new delhi" to Triple("Delhi NCR", 28.6139, 77.2090),
+    "delhi" to Triple("Delhi NCR", 28.7041, 77.1025),
+    "gurugram" to Triple("Haryana", 28.4595, 77.0266),
+    "faridabad" to Triple("Haryana", 28.4089, 77.3178),
+    "bareilly" to Triple("Uttar Pradesh", 28.3670, 79.4304),
+    "agra" to Triple("Uttar Pradesh", 27.1767, 78.0081),
+    "nainital" to Triple("Uttarakhand", 29.3919, 79.4542),
+    "mussoorie" to Triple("Uttarakhand", 30.4598, 78.0644),
+    "haldwani" to Triple("Uttarakhand", 29.2183, 79.5130),
+    "jim corbett" to Triple("Uttarakhand", 29.5300, 78.7747),
+    "corbett" to Triple("Uttarakhand", 29.5300, 78.7747),
+    "rampur" to Triple("Uttar Pradesh", 28.7983, 79.0220),
+    "hapur" to Triple("Uttar Pradesh", 28.7306, 77.7759),
+    "gajraula" to Triple("Uttar Pradesh", 28.8442, 78.2389),
+    "kashipur" to Triple("Uttarakhand", 29.2104, 78.9619),
+    "rudrapur" to Triple("Uttarakhand", 28.9845, 79.4141),
+    "lansdowne" to Triple("Uttarakhand", 29.8377, 78.6871),
+    "lucknow" to Triple("Uttar Pradesh", 26.8467, 80.9462),
+    "chandigarh" to Triple("Chandigarh", 30.7333, 76.7794),
+    "jaipur" to Triple("Rajasthan", 26.9124, 75.7873)
+)
+
+fun isBijnorDistrictTownName(name: String): Boolean {
+    val clean = name.trim().lowercase()
+    if (clean.isBlank()) return false
+    return clean in bijnorDistrictLocalTowns ||
+        bijnorDistrictLocalTowns.any { town -> containsWholeWord(clean, town) }
+}
+
+/**
+ * Builds the Outstation Drop suggestion list strictly excluding Bijnor District towns.
+ * Merges active Admin-configured outstation routes with popular outstation cities outside Bijnor.
+ */
+fun buildOutstationCitySuggestions(
+    availableRoutes: List<OutstationRouteConfig>
+): List<OutstationCitySuggestion> {
+    val seenKeys = mutableSetOf<String>()
+    val result = mutableListOf<OutstationCitySuggestion>()
+
+    availableRoutes
+        .filter { route ->
+            val cityLower = route.destinationCity.trim().lowercase()
+            cityLower.isNotBlank() &&
+                cityLower !in bijnorDistrictLocalTowns &&
+                route.destinationCity.split("/", ",").none { part ->
+                    part.trim().lowercase() in bijnorDistrictLocalTowns
+                }
+        }
+        .forEach { route ->
+            val normalizedKey = route.destinationCity.trim().lowercase()
+                .substringBefore("/")
+                .trim()
+            if (seenKeys.add(normalizedKey)) {
+                val meta = extraOutstationCityCoordinates.entries
+                    .firstOrNull { (k, _) -> normalizedKey.contains(k) }?.value
+                val quote = calculateDynamicOutstationQuote(
+                    selectedRoute = route,
+                    manualDropAddress = "",
+                    manualDistanceKm = route.distanceKm,
+                    availableRoutes = availableRoutes,
+                    vehicleType = VehicleType.MINI_CAB,
+                    isRoundTrip = false
+                )
+                val stateLabel = meta?.first ?: "Outstation"
+                result.add(
+                    OutstationCitySuggestion(
+                        cityName = route.destinationCity,
+                        subtitle = "$stateLabel • ${route.distanceKm} km • ${route.estimatedDurationLabel}",
+                        distanceKm = route.distanceKm,
+                        durationLabel = route.estimatedDurationLabel,
+                        estimatedCarFareInr = quote?.fareInr ?: ((route.oneWayFareInr * 1.45).roundToLong() / 10L * 10L).coerceAtLeast(350L),
+                        route = route,
+                        approxLat = meta?.second ?: 0.0,
+                        approxLng = meta?.third ?: 0.0
+                    )
+                )
+            }
+        }
+
+    knownManualOutstationDistancesKm.forEach { (keyword, labelAndDist) ->
+        if (keyword in bijnorDistrictLocalTowns) return@forEach
+        val cityLabel = labelAndDist.first
+        val distKm = labelAndDist.second
+        val normalizedKey = cityLabel.lowercase().substringBefore("/").trim()
+        if (seenKeys.add(normalizedKey)) {
+            val meta = extraOutstationCityCoordinates[keyword]
+                ?: extraOutstationCityCoordinates.entries.firstOrNull { (k, _) -> normalizedKey.contains(k) }?.value
+            val quote = calculateDynamicOutstationQuote(
+                selectedRoute = null,
+                manualDropAddress = cityLabel,
+                manualDistanceKm = distKm,
+                availableRoutes = availableRoutes,
+                vehicleType = VehicleType.MINI_CAB,
+                isRoundTrip = false
+            )
+            val duration = quote?.estimatedDurationLabel ?: formatOutstationDuration(distKm)
+            val stateLabel = meta?.first ?: "Outstation"
+            result.add(
+                OutstationCitySuggestion(
+                    cityName = cityLabel,
+                    subtitle = "$stateLabel • $distKm km • $duration",
+                    distanceKm = distKm,
+                    durationLabel = duration,
+                    estimatedCarFareInr = quote?.fareInr ?: 490L,
+                    route = null,
+                    approxLat = meta?.second ?: 0.0,
+                    approxLng = meta?.third ?: 0.0
+                )
+            )
+        }
+    }
+
+    return result.sortedBy { it.distanceKm }
+}
+
+/**
+ * Returns true if the user's Outstation Drop search query refers to a location inside
+ * Bijnor District (towns, chowks, roads, landmarks, or prominent local place names).
+ * Returns false if the query clearly names a valid outstation destination outside Bijnor District.
+ */
+fun isInsideBijnorDistrictQuery(
+    rawQuery: String,
+    availableRoutes: List<OutstationRouteConfig> = emptyList(),
+    localPlaceNames: Collection<String> = emptyList()
+): Boolean {
+    val trimmed = rawQuery.trim()
+    if (trimmed.length < 2) return false
+    val lower = trimmed.lowercase()
+
+    // If the user clearly entered a known outstation destination outside Bijnor District
+    // (and did not merely type a local road like "Meerut Road, Bijnor"), allow it.
+    val outstationMatch = detectOutstationDestination(trimmed, availableRoutes)
+    if (outstationMatch != null) return false
+
+    // Direct match against Bijnor local road phrases (e.g., "Meerut Road", "Najibabad Road")
+    if (bijnorCityRoadLandmarkPhrases.any { phrase -> lower.contains(phrase) }) {
+        return true
+    }
+
+    // Match against any Bijnor District town
+    if (bijnorDistrictLocalTowns.any { town -> containsWholeWord(lower, town) }) {
+        return true
+    }
+
+    // Match against known Bijnor city landmarks/mohallas/areas
+    if (bijnorExtraLocalKeywords.any { kw -> containsWholeWord(lower, kw) || (kw.length >= 5 && lower.contains(kw)) }) {
+        return true
+    }
+
+    // Match against dynamic local place names from BijnorGeoFence.PROMINENT_LOCALITY_LOCATIONS
+    return localPlaceNames.any { place ->
+        val cleanHead = place.substringBefore(",").trim().lowercase()
+        cleanHead.length >= 4 && (containsWholeWord(lower, cleanHead) || (lower.length >= 4 && cleanHead.contains(lower)))
+    }
+}
+
 /**
  * Pure Captain Daily Earnings Goal calculator for rides completed since [startOfTodayMillis].
  */

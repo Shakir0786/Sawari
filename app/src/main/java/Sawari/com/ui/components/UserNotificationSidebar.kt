@@ -422,7 +422,7 @@ fun UserNotificationSidebarOverlay(
                                     Surface(
                                         onClick = {
                                             onDismissSidebar()
-                                            onOpenChallenges?.invoke()
+                                            onOpenChallenges()
                                         },
                                         shape = RoundedCornerShape(16.dp),
                                         color = SawariAmberSurface,

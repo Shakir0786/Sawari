@@ -4381,7 +4381,7 @@ class SawariRepository(
             cancelledBy = "USER",
             reason = "Cancelled by user",
             autoReassignForUser = false
-        ).map { Unit }
+        ).map { }
 
     /**
      * Cancels an ACCEPTED ride before OTP verification with a structured reason.

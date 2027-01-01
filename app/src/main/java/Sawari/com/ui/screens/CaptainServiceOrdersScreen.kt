@@ -726,23 +726,24 @@ fun CaptainServiceOrdersScreen(
         batteryState.isLowBatteryBlocked -> strings.tr("Low Battery (<$MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%)", "कम बैटरी (<$MIN_CAPTAIN_BATTERY_PERCENT_FOR_ORDERS%)")
         else -> ""
     }
-    val orderedScheduled = remember(scheduledRides, captainUid, isStrictLockedToActiveOrder, activeOrderLock?.orderId) {
-        if (isStrictLockedToActiveOrder) {
-            scheduledRides.filter { it.id == activeOrderLock?.orderId && it.assignedCaptainUid == captainUid }
+    val lockedOrderId = activeOrderLock?.orderId
+    val orderedScheduled = remember(scheduledRides, captainUid, isStrictLockedToActiveOrder, lockedOrderId) {
+        if (isStrictLockedToActiveOrder && lockedOrderId != null) {
+            scheduledRides.filter { it.id == lockedOrderId && it.assignedCaptainUid == captainUid }
         } else {
             scheduledRides.sortedByDescending { it.assignedCaptainUid == captainUid }
         }
     }
-    val orderedParcels = remember(parcels, captainUid, isStrictLockedToActiveOrder, activeOrderLock?.orderId) {
-        if (isStrictLockedToActiveOrder) {
-            parcels.filter { it.id == activeOrderLock?.orderId && it.captainUid == captainUid }
+    val orderedParcels = remember(parcels, captainUid, isStrictLockedToActiveOrder, lockedOrderId) {
+        if (isStrictLockedToActiveOrder && lockedOrderId != null) {
+            parcels.filter { it.id == lockedOrderId && it.captainUid == captainUid }
         } else {
             parcels.sortedByDescending { it.captainUid == captainUid }
         }
     }
-    val orderedRentals = remember(rentals, captainUid, isStrictLockedToActiveOrder, activeOrderLock?.orderId) {
-        if (isStrictLockedToActiveOrder) {
-            rentals.filter { it.id == activeOrderLock?.orderId && it.captainUid == captainUid }
+    val orderedRentals = remember(rentals, captainUid, isStrictLockedToActiveOrder, lockedOrderId) {
+        if (isStrictLockedToActiveOrder && lockedOrderId != null) {
+            rentals.filter { it.id == lockedOrderId && it.captainUid == captainUid }
         } else {
             rentals.sortedByDescending { it.captainUid == captainUid }
         }

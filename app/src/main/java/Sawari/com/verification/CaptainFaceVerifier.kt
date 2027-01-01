@@ -810,12 +810,20 @@ object CaptainFaceVerifier {
         val faceWidthComp = (input.faceWidthPx.toDouble() / cosYaw).coerceAtLeast(interOcular * 1.1)
         val eyeSpanToFaceWidth = interOcular / faceWidthComp
 
-        if (useContours && input.hasRigidContours) {
-            val browToEye = (input.browToEyeAvgPx!!.toDouble() / cosPitch) / interOcular
-            val noseBridge = (input.noseBridgeLengthPx!!.toDouble() / cosPitch) / interOcular
-            val noseWings = (input.noseWingWidthPx!!.toDouble() / cosYaw) / interOcular
-            val cheekComp = (input.cheekWidthPx!!.toDouble() / cosYaw).coerceAtLeast(interOcular * 1.05)
-            val jawComp = (input.jawWidthPx!!.toDouble() / cosYaw).coerceAtLeast(interOcular * 0.65)
+        val browPx = input.browToEyeAvgPx
+        val noseBridgePx = input.noseBridgeLengthPx
+        val noseWingPx = input.noseWingWidthPx
+        val cheekPx = input.cheekWidthPx
+        val jawPx = input.jawWidthPx
+        if (useContours && input.hasRigidContours &&
+            browPx != null && noseBridgePx != null && noseWingPx != null &&
+            cheekPx != null && jawPx != null
+        ) {
+            val browToEye = (browPx.toDouble() / cosPitch) / interOcular
+            val noseBridge = (noseBridgePx.toDouble() / cosPitch) / interOcular
+            val noseWings = (noseWingPx.toDouble() / cosYaw) / interOcular
+            val cheekComp = (cheekPx.toDouble() / cosYaw).coerceAtLeast(interOcular * 1.05)
+            val jawComp = (jawPx.toDouble() / cosYaw).coerceAtLeast(interOcular * 0.65)
             val cheekToEyes = cheekComp / interOcular
             val jawToCheek = jawComp / cheekComp
 

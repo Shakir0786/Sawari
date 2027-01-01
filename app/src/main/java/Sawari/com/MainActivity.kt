@@ -474,6 +474,8 @@ private fun SawariUserRoleHost(
     val selectedSeatsCount by viewModel.selectedSeatsCount.collectAsStateWithLifecycle()
     val searchResults by viewModel.searchResults.collectAsStateWithLifecycle()
     val isSearchingPlaces by viewModel.isSearchingPlaces.collectAsStateWithLifecycle()
+    val outstationSearchResults by viewModel.outstationSearchResults.collectAsStateWithLifecycle()
+    val isSearchingOutstation by viewModel.isSearchingOutstation.collectAsStateWithLifecycle()
     val onlineCaptains by viewModel.onlineCaptains.collectAsStateWithLifecycle()
     val userRides by viewModel.userRides.collectAsStateWithLifecycle()
     val userDeletionRequest by viewModel.userDeletionRequest.collectAsStateWithLifecycle()
@@ -903,6 +905,19 @@ private fun SawariUserRoleHost(
                         fareSettings = fareSettings,
                         myScheduledRides = userScheduledRides,
                         isBusy = isBusy,
+                        placeSearchResults = searchResults,
+                        isSearchingPlaces = isSearchingPlaces,
+                        userFavorites = userFavorites,
+                        userRides = userRides,
+                        onlineCaptains = onlineCaptains,
+                        isSatellite = isSatellite,
+                        onToggleSatellite = viewModel::toggleMapStyle,
+                        onSearchPlaces = viewModel::searchBijnorPlaces,
+                        onClearPlaceSearch = viewModel::clearSearchResults,
+                        onSetGpsLocation = { lat, lng -> viewModel.setCurrentGpsLocation(lat, lng) },
+                        onSaveFavorite = viewModel::saveUserFavoriteLocation,
+                        onDeleteFavorite = viewModel::deleteUserFavoriteLocation,
+                        onShowMessage = viewModel::showMessage,
                         onCreateScheduledRide = { category, pAddr, pLat, pLng, dAddr, dLat, dLng, schedMs, estFare, notes, onDone ->
                             viewModel.createScheduledRide(
                                 passenger = user,
@@ -993,39 +1008,56 @@ private fun SawariUserRoleHost(
                             }
                         } else {
                         UserRentalOutstationScreen(
-                        currentPickup = pickupLocation,
-                        featureConfig = featureConfig,
-                        myBookings = userRentalOutstation,
-                        isBusy = isBusy,
-                        onCreateBooking = { mode, pkgTitle, vehicle, pAddr, dAddr, destCity, hrs, km, schedMs, fare, roundTrip, notes, onDone ->
-                            viewModel.createRentalOutstationBooking(
-                                passenger = user,
-                                tripMode = mode,
-                                packageTitle = pkgTitle,
-                                vehicleType = vehicle,
-                                pickupAddress = pAddr,
-                                dropAddress = dAddr,
-                                destinationCity = destCity,
-                                durationHours = hrs,
-                                includedKm = km,
-                                scheduledForMillis = schedMs,
-                                fareInr = fare,
-                                roundTrip = roundTrip,
-                                notes = notes,
-                                onDone = onDone
-                            )
-                        },
-                        onPayRentalOnline = { booking ->
-                            val act = hostActivity
-                            if (act != null) {
-                                viewModel.startUserRentalRazorpayPayment(act, booking, user)
-                            } else {
-                                viewModel.showMessage("Unable to open Razorpay Checkout right now.")
-                            }
-                        },
-                        onCancelBooking = viewModel::cancelRentalOutstationBooking,
-                        onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
-                    )
+                            currentPickup = pickupLocation,
+                            featureConfig = featureConfig,
+                            myBookings = userRentalOutstation,
+                            isBusy = isBusy,
+                            pickupSearchResults = searchResults,
+                            isSearchingPickup = isSearchingPlaces,
+                            outstationSearchResults = outstationSearchResults,
+                            isSearchingOutstation = isSearchingOutstation,
+                            userFavorites = userFavorites,
+                            userRides = userRides,
+                            onlineCaptains = onlineCaptains,
+                            isSatellite = isSatellite,
+                            onToggleSatellite = viewModel::toggleMapStyle,
+                            onSearchPickup = viewModel::searchBijnorPlaces,
+                            onClearPickupSearch = viewModel::clearSearchResults,
+                            onSearchOutstation = viewModel::searchOutstationPlaces,
+                            onClearOutstationSearch = viewModel::clearOutstationSearch,
+                            onResolveOutstationMapLabel = viewModel::resolveOutstationMapLabel,
+                            onSaveFavorite = viewModel::saveUserFavoriteLocation,
+                            onDeleteFavorite = viewModel::deleteUserFavoriteLocation,
+                            onShowMessage = viewModel::showMessage,
+                            onCreateBooking = { mode, pkgTitle, vehicle, pAddr, dAddr, destCity, hrs, km, schedMs, fare, roundTrip, notes, onDone ->
+                                viewModel.createRentalOutstationBooking(
+                                    passenger = user,
+                                    tripMode = mode,
+                                    packageTitle = pkgTitle,
+                                    vehicleType = vehicle,
+                                    pickupAddress = pAddr,
+                                    dropAddress = dAddr,
+                                    destinationCity = destCity,
+                                    durationHours = hrs,
+                                    includedKm = km,
+                                    scheduledForMillis = schedMs,
+                                    fareInr = fare,
+                                    roundTrip = roundTrip,
+                                    notes = notes,
+                                    onDone = onDone
+                                )
+                            },
+                            onPayRentalOnline = { booking ->
+                                val act = hostActivity
+                                if (act != null) {
+                                    viewModel.startUserRentalRazorpayPayment(act, booking, user)
+                                } else {
+                                    viewModel.showMessage("Unable to open Razorpay Checkout right now.")
+                                }
+                            },
+                            onCancelBooking = viewModel::cancelRentalOutstationBooking,
+                            onBack = { viewModel.navigateTo(AppRole.USER_HOME) }
+                        )
                         }
                     }
 

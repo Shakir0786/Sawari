@@ -145,7 +145,8 @@ fun BijnorDistrictMapView(
     onEditDropPillClick: (() -> Unit)? = null,
     tapToPinEnabled: Boolean = false,
     showCompactZoomControls: Boolean = false,
-    showCenterPinConfirmBar: Boolean = true
+    showCenterPinConfirmBar: Boolean = true,
+    allowOutsideBijnorBounds: Boolean = false
 ) {
     val density = LocalDensity.current
     val tileSizePx = remember(density.density) {
@@ -155,6 +156,7 @@ fun BijnorDistrictMapView(
     val currentPinMode by rememberUpdatedState(pinMode)
     val currentInteractive by rememberUpdatedState(interactivePins)
     val currentTapToPinEnabled by rememberUpdatedState(tapToPinEnabled)
+    val currentAllowOutsideBijnor by rememberUpdatedState(allowOutsideBijnorBounds)
     val currentOnPinMoved by rememberUpdatedState(onPinMoved)
     val currentOnCenterPinConfirmed by rememberUpdatedState(onCenterPinConfirmed)
 
@@ -279,14 +281,22 @@ fun BijnorDistrictMapView(
     LaunchedEffect(cameraFocusSeq, cameraFocusTarget, cameraFocusZoom) {
         if (cameraFocusSeq > 0 && cameraFocusSeq != lastHandledFocusSeq && cameraFocusTarget != null) {
             lastHandledFocusSeq = cameraFocusSeq
-            val clamped = MercatorMapProjection.clampToBijnorBounds(
-                cameraFocusTarget.latitude,
-                cameraFocusTarget.longitude
-            )
+            val clamped = if (allowOutsideBijnorBounds) {
+                MercatorMapProjection.clampToIndiaBounds(
+                    cameraFocusTarget.latitude,
+                    cameraFocusTarget.longitude
+                )
+            } else {
+                MercatorMapProjection.clampToBijnorBounds(
+                    cameraFocusTarget.latitude,
+                    cameraFocusTarget.longitude
+                )
+            }
+            val minZ = if (allowOutsideBijnorBounds) MercatorMapProjection.OUTSTATION_MIN_ZOOM else MercatorMapProjection.MIN_ZOOM
             camera = CameraPosition(
                 centerLat = clamped.latitude,
                 centerLng = clamped.longitude,
-                zoom = cameraFocusZoom.coerceIn(MercatorMapProjection.MIN_ZOOM, MercatorMapProjection.MAX_ZOOM)
+                zoom = cameraFocusZoom.coerceIn(minZ, MercatorMapProjection.MAX_ZOOM)
             )
             // Keep crisp house/street zoom when user is interactively picking/adjusting pins
             if (interactivePins) {
@@ -479,9 +489,10 @@ fun BijnorDistrictMapView(
                 .pointerInput(tileSizePx) {
                     detectTransformGestures { _, pan, zoomChange, _ ->
                         hasUserPannedOrZoomed = true
+                        val minZoom = if (currentAllowOutsideBijnor) MercatorMapProjection.OUTSTATION_MIN_ZOOM else MercatorMapProjection.MIN_ZOOM
                         val nextZoom = if (zoomChange != 1f && zoomChange > 0f) {
                             (camera.zoom + log2(zoomChange.toDouble()))
-                                .coerceIn(MercatorMapProjection.MIN_ZOOM, MercatorMapProjection.MAX_ZOOM)
+                                .coerceIn(minZoom, MercatorMapProjection.MAX_ZOOM)
                         } else {
                             camera.zoom
                         }
@@ -490,7 +501,8 @@ fun BijnorDistrictMapView(
                             camera = zoomedCamera,
                             panDxPx = pan.x,
                             panDyPx = pan.y,
-                            tileSizePx = tileSizePx
+                            tileSizePx = tileSizePx,
+                            unrestrictedPan = currentAllowOutsideBijnor
                         )
                         if (pan != Offset.Zero || zoomChange != 1f) {
                             userCameraGeneration += 1
@@ -518,7 +530,9 @@ fun BijnorDistrictMapView(
                                 camera = cam,
                                 tileSizePx = tileSizePx
                             )
-                            val targetPoint = if (BijnorGeoFence.isInsideBijnorBounds(tappedPoint.latitude, tappedPoint.longitude)) {
+                            val targetPoint = if (currentAllowOutsideBijnor) {
+                                MercatorMapProjection.clampToIndiaBounds(tappedPoint.latitude, tappedPoint.longitude)
+                            } else if (BijnorGeoFence.isInsideBijnorBounds(tappedPoint.latitude, tappedPoint.longitude)) {
                                 tappedPoint
                             } else {
                                 MercatorMapProjection.clampToBijnorBounds(tappedPoint.latitude, tappedPoint.longitude)
@@ -1477,9 +1491,10 @@ fun BijnorDistrictMapView(
             Surface(
                 onClick = {
                     hasUserPannedOrZoomed = true
+                    val minZ = if (allowOutsideBijnorBounds) MercatorMapProjection.OUTSTATION_MIN_ZOOM else MercatorMapProjection.MIN_ZOOM
                     camera = camera.copy(
                         zoom = (camera.zoom - 1.0).coerceIn(
-                            MercatorMapProjection.MIN_ZOOM,
+                            minZ,
                             MercatorMapProjection.MAX_ZOOM
                         )
                     )
@@ -1537,9 +1552,10 @@ fun BijnorDistrictMapView(
                 Surface(
                     onClick = {
                         hasUserPannedOrZoomed = true
+                        val minZ = if (allowOutsideBijnorBounds) MercatorMapProjection.OUTSTATION_MIN_ZOOM else MercatorMapProjection.MIN_ZOOM
                         camera = camera.copy(
                             zoom = (camera.zoom - 1.0).coerceIn(
-                                MercatorMapProjection.MIN_ZOOM,
+                                minZ,
                                 MercatorMapProjection.MAX_ZOOM
                             )
                         )

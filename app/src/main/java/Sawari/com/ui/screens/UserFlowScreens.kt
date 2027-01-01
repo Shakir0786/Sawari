@@ -1556,8 +1556,8 @@ fun UserHomeScreen(
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. Pinned Top Header Bar (Active Ride SOS Bar OR Clean Rider Header)
-            val sosRide = activeRide
-            if (showUserActiveTopSosBar && sosRide != null) {
+            val sosRide = if (showUserActiveTopSosBar) activeRide else null
+            if (sosRide != null) {
                 val isOngoingTrip = sosRide.status != RideStatus.ACCEPTED.wireValue
                 val topStatusLabel = when (RideStatus.fromRaw(sosRide.status)) {
                     RideStatus.AWAITING_PAYMENT -> userStrings.paymentSummaryTitle.uppercase()

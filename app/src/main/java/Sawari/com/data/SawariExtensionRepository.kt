@@ -559,7 +559,10 @@ class SawariExtensionRepository(
     fun observeUserScheduledRides(userUid: String): Flow<List<ScheduledRideBooking>> =
         observeNode(rtdb.getReference("scheduled_rides")) { snap ->
             snap.children.mapNotNull { it.toScheduledRide() }
-                .filter { it.passengerUid == userUid }
+                .filter {
+                    it.passengerUid == userUid &&
+                        !(it.status == ServiceBookingStatus.CANCELLED.wireValue && it.assignedCaptainUid.isBlank())
+                }
                 .sortedByDescending { it.scheduledForMillis }
         }
 
@@ -951,7 +954,10 @@ class SawariExtensionRepository(
     fun observeUserParcels(userUid: String): Flow<List<ParcelDeliveryOrder>> =
         observeNode(rtdb.getReference("parcel_deliveries")) { snap ->
             snap.children.mapNotNull { it.toParcelOrder() }
-                .filter { it.senderUid == userUid }
+                .filter {
+                    it.senderUid == userUid &&
+                        !(it.status == ServiceBookingStatus.CANCELLED.wireValue && it.captainUid.isBlank())
+                }
                 .sortedByDescending { it.createdAt }
         }
 
@@ -1504,7 +1510,10 @@ class SawariExtensionRepository(
     fun observeUserRentalOutstation(userUid: String): Flow<List<RentalOutstationBooking>> =
         observeNode(rtdb.getReference("rental_outstation_bookings")) { snap ->
             snap.children.mapNotNull { it.toRentalOutstationBooking() }
-                .filter { it.passengerUid == userUid }
+                .filter {
+                    it.passengerUid == userUid &&
+                        !(it.status == ServiceBookingStatus.CANCELLED.wireValue && it.captainUid.isBlank())
+                }
                 .sortedByDescending { it.createdAt }
         }
 
@@ -2147,6 +2156,17 @@ class SawariExtensionRepository(
                             .coerceAtLeast(0L)
                         if (!SawariAntiFraudGuard.canCancelServiceOrder(status, onlinePaid, settledAt)) {
                             return Transaction.abort()
+                        }
+                        val assignedCap = currentData.child("captainUid").getValue(String::class.java)
+                            .orEmpty()
+                            .ifBlank { currentData.child("assignedCaptainUid").getValue(String::class.java).orEmpty() }
+                        val isUnaccepted = assignedCap.isBlank() && (
+                            status == ServiceBookingStatus.OPEN.wireValue ||
+                                status == ServiceBookingStatus.SCHEDULED.wireValue
+                            )
+                        if (isUnaccepted && onlinePaid == 0L && settledAt == 0L) {
+                            currentData.value = null
+                            return Transaction.success(currentData)
                         }
                         currentData.child("status").value = ServiceBookingStatus.CANCELLED.wireValue
                         currentData.child("updatedAt").value = ServerValue.TIMESTAMP

@@ -1124,6 +1124,151 @@ class BijnorGeocodingService(private val context: Context) {
 
         BijnorGeoFence.resolveNearestProminentLocality(lat, lng)
     }
+
+    /**
+     * Searches locations across India for Outstation Drop entry. Returns both inside- and
+     * outside-Bijnor results with accurate lat/lng so callers can detect Bijnor District queries
+     * and show "Please enter outstation name".
+     */
+    @Suppress("DEPRECATION")
+    suspend fun searchOutstationIndia(query: String): Result<List<BijnorLocation>> = withContext(Dispatchers.IO) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return@withContext Result.success(emptyList())
+
+        val results = mutableListOf<BijnorLocation>()
+
+        if (Geocoder.isPresent()) {
+            try {
+                val geocoder = Geocoder(context, Locale.getDefault())
+                val addresses = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    var list = emptyList<android.location.Address>()
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    geocoder.getFromLocationName("$trimmed, India", 8) { found ->
+                        list = found
+                        latch.countDown()
+                    }
+                    latch.await(4, TimeUnit.SECONDS)
+                    list
+                } else {
+                    geocoder.getFromLocationName("$trimmed, India", 8).orEmpty()
+                }
+                addresses.forEach { addr ->
+                    val labelParts = listOfNotNull(
+                        addr.featureName?.takeIf { it.isNotBlank() },
+                        addr.locality?.takeIf { it.isNotBlank() },
+                        addr.subAdminArea?.takeIf { it.isNotBlank() && !it.equals(addr.locality, ignoreCase = true) },
+                        addr.adminArea?.takeIf { it.isNotBlank() }
+                    ).distinct()
+                    val label = labelParts.joinToString(", ").ifBlank { trimmed }
+                    results.add(BijnorLocation(label, addr.latitude, addr.longitude))
+                }
+            } catch (_: Exception) {
+                // Supplement with Nominatim below
+            }
+        }
+
+        if (results.size < 4) {
+            try {
+                val encodedQuery = URLEncoder.encode(trimmed, "UTF-8")
+                val url = "https://nominatim.openstreetmap.org/search?format=json&addressdetails=1&countrycodes=in&limit=8&q=$encodedQuery"
+                val request = Request.Builder()
+                    .url(url)
+                    .header("User-Agent", "SawariAndroidApp/1.0")
+                    .build()
+                httpClient.newCall(request).execute().use { response ->
+                    if (response.isSuccessful) {
+                        val jsonArray = JSONArray(response.body?.string().orEmpty())
+                        for (i in 0 until jsonArray.length()) {
+                            val obj = jsonArray.getJSONObject(i)
+                            val lat = obj.optString("lat").toDoubleOrNull() ?: continue
+                            val lng = obj.optString("lon").toDoubleOrNull() ?: continue
+                            val addrObj = obj.optJSONObject("address")
+                            val title = obj.optString("name").takeIf { it.isNotBlank() }
+                                ?: addrObj?.optString("city")?.takeIf { it.isNotBlank() }
+                                ?: addrObj?.optString("town")?.takeIf { it.isNotBlank() }
+                                ?: obj.optString("display_name").substringBefore(",").trim()
+                            val state = addrObj?.optString("state")?.takeIf { it.isNotBlank() }
+                            val district = addrObj?.optString("state_district")?.takeIf { it.isNotBlank() }
+                                ?: addrObj?.optString("county")?.takeIf { it.isNotBlank() }
+                            val label = listOfNotNull(
+                                title.takeIf { it.isNotBlank() },
+                                district?.takeIf { !it.equals(title, ignoreCase = true) },
+                                state
+                            ).distinct().joinToString(", ").ifBlank { trimmed }
+                            results.add(BijnorLocation(label, lat, lng))
+                        }
+                    }
+                }
+            } catch (_: Exception) {
+                // Return any results already gathered
+            }
+        }
+
+        val deduped = results
+            .distinctBy { "${"%.2f".format(it.lat)},${"%.2f".format(it.lng)}" }
+            .take(8)
+        Result.success(deduped)
+    }
+
+    /**
+     * Reverse geocodes any pin inside or outside Bijnor District for Outstation Drop map selection.
+     */
+    @Suppress("DEPRECATION")
+    suspend fun reverseGeocodeAnywhere(lat: Double, lng: Double): String = withContext(Dispatchers.IO) {
+        if (Geocoder.isPresent()) {
+            try {
+                val geocoder = Geocoder(context, Locale.getDefault())
+                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    var foundList = emptyList<android.location.Address>()
+                    val latch = java.util.concurrent.CountDownLatch(1)
+                    geocoder.getFromLocation(lat, lng, 3) { found ->
+                        foundList = found
+                        latch.countDown()
+                    }
+                    latch.await(3, TimeUnit.SECONDS)
+                    foundList
+                } else {
+                    geocoder.getFromLocation(lat, lng, 3).orEmpty()
+                }
+                val first = list.firstOrNull()
+                if (first != null) {
+                    val label = listOfNotNull(
+                        first.locality?.takeIf { it.isNotBlank() },
+                        first.subAdminArea?.takeIf { it.isNotBlank() && !it.equals(first.locality, ignoreCase = true) },
+                        first.adminArea?.takeIf { it.isNotBlank() }
+                    ).distinct().joinToString(", ")
+                    if (label.isNotBlank()) return@withContext label
+                }
+            } catch (_: Exception) {
+                // Fall back to Nominatim below
+            }
+        }
+
+        try {
+            val url = "https://nominatim.openstreetmap.org/reverse?format=json&zoom=12&addressdetails=1&lat=$lat&lon=$lng"
+            val request = Request.Builder()
+                .url(url)
+                .header("User-Agent", "SawariAndroidApp/1.0")
+                .build()
+            httpClient.newCall(request).execute().use { response ->
+                if (response.isSuccessful) {
+                    val json = JSONObject(response.body?.string().orEmpty())
+                    val addr = json.optJSONObject("address")
+                    val city = addr?.optString("city")?.takeIf { it.isNotBlank() }
+                        ?: addr?.optString("town")?.takeIf { it.isNotBlank() }
+                        ?: addr?.optString("village")?.takeIf { it.isNotBlank() }
+                        ?: addr?.optString("county")?.takeIf { it.isNotBlank() }
+                    val state = addr?.optString("state")?.takeIf { it.isNotBlank() }
+                    val label = listOfNotNull(city, state).distinct().joinToString(", ")
+                    if (label.isNotBlank()) return@withContext label
+                }
+            }
+        } catch (_: Exception) {
+            // Fall through
+        }
+
+        BijnorGeoFence.formatCoordinatesLabel(lat, lng)
+    }
 }
 
 fun hasLocationPermission(context: Context): Boolean {

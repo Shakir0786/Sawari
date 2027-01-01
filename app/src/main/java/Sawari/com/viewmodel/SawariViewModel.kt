@@ -434,10 +434,17 @@ class SawariViewModel(
     private val _isSearchingPlaces = MutableStateFlow(false)
     val isSearchingPlaces: StateFlow<Boolean> = _isSearchingPlaces.asStateFlow()
 
+    private val _outstationSearchResults = MutableStateFlow<List<BijnorLocation>>(emptyList())
+    val outstationSearchResults: StateFlow<List<BijnorLocation>> = _outstationSearchResults.asStateFlow()
+
+    private val _isSearchingOutstation = MutableStateFlow(false)
+    val isSearchingOutstation: StateFlow<Boolean> = _isSearchingOutstation.asStateFlow()
+
     private val _mapFocusEvent = MutableStateFlow<MapFocusEvent?>(null)
     val mapFocusEvent: StateFlow<MapFocusEvent?> = _mapFocusEvent.asStateFlow()
     private var mapFocusSeq = 0
     private var placeSearchJob: Job? = null
+    private var outstationSearchJob: Job? = null
 
     fun focusMapOn(lat: Double, lng: Double, zoom: Double = Sawari.com.geo.MercatorMapProjection.DETAIL_PIN_ZOOM) {
         if (!BijnorGeoFence.isInsideBijnorBounds(lat, lng)) return
@@ -1720,24 +1727,25 @@ class SawariViewModel(
                 val captain = (captainState as? UiState.Success)?.data
                 IncomingAlertMonitorState(captain, requests, activeLock, parcels, batteryState)
             }.collect { (captain, requests, activeLock, parcels, batteryState) ->
-                val isCaptainAvailable = captain != null &&
-                    captain.onlineActive &&
-                    !captain.isEffectivelySuspended &&
-                    activeLock == null &&
-                    batteryState.canReceiveNewOrders
+                val activeCaptain = captain?.takeIf {
+                    it.onlineActive &&
+                        !it.isEffectivelySuspended &&
+                        activeLock == null &&
+                        batteryState.canReceiveNewOrders
+                }
 
-                val eligibleDispatch = if (isCaptainAvailable && captain != null) {
+                val eligibleDispatch = if (activeCaptain != null) {
                     requests.firstOrNull { req ->
-                        req.vehicleType == captain.vehicleType &&
-                            !req.rejectedBy.contains(captain.userId) &&
+                        req.vehicleType == activeCaptain.vehicleType &&
+                            !req.rejectedBy.contains(activeCaptain.userId) &&
                             req.claimedBy.isBlank()
                     }
                 } else {
                     null
                 }
 
-                val eligibleParcel = if (isCaptainAvailable && captain != null && eligibleDispatch == null) {
-                    Sawari.com.model.filterIncomingParcelsForCaptain(parcels, captain).firstOrNull()
+                val eligibleParcel = if (activeCaptain != null && eligibleDispatch == null) {
+                    Sawari.com.model.filterIncomingParcelsForCaptain(parcels, activeCaptain).firstOrNull()
                 } else {
                     null
                 }
@@ -2511,7 +2519,7 @@ class SawariViewModel(
 
     fun openUserRentalOutstation() {
         if (!featureConfig.value.rentalsOutstationEnabled) {
-            showMessage("Rentals & Outstation are currently paused by Admin.")
+            showMessage("Outstation is currently paused by Admin.")
             return
         }
         _currentRole.value = AppRole.USER_RENTAL_OUTSTATION
@@ -3873,6 +3881,40 @@ class SawariViewModel(
         placeSearchJob?.cancel()
         _isSearchingPlaces.value = false
         _searchResults.value = emptyList()
+    }
+
+    fun searchOutstationPlaces(query: String) {
+        outstationSearchJob?.cancel()
+        val trimmed = query.trim()
+        if (trimmed.length < 2) {
+            _outstationSearchResults.value = emptyList()
+            _isSearchingOutstation.value = false
+            return
+        }
+        outstationSearchJob = viewModelScope.launch {
+            delay(280L)
+            _isSearchingOutstation.value = true
+            val res = geocodingService.searchOutstationIndia(trimmed)
+            _isSearchingOutstation.value = false
+            res.onSuccess { list ->
+                _outstationSearchResults.value = list
+            }.onFailure {
+                _outstationSearchResults.value = emptyList()
+            }
+        }
+    }
+
+    fun clearOutstationSearch() {
+        outstationSearchJob?.cancel()
+        _isSearchingOutstation.value = false
+        _outstationSearchResults.value = emptyList()
+    }
+
+    fun resolveOutstationMapLabel(lat: Double, lng: Double, onResolved: (String) -> Unit) {
+        viewModelScope.launch {
+            val label = geocodingService.reverseGeocodeAnywhere(lat, lng)
+            onResolved(label)
+        }
     }
 
     fun selectSearchLocation(location: BijnorLocation) {
@@ -5655,7 +5697,7 @@ class SawariViewModel(
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>, extras: CreationExtras): T {
-                    val app = checkNotNull(extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) as Application
+                    val app = checkNotNull(extras[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY])
                     val prefs = app.applicationContext.getSharedPreferences(SESSION_PREFS_NAME, Context.MODE_PRIVATE)
                     return SawariViewModel(
                         repository = SawariRepository(),

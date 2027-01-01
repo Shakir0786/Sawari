@@ -82,6 +82,7 @@ import Sawari.com.ui.theme.TextPrimary
 import Sawari.com.ui.theme.TextSecondary
 import Sawari.com.util.InternetConnectionStatus
 import Sawari.com.util.SawariNetworkMonitor
+import com.google.firebase.FirebaseApp
 import com.google.firebase.database.DataSnapshot
 import com.google.firebase.database.DatabaseError
 import com.google.firebase.database.FirebaseDatabase
@@ -104,6 +105,11 @@ class IncomingRideAlertActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        runCatching {
+            if (FirebaseApp.getApps(applicationContext).isEmpty()) {
+                FirebaseApp.initializeApp(applicationContext)
+            }
+        }
         configureLockScreenWakeUp()
 
         enableEdgeToEdge(

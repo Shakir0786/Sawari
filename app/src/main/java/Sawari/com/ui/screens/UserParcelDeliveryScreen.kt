@@ -6,6 +6,12 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -66,6 +72,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -73,8 +80,10 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
@@ -84,6 +93,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import Sawari.com.geo.BijnorGeoFence
@@ -143,6 +153,20 @@ private val parcelCategories = listOf(
     "Small Box"
 )
 
+private data class ParcelSearchSnapshot(
+    val itemCategory: String,
+    val vehicleTypeWire: String,
+    val vehicleDisplayName: String,
+    val weightLabel: String,
+    val dimensionsLabel: String,
+    val pickupAddress: String,
+    val dropAddress: String,
+    val distanceKm: Double,
+    val receiverName: String,
+    val receiverPhone: String,
+    val fareInr: Long
+)
+
 private fun sanitizeDecimalInput(raw: String, maxChars: Int = 8): String {
     var seenDot = false
     return buildString {
@@ -190,13 +214,88 @@ fun UserParcelDeliveryScreen(
     onCancelParcelOrder: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    BackHandler { onBack() }
     val context = LocalContext.current
     val strings = LocalSawariStrings.current
     val isHindi = strings.language == SawariLanguage.HINDI
     val scope = rememberCoroutineScope()
     val geocodingService = remember(context) { BijnorGeocodingService(context) }
     val routingService = remember { BijnorRoutingService() }
+
+    val visibleMyParcels = remember(myParcels) {
+        myParcels.filterNot { parcel ->
+            parcel.status == ServiceBookingStatus.CANCELLED.wireValue && parcel.captainUid.isBlank()
+        }
+    }
+
+    var showSearchingScreen by remember { mutableStateOf(false) }
+    var waitingForAcceptance by remember { mutableStateOf(false) }
+    var trackingParcelId by remember { mutableStateOf<String?>(null) }
+    var knownParcelIdsBeforeSubmit by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var searchStartedAtMillis by remember { mutableLongStateOf(0L) }
+    var pendingSearchSnapshot by remember { mutableStateOf<ParcelSearchSnapshot?>(null) }
+
+    val activeSearchParcel = remember(visibleMyParcels, trackingParcelId, knownParcelIdsBeforeSubmit) {
+        when {
+            trackingParcelId != null -> visibleMyParcels.firstOrNull {
+                it.id == trackingParcelId && it.status == ServiceBookingStatus.OPEN.wireValue
+            }
+            else -> visibleMyParcels.firstOrNull {
+                it.status == ServiceBookingStatus.OPEN.wireValue && it.id !in knownParcelIdsBeforeSubmit
+            } ?: visibleMyParcels.firstOrNull {
+                it.status == ServiceBookingStatus.OPEN.wireValue
+            }
+        }
+    }
+
+    val trackedParcel = remember(visibleMyParcels, trackingParcelId) {
+        trackingParcelId?.let { id -> visibleMyParcels.firstOrNull { it.id == id } }
+    }
+
+    LaunchedEffect(visibleMyParcels, waitingForAcceptance, trackingParcelId) {
+        if (!waitingForAcceptance) return@LaunchedEffect
+        if (trackingParcelId == null) {
+            val newlyCreated = visibleMyParcels
+                .filter { it.status == ServiceBookingStatus.OPEN.wireValue && it.id !in knownParcelIdsBeforeSubmit }
+                .maxByOrNull { it.createdAt }
+            if (newlyCreated != null) {
+                trackingParcelId = newlyCreated.id
+                if (newlyCreated.createdAt > 0L) {
+                    searchStartedAtMillis = newlyCreated.createdAt
+                }
+            }
+            return@LaunchedEffect
+        }
+        val current = trackedParcel ?: return@LaunchedEffect
+        when (current.status) {
+            ServiceBookingStatus.ACCEPTED.wireValue,
+            ServiceBookingStatus.PICKED_UP.wireValue -> {
+                waitingForAcceptance = false
+                trackingParcelId = null
+                pendingSearchSnapshot = null
+                showSearchingScreen = false
+                onShowMessage(
+                    strings.tr(
+                        "Captain accepted your parcel! Share the 4-digit OTP at pickup.",
+                        "कैप्टन ने आपका पार्सल स्वीकार कर लिया है! पिकअप पर 4-अंकीय OTP बताएं।"
+                    )
+                )
+            }
+            ServiceBookingStatus.CANCELLED.wireValue -> {
+                waitingForAcceptance = false
+                trackingParcelId = null
+                pendingSearchSnapshot = null
+                showSearchingScreen = false
+            }
+        }
+    }
+
+    BackHandler {
+        if (showSearchingScreen) {
+            showSearchingScreen = false
+        } else {
+            onBack()
+        }
+    }
 
     val initialHasGps = currentPickup.lat != 0.0 && currentPickup.lng != 0.0 &&
         (currentPickup.lat != BijnorGeoFence.DISTRICT_CENTER.latitude ||
@@ -586,6 +685,28 @@ fun UserParcelDeliveryScreen(
         calculatedDistanceKm != null &&
         !isCalculatingDistance &&
         fareInr != null
+
+    if (showSearchingScreen) {
+        ParcelSearchingScreen(
+            parcel = activeSearchParcel,
+            snapshot = pendingSearchSnapshot,
+            searchStartedAtMillis = searchStartedAtMillis,
+            isBusy = isBusy,
+            onViewParcels = { showSearchingScreen = false },
+            onCancelRequest = {
+                val targetId = activeSearchParcel?.id ?: trackingParcelId
+                if (!targetId.isNullOrBlank()) {
+                    onCancelParcelOrder(targetId)
+                    waitingForAcceptance = false
+                    trackingParcelId = null
+                    pendingSearchSnapshot = null
+                    showSearchingScreen = false
+                }
+            },
+            onBack = { showSearchingScreen = false }
+        )
+        return
+    }
 
     Column(
         modifier = Modifier
@@ -1605,6 +1726,20 @@ fun UserParcelDeliveryScreen(
                                         val finalVehicle = eligibleVehicle ?: return@Button
                                         val finalDistance = calculatedDistanceKm ?: return@Button
                                         val finalFare = fareInr ?: return@Button
+                                        val snapshot = ParcelSearchSnapshot(
+                                            itemCategory = selectedCategory,
+                                            vehicleTypeWire = finalVehicle.wireValue,
+                                            vehicleDisplayName = finalVehicle.displayName,
+                                            weightLabel = formatParcelWeightLabel(finalGrams),
+                                            dimensionsLabel = finalDims.formatLabel(),
+                                            pickupAddress = pickupAddress,
+                                            dropAddress = dropAddress,
+                                            distanceKm = finalDistance,
+                                            receiverName = receiverName,
+                                            receiverPhone = cleanPhoneDigits,
+                                            fareInr = finalFare
+                                        )
+                                        val previousIds = visibleMyParcels.map { it.id }.toSet()
                                         onCreateParcelOrder(
                                             pickupAddress,
                                             finalPickupPt.latitude,
@@ -1622,6 +1757,11 @@ fun UserParcelDeliveryScreen(
                                             instructions,
                                             finalFare
                                         ) {
+                                            knownParcelIdsBeforeSubmit = previousIds
+                                            pendingSearchSnapshot = snapshot
+                                            trackingParcelId = null
+                                            searchStartedAtMillis = System.currentTimeMillis()
+                                            waitingForAcceptance = true
                                             dropAddress = ""
                                             dropPoint = null
                                             dropSuggestions = emptyList()
@@ -1632,6 +1772,7 @@ fun UserParcelDeliveryScreen(
                                             widthInput = ""
                                             heightInput = ""
                                             instructions = ""
+                                            showSearchingScreen = true
                                         }
                                     },
                                     enabled = canSubmit,
@@ -1645,20 +1786,34 @@ fun UserParcelDeliveryScreen(
                                         .height(50.dp)
                                         .testTag("parcel_submit_button")
                                 ) {
-                                    Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = if (eligibleVehicle != null && fareInr != null) {
-                                            strings.tr(
-                                                "Book ${eligibleVehicle.displayName} Parcel • ₹$fareInr",
-                                                "${eligibleVehicle.displayName} पार्सल बुक करें • ₹$fareInr"
-                                            )
-                                        } else {
-                                            strings.tr("Enter Details to Book Parcel", "पार्सल बुक करने के लिए विवरण दर्ज करें")
-                                        },
-                                        style = MaterialTheme.typography.titleSmall,
-                                        fontWeight = FontWeight.ExtraBold
-                                    )
+                                    if (isBusy) {
+                                        CircularProgressIndicator(
+                                            color = OnAmberText,
+                                            strokeWidth = 2.5.dp,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = strings.tr("Searching...", "खोज रहे हैं..."),
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    } else {
+                                        Icon(Icons.Rounded.Inventory2, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(Modifier.width(8.dp))
+                                        Text(
+                                            text = if (eligibleVehicle != null && fareInr != null) {
+                                                strings.tr(
+                                                    "Book ${eligibleVehicle.displayName} Parcel • ₹$fareInr",
+                                                    "${eligibleVehicle.displayName} पार्सल बुक करें • ₹$fareInr"
+                                                )
+                                            } else {
+                                                strings.tr("Enter Details to Book Parcel", "पार्सल बुक करने के लिए विवरण दर्ज करें")
+                                            },
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.ExtraBold
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -1666,14 +1821,14 @@ fun UserParcelDeliveryScreen(
 
                     item(key = "my_parcels_header") {
                         Text(
-                            text = strings.tr("My Parcel Deliveries (${myParcels.size})", "मेरी पार्सल डिलीवरी (${myParcels.size})"),
+                            text = strings.tr("My Parcel Deliveries (${visibleMyParcels.size})", "मेरी पार्सल डिलीवरी (${visibleMyParcels.size})"),
                             style = MaterialTheme.typography.titleMedium,
                             color = TextPrimary,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
 
-                    if (myParcels.isEmpty()) {
+                    if (visibleMyParcels.isEmpty()) {
                         item(key = "my_parcels_empty") {
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
@@ -1707,7 +1862,7 @@ fun UserParcelDeliveryScreen(
                             }
                         }
                     } else {
-                        items(myParcels, key = { it.id }) { parcel ->
+                        items(visibleMyParcels, key = { it.id }) { parcel ->
                             val accent = when (parcel.status) {
                                 ServiceBookingStatus.DELIVERED.wireValue -> SawariEmerald
                                 ServiceBookingStatus.PICKED_UP.wireValue -> SawariBlue
@@ -2026,6 +2181,38 @@ fun UserParcelDeliveryScreen(
                                         }
                                     }
 
+                                    if (parcel.status == ServiceBookingStatus.OPEN.wireValue) {
+                                        Button(
+                                            onClick = {
+                                                trackingParcelId = parcel.id
+                                                pendingSearchSnapshot = null
+                                                searchStartedAtMillis = parcel.createdAt.takeIf { it > 0L } ?: System.currentTimeMillis()
+                                                waitingForAcceptance = true
+                                                showSearchingScreen = true
+                                            },
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = SawariAmber,
+                                                contentColor = OnAmberText
+                                            ),
+                                            shape = RoundedCornerShape(12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(48.dp)
+                                                .testTag("track_parcel_searching_${parcel.id}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.LocalShipping,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(Modifier.width(6.dp))
+                                            Text(
+                                                text = strings.tr("View Live Search Status", "लाइव खोज स्थिति देखें"),
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        }
+                                    }
+
                                     if (parcel.status == ServiceBookingStatus.OPEN.wireValue ||
                                         (parcel.status == ServiceBookingStatus.ACCEPTED.wireValue && !parcel.isPaidOnline)
                                     ) {
@@ -2048,6 +2235,464 @@ fun UserParcelDeliveryScreen(
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ParcelSearchingScreen(
+    parcel: ParcelDeliveryOrder?,
+    snapshot: ParcelSearchSnapshot?,
+    searchStartedAtMillis: Long,
+    isBusy: Boolean,
+    onViewParcels: () -> Unit,
+    onCancelRequest: () -> Unit,
+    onBack: () -> Unit
+) {
+    val strings = LocalSawariStrings.current
+    val vehicleType = ParcelVehicleType.fromRaw(parcel?.vehicleType ?: snapshot?.vehicleTypeWire)
+    val vehicleDisplayName = parcel?.effectiveVehicleDisplayName?.takeIf { it.isNotBlank() }
+        ?: snapshot?.vehicleDisplayName?.takeIf { it.isNotBlank() }
+        ?: vehicleType.displayName
+    val vehicleIcon = when (vehicleType) {
+        ParcelVehicleType.BIKE -> Icons.Rounded.TwoWheeler
+        ParcelVehicleType.E_RICKSHAW -> Icons.Rounded.ElectricRickshaw
+        ParcelVehicleType.MINI_TRUCK -> Icons.Rounded.LocalShipping
+    }
+    val itemCategory = parcel?.itemCategory?.takeIf { it.isNotBlank() } ?: snapshot?.itemCategory.orEmpty()
+    val weightLabel = parcel?.effectiveWeightLabel?.takeIf { it.isNotBlank() } ?: snapshot?.weightLabel.orEmpty()
+    val dimensionsLabel = parcel?.dimensionsLabel?.takeIf { it.isNotBlank() } ?: snapshot?.dimensionsLabel.orEmpty()
+    val pickupLabel = parcel?.pickupAddress?.takeIf { it.isNotBlank() } ?: snapshot?.pickupAddress.orEmpty()
+    val dropLabel = parcel?.dropAddress?.takeIf { it.isNotBlank() } ?: snapshot?.dropAddress.orEmpty()
+    val distanceKm = parcel?.distanceKm?.takeIf { it > 0.0 } ?: snapshot?.distanceKm ?: 0.0
+    val receiverName = parcel?.receiverName?.takeIf { it.isNotBlank() } ?: snapshot?.receiverName.orEmpty()
+    val receiverPhone = parcel?.receiverPhone?.takeIf { it.isNotBlank() } ?: snapshot?.receiverPhone.orEmpty()
+    val fareInr = parcel?.fareInr?.takeIf { it > 0L } ?: snapshot?.fareInr ?: 0L
+    val canCancel = !isBusy && !parcel?.id.isNullOrBlank()
+
+    val effectiveStart = remember(parcel?.createdAt, searchStartedAtMillis) {
+        when {
+            parcel != null && parcel.createdAt > 0L -> parcel.createdAt
+            searchStartedAtMillis > 0L -> searchStartedAtMillis
+            else -> System.currentTimeMillis()
+        }
+    }
+    var elapsedSeconds by remember(effectiveStart) {
+        mutableIntStateOf(((System.currentTimeMillis() - effectiveStart).coerceAtLeast(0L) / 1000L).toInt())
+    }
+    LaunchedEffect(effectiveStart) {
+        while (true) {
+            elapsedSeconds = ((System.currentTimeMillis() - effectiveStart).coerceAtLeast(0L) / 1000L).toInt()
+            delay(1000L)
+        }
+    }
+    val formattedTimer = remember(elapsedSeconds) {
+        val mins = elapsedSeconds / 60
+        val secs = elapsedSeconds % 60
+        String.format(Locale.US, "%02d:%02d", mins, secs)
+    }
+
+    val infiniteTransition = rememberInfiniteTransition(label = "parcel_radar")
+    val ring1Progress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "parcel_ring1"
+    )
+    val ring2Progress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, delayMillis = 660, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "parcel_ring2"
+    )
+    val ring3Progress by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 2000, delayMillis = 1320, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "parcel_ring3"
+    )
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(ObsidianBg)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .testTag("parcel_searching_screen")
+    ) {
+        Surface(color = CharcoalSurface, shadowElevation = 2.dp) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("parcel_searching_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = strings.back,
+                        tint = TextPrimary
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = strings.tr("Searching Captain", "कैप्टन खोज रहे हैं"),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        text = strings.tr("Parcel Delivery • $vehicleDisplayName", "पार्सल डिलीवरी • $vehicleDisplayName"),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = TextSecondary
+                    )
+                }
+                Surface(
+                    shape = CircleShape,
+                    color = SawariAmberSurface,
+                    border = BorderStroke(1.dp, SawariAmber.copy(alpha = 0.6f))
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(7.dp)
+                                .clip(CircleShape)
+                                .background(SawariAmberDark)
+                        )
+                        Text(
+                            text = formattedTimer,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = SawariAmberDark,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+        }
+
+        LinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth(),
+            color = SawariAmber,
+            trackColor = SawariAmberSurface
+        )
+
+        LazyColumn(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 20.dp),
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            item(key = "parcel_radar_header") {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Box(
+                        modifier = Modifier.size(196.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        listOf(ring1Progress, ring2Progress, ring3Progress).forEach { progress ->
+                            Box(
+                                modifier = Modifier
+                                    .size(78.dp)
+                                    .scale(1f + (progress * 1.45f))
+                                    .alpha((1f - progress) * 0.55f)
+                                    .clip(CircleShape)
+                                    .background(SawariAmber.copy(alpha = 0.28f))
+                            )
+                        }
+                        Surface(
+                            shape = CircleShape,
+                            color = SawariAmberSurface,
+                            border = BorderStroke(2.dp, SawariAmber),
+                            shadowElevation = 6.dp,
+                            modifier = Modifier.size(82.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = vehicleIcon,
+                                    contentDescription = strings.tr("Searching for $vehicleDisplayName Captain", "$vehicleDisplayName कैप्टन खोज रहे हैं"),
+                                    tint = SawariAmberDark,
+                                    modifier = Modifier.size(38.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = strings.tr(
+                            "Searching nearby $vehicleDisplayName Captains...",
+                            "आस-पास $vehicleDisplayName कैप्टन खोज रहे हैं..."
+                        ),
+                        style = MaterialTheme.typography.titleLarge,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.ExtraBold,
+                        textAlign = TextAlign.Center
+                    )
+                    Text(
+                        text = strings.tr(
+                            "Please wait while an available Delivery Captain accepts your parcel order.",
+                            "कृपया प्रतीक्षा करें जब तक कोई उपलब्ध डिलीवरी कैप्टन आपका पार्सल ऑर्डर स्वीकार करता है।"
+                        ),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = TextSecondary,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
+
+            item(key = "parcel_route_summary") {
+                Sawari3DGlassCard(
+                    modifier = Modifier.fillMaxWidth(),
+                    accentColor = SawariEmerald
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                if (itemCategory.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = SawariEmeraldSurface
+                                    ) {
+                                        Text(
+                                            text = itemCategory,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = SawariEmeraldBright,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                        )
+                                    }
+                                }
+                                val metaText = listOfNotNull(
+                                    weightLabel.takeIf { it.isNotBlank() },
+                                    dimensionsLabel.takeIf { it.isNotBlank() }
+                                ).joinToString(" • ")
+                                if (metaText.isNotBlank()) {
+                                    Text(
+                                        text = metaText,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            if (fareInr > 0L) {
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "₹$fareInr",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    color = SawariAmberDark,
+                                    fontWeight = FontWeight.ExtraBold
+                                )
+                            }
+                        }
+
+                        HorizontalDivider(color = SubtleDivider)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(11.dp)
+                                        .clip(CircleShape)
+                                        .background(SawariEmerald)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .width(2.dp)
+                                        .height(22.dp)
+                                        .background(GlassBorder)
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .size(11.dp)
+                                        .clip(CircleShape)
+                                        .background(SawariCoral)
+                                )
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Column {
+                                    Text(
+                                        text = strings.tr("Pickup", "पिकअप"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                    Text(
+                                        text = pickupLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Column {
+                                    Text(
+                                        text = strings.tr("Drop", "ड्रॉप"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary
+                                    )
+                                    Text(
+                                        text = dropLabel,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = TextPrimary,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 2,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+
+                        if (distanceKm > 0.0 || receiverName.isNotBlank()) {
+                            HorizontalDivider(color = SubtleDivider)
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (receiverName.isNotBlank()) {
+                                    Text(
+                                        text = buildString {
+                                            append("${strings.tr("Receiver", "प्राप्तकर्ता")}: $receiverName")
+                                            if (receiverPhone.isNotBlank()) append(" ($receiverPhone)")
+                                        },
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = TextSecondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
+                                if (distanceKm > 0.0) {
+                                    Spacer(Modifier.width(8.dp))
+                                    Text(
+                                        text = "${String.format(Locale.US, "%.1f", distanceKm)} km",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = SawariBlue,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            item(key = "parcel_searching_hint") {
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SawariEmeraldSurface,
+                    border = BorderStroke(1.dp, SawariEmerald.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = strings.tr(
+                            "As soon as a Captain accepts, your 4-digit Pickup OTP, Captain name & phone number will appear automatically.",
+                            "कैप्टन के स्वीकार करते ही आपका 4-अंकीय पिकअप OTP, कैप्टन का नाम और फोन नंबर अपने आप दिख जाएगा।"
+                        ),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = SawariEmeraldBright,
+                        fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)
+                    )
+                }
+            }
+        }
+
+        Surface(color = CharcoalSurface, shadowElevation = 6.dp) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = onViewParcels,
+                    border = BorderStroke(1.dp, SawariBlue.copy(alpha = 0.55f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("parcel_searching_view_orders_button")
+                ) {
+                    Text(
+                        text = strings.tr("View My Parcels", "मेरे पार्सल देखें"),
+                        color = SawariBlue,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                }
+                OutlinedButton(
+                    onClick = onCancelRequest,
+                    enabled = canCancel,
+                    border = BorderStroke(1.dp, SawariCoral.copy(alpha = if (canCancel) 0.7f else 0.3f)),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("parcel_searching_cancel_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = null,
+                        tint = if (canCancel) SawariCoral else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = strings.tr("Cancel Request", "अनुरोध रद्द करें"),
+                        color = if (canCancel) SawariCoral else TextSecondary,
+                        fontWeight = FontWeight.ExtraBold
+                    )
                 }
             }
         }
